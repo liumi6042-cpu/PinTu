@@ -238,3 +238,24 @@ test('phoneLandscape docks room diagnostics vertically on the left edge below gi
  f.hits.at(-1).fn();
  assert.equal(f.app.adminDiagExpanded,false);
 });
+
+test('room diagnostics and LagMonitor include serverMs breakdown and WS action write mode when available',()=>{
+ const f=uiFixture('taptap');
+ f.app.realtime={
+  connected:true,
+  diagnostics:()=>({connected:true,connections:1,reconnects:0,roomMessages:10,pendingActions:0,actionsReady:true,actionsDiagnosticOnly:false}),
+ };
+ f.app.roomTimings=new Map([
+  ['claim',{action:'claim',ms:3046,serverMs:18.4,status:200,at:Date.now()}],
+  ['drop',{action:'drop',ms:120,status:200,at:Date.now()}],
+ ]);
+ const snap=f.app.roomDiagnosticSnapshot();
+ assert.match(snap.copyText,/claim 3046ms\(服18ms\/200\)/);
+ assert.match(snap.copyText,/drop 120ms\(200\)/);
+ assert.match(snap.copyText,/WS写/);
+
+ const m=new LagMonitor();
+ m.resetRoom(1_000_000);m.markRoomReady(1_000_000);
+ assert.equal(m.recordNetwork({now:1_004_000,action:'drop',ms:3600,serverMs:24.2,status:200,active:true,context:'484片'}),true);
+ assert.match(m.snapshot(1_004_000).events.at(-1).detail,/drop=3600ms\(status 200\/服24ms\)/);
+});

@@ -145,8 +145,8 @@ export class LagMonitor{
   return false;
  }
 
- recordNetwork(input:{now:number;action:string;ms:number;status:number;active:boolean;context?:string}):boolean{
-  const {now,action,ms,status,active,context}=input;
+ recordNetwork(input:{now:number;action:string;ms:number;status:number;serverMs?:number;active:boolean;context?:string}):boolean{
+  const {now,action,ms,status,serverMs,active,context}=input;
   if(!Number.isFinite(ms)||ms<0)return false;
   const slow=ms>=1800||status===0||status>=500;
   this.netSamples.push({at:now,action,ms,status,slow});
@@ -166,7 +166,8 @@ export class LagMonitor{
   if(ms>=3500||slowCount>=2){
    const sec=(peakMs/1000).toFixed(1);
    const title=status===0?'检测到网络连接超时（'+sec+'秒）':'检测到网络延迟波动（'+sec+'秒）';
-   const detail=action+'='+Math.round(ms)+'ms(status '+status+') · 15秒异常 '+slowCount+' 次'+(context?' · '+context:'');
+   const serverPart=Number.isFinite(serverMs)?`/服${Math.round(serverMs!)}ms`:'';
+   const detail=action+'='+Math.round(ms)+'ms(status '+status+serverPart+') · 15秒异常 '+slowCount+' 次'+(context?' · '+context:'');
    return this.pushEvent('network',title,detail,peakMs,now);
   }
   return false;
