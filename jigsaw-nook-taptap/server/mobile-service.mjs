@@ -24,7 +24,7 @@ import {dirname,resolve} from 'node:path';
 import * as engine from '../outputs/mobile/engine.mjs';
 import {guestName} from './guest-names.mjs';
 const DEFAULT_PLAYER_NAME='拼图朋友';
-import {MOBILE_COUNTS,ENERGY_AD_DAILY_LIMIT,effectiveEnergyCap,inviteCapBonus,xpForLevel,newProfile,restoreEnergy,applyContribution,completionDistribution} from './mobile-economy.mjs';
+import {MOBILE_COUNTS,ENERGY_AD_DAILY_LIMIT,ENERGY_SUPPLY_MAX,CREATE_TICKET_MAX,supplyCap,effectiveEnergyCap,inviteCapBonus,xpForLevel,newProfile,restoreEnergy,applyContribution,completionDistribution} from './mobile-economy.mjs';
 
 // A first-time mobile player starts with three creation tickets. Web play needs none,
 // so the runtime decides the amount instead of baking it into the profile factory.
@@ -505,10 +505,10 @@ export function createMobileService(options={}){
     if(todayCount>=ENERGY_AD_DAILY_LIMIT)fail(409,'ENERGY_UNLIMITED_TODAY',ENERGY_UNLIMITED_TODAY_TEXT);
     const pending=db.prepare('SELECT COUNT(*) n FROM mobile_ad_challenges WHERE owner=? AND context=? AND kind=? AND used=0 AND expires_at>?').get(p.id,context,kind,now).n;
     if(todayCount+pending>=ENERGY_AD_DAILY_LIMIT)fail(409,'ENERGY_AD_DAILY_LIMIT','今日补满体力包广告次数已达上限或已有待领取奖励');
-    if(p.supply[kind]+pending>=3)fail(409,'SUPPLY_FULL','库存已满或已有待领取奖励');
+    if(p.supply[kind]+pending>=ENERGY_SUPPLY_MAX)fail(409,'SUPPLY_FULL','库存已满或已有待领取奖励');
    }else{
     const pending=db.prepare('SELECT COUNT(*) n FROM mobile_ad_challenges WHERE owner=? AND context=? AND kind=? AND used=0 AND expires_at>?').get(p.id,context,kind,now).n;
-    if(p.supply[kind]+pending>=3)fail(409,'SUPPLY_FULL','库存已满或已有待领取奖励');
+    if(p.supply[kind]+pending>=supplyCap(kind))fail(409,'SUPPLY_FULL','库存已满或已有待领取奖励');
    }
   }
   const recent=db.prepare('SELECT COUNT(*) n FROM mobile_ad_challenges WHERE owner=? AND expires_at>?').get(p.id,now+540000).n;if(recent>=20)fail(429,'AD_RATE_LIMIT','请稍后再试');
@@ -805,7 +805,7 @@ export function createMobileService(options={}){
   if(path==='/api/mobile/share/redeem'&&method==='POST')return replay(p,'share-supply',input,now,()=>{
    if(!shareRewards||web)fail(503,'SHARE_UNAVAILABLE','当前平台未开放分享奖励');
    if(input.context!=='supply'||!['energy','create'].includes(input.kind))fail(400,'INVALID_SUPPLY','补给种类无效');
-   if(p.supply[input.kind]>=3)fail(409,'SUPPLY_FULL','库存已满');if(input.kind==='energy'&&p.shareEnergyDay===shareEnergyDay(now))fail(409,'SHARE_DAILY_LIMIT',SHARE_ENERGY_DAILY_TEXT);consumeChallenge(p,input,'share:supply','',now);p.supply[input.kind]++;if(input.kind==='energy')p.shareEnergyDay=shareEnergyDay(now);saveProfile(p);return profileView(p,now);
+   if(p.supply[input.kind]>=supplyCap(input.kind))fail(409,'SUPPLY_FULL','库存已满');if(input.kind==='energy'&&p.shareEnergyDay===shareEnergyDay(now))fail(409,'SHARE_DAILY_LIMIT',SHARE_ENERGY_DAILY_TEXT);consumeChallenge(p,input,'share:supply','',now);p.supply[input.kind]++;if(input.kind==='energy')p.shareEnergyDay=shareEnergyDay(now);saveProfile(p);return profileView(p,now);
   });
   if(path==='/api/mobile/supply/challenge'&&method==='POST')return challenge(p,{kind:input.kind,requestId:input.requestId,allowSkip:input.adSkipped===true},now);
   if(path==='/api/mobile/supply/redeem'&&method==='POST')return replay(p,'supply-redeem',input,now,()=>{
@@ -815,9 +815,9 @@ export function createMobileService(options={}){
     if(!energyEnabled)fail(409,'ENERGY_UNAVAILABLE','网页版无需体力补给');
     if(unlimitedEnergyToday(p,now))fail(409,'ENERGY_UNLIMITED_TODAY',ENERGY_UNLIMITED_TODAY_TEXT);
    }
-   if(p.supply[input.kind]>=3)fail(409,'SUPPLY_FULL','库存已满');
+   if(p.supply[input.kind]>=supplyCap(input.kind))fail(409,'SUPPLY_FULL','库存已满');
    consumeChallenge(p,input,'supply','',now);
-   p.supply[input.kind]=input.kind==='create'?3:p.supply[input.kind]+1;
+   p.supply[input.kind]=input.kind==='create'?CREATE_TICKET_MAX:p.supply[input.kind]+1;
    if(input.kind==='energy'){
     const day=energyAdDay(now);
     p.energyAdCount=(p.energyAdDay===day?Math.max(0,Number(p.energyAdCount)||0):0)+1;

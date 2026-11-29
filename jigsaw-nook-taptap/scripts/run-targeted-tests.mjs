@@ -21,6 +21,7 @@ export const TEST_GROUPS = {
   ],
   board: [
     {file: 'tests/mobile-board-mistouch.test.mjs', ts: true},
+    {file: 'tests/mobile-board-sharpness.test.mjs', ts: true},
     {file: 'tests/mobile-room-mistouch-app.test.mjs', ts: true},
     {file: 'tests/mobile-room-client.test.mjs', ts: true},
     {file: 'tests/mobile-drag-cancel.test.mjs', ts: true},
@@ -65,6 +66,7 @@ export const TEST_GROUPS = {
   economy: [
     {file: 'tests/mobile-ad-unlock.test.mjs', ts: false},
     {file: 'tests/mobile-ad-unlock-client.test.mjs', ts: false},
+    {file: 'tests/mobile-collection-layout.test.mjs', ts: false},
     {file: 'tests/tap-rewarded.test.mjs', ts: false},
     {file: 'tests/mobile-piece-level.test.mjs', ts: false},
     {file: 'tests/mobile-tuanzi.test.mjs', ts: false},

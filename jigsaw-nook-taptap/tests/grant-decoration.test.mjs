@@ -29,11 +29,11 @@ test('grant script finds players, dry-runs, backs up, and grants cat-paw, energy
   const granted=run(...args,'--yes');
   assert.equal(granted.result,'granted');assert.ok(existsSync(granted.backup));
   assert.equal(granted.details.decoration,'granted');
-  assert.equal(granted.details.supplies.to.energy,103,'energy may exceed the cap');assert.equal(granted.details.supplies.to.energyPacks,3);
+  assert.equal(granted.details.supplies.to.energy,103,'energy may exceed the cap');assert.equal(granted.details.supplies.to.energyPacks,5);
   assert.deepEqual(granted.player.ownedDecorations,['cat-paw']);
   assert.equal(run(...args,'--yes').result,'already-granted','the same source is applied once');
   const view=service.handle({identity:owner,url:'/api/mobile/profile',method:'GET'});
-  assert.equal(view.data.energy,103);assert.equal(view.data.supply.energy,3);assert.equal(view.data.supply.create,2);
+  assert.equal(view.data.energy,103);assert.equal(view.data.supply.energy,5);assert.equal(view.data.supply.create,2);
   assert.throws(()=>execFileSync(process.execPath,[script,'--db',databasePath,'--owner',owner,'--energy','5'],{stdio:'pipe'}),/--source/);
   const batch=['--db',databasePath,'--owner',owner,'--energy','5','--source','gift:20261030-batch','--yes'];
   assert.throws(()=>execFileSync(process.execPath,[script,...batch,'--assume-backup',resolve(dir,'missing.sqlite')],{stdio:'pipe'}),/assume-backup/);

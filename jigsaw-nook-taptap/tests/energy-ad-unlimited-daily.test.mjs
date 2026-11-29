@@ -59,24 +59,20 @@ test('server: 5 energy ads unlock unlimited energy for the Beijing calendar day 
   const patch=updates=>{const p=JSON.parse(db.prepare('SELECT data FROM mobile_profiles WHERE id=?').get(owner).data);Object.assign(p,updates);db.prepare('UPDATE mobile_profiles SET data=? WHERE id=?').run(JSON.stringify(p),owner);};
   patch({level:5,xp:0,firstRoomCompleted:true,starterSelectionAvailable:false,energy:10,autoSupply:true});
 
-  // Watch 4 energy ads, using each pack after watching so stock stays under 3.
+  // Watch all 5 energy ads back-to-back without spending packs in between (cap is 5/5).
   for(let i=1;i<=4;i++){
-   patch({energy:10});
    const {redeemed}=watchEnergyAd();
    assert.equal(redeemed.status,200);
-   assert.equal(redeemed.data.supply.energy,1);
+   assert.equal(redeemed.data.supply.energy,i);
    assert.deepEqual(redeemed.data.energyAdToday,{count:i,limit:5,unlimited:false});
    assert.equal(redeemed.data.unlimitedEnergyToday,false);
-   const used=call('/api/mobile/supply/use',{kind:'energy',requestId:rid()});
-   assert.equal(used.status,200);
-   assert.equal(used.data.supply.energy,0);
   }
 
-  // Drop energy to 0 before the 5th ad to verify the 5th ad unlocks unlimited energy and tops up current energy.
+  // Drop energy to 0 before the 5th ad to verify the 5th ad unlocks unlimited energy, tops up energy, and stores 5/5 packs.
   patch({energy:0,autoSupply:true});
   const fifth=watchEnergyAd();
   assert.equal(fifth.redeemed.status,200);
-  assert.equal(fifth.redeemed.data.supply.energy,1,'5th ad pack stays stored for tomorrow');
+  assert.equal(fifth.redeemed.data.supply.energy,5,'all 5 ad packs stay stored up to 5/5');
   assert.deepEqual(fifth.redeemed.data.energyAdToday,{count:5,limit:5,unlimited:true});
   assert.equal(fifth.redeemed.data.unlimitedEnergyToday,true);
   assert.equal(fifth.redeemed.data.energy,fifth.redeemed.data.energyCap);
@@ -85,7 +81,7 @@ test('server: 5 energy ads unlock unlimited energy for the Beijing calendar day 
   const replayFifth=call('/api/mobile/supply/redeem',fifth.redeemInput);
   assert.equal(replayFifth.status,200);
   assert.equal(replayFifth.data.unlimitedEnergyToday,true);
-  assert.equal(replayFifth.data.supply.energy,1);
+  assert.equal(replayFifth.data.supply.energy,5);
 
   // 6th energy ad challenge is rejected with ENERGY_UNLIMITED_TODAY.
   const sixth=call('/api/mobile/supply/challenge',{kind:'energy',requestId:rid()});
@@ -97,7 +93,7 @@ test('server: 5 energy ads unlock unlimited energy for the Beijing calendar day 
   const useBlocked=call('/api/mobile/supply/use',{kind:'energy',requestId:rid()});
   assert.equal(useBlocked.status,409);
   assert.equal(useBlocked.data.code,'ENERGY_UNLIMITED_TODAY');
-  assert.equal(call('/api/mobile/profile').data.supply.energy,1);
+  assert.equal(call('/api/mobile/profile').data.supply.energy,5);
 
   // Opening an invite-refill full-energy gift is also rejected while unlimited.
   db.prepare('INSERT INTO mobile_task_gifts VALUES(?,?,?,?,?,?,?,NULL,NULL)').run(rid(),owner,'invite-refill',0,0,'invite:test',now);
@@ -105,8 +101,8 @@ test('server: 5 energy ads unlock unlimited energy for the Beijing calendar day 
   assert.equal(openBlocked.status,409);
   assert.equal(openBlocked.data.code,'ENERGY_UNLIMITED_TODAY');
 
-  // Creation ticket ads are unaffected by the energy ad limit.
-  patch({supply:{energy:1,create:1}});
+  // Creation ticket ads are unaffected by the energy ad limit and still cap at 3.
+  patch({supply:{energy:5,create:1}});
   const createInput={kind:'create',requestId:rid()},createChallenge=call('/api/mobile/supply/challenge',createInput);
   assert.equal(createChallenge.status,200);
   const createRedeemed=call('/api/mobile/supply/redeem',{...createInput,rewardToken:createChallenge.data.rewardToken,completed:true});
@@ -123,7 +119,7 @@ test('server: 5 energy ads unlock unlimited energy for the Beijing calendar day 
   const merged=call(roomPath,{type:'drop',groupId:group.id,dx:0,dy:0,seq:1,requestId:rid()},auth);
   assert.equal(merged.status,200);
   assert.equal(merged.data.profile.energy,0,'no energy deducted');
-  assert.equal(merged.data.profile.supply.energy,1,'autoSupply did not burn stored pack');
+  assert.equal(merged.data.profile.supply.energy,5,'autoSupply did not burn stored pack');
   assert.equal(merged.data.profile.totalXp,beforeXp+1,'XP still granted during unlimited energy');
 
   // Still unlimited at 23:59 Beijing time; resets at 00:00 next Beijing day.
@@ -134,13 +130,16 @@ test('server: 5 energy ads unlock unlimited energy for the Beijing calendar day 
   const nextDay=call('/api/mobile/profile').data;
   assert.deepEqual(nextDay.energyAdToday,{count:0,limit:5,unlimited:false});
   assert.equal(nextDay.unlimitedEnergyToday,false);
-  assert.equal(nextDay.supply.energy,1,'pack from yesterday is preserved');
+  assert.equal(nextDay.supply.energy,5,'5 packs from yesterday are preserved');
 
-  // Next day: energy ads work again starting from 1/5.
+  // At 5/5 stock next day, supply challenge rejects with SUPPLY_FULL; using 1 pack frees a slot (4/5 -> 5/5).
+  assert.equal(call('/api/mobile/supply/challenge',{kind:'energy',requestId:rid()}).data.code,'SUPPLY_FULL');
+  patch({energy:10});
+  assert.equal(call('/api/mobile/supply/use',{kind:'energy',requestId:rid()}).data.supply.energy,4);
   const nextAd=watchEnergyAd();
   assert.equal(nextAd.redeemed.status,200);
   assert.deepEqual(nextAd.redeemed.data.energyAdToday,{count:1,limit:5,unlimited:false});
-  assert.equal(nextAd.redeemed.data.supply.energy,2);
+  assert.equal(nextAd.redeemed.data.supply.energy,5);
  }finally{
   db.close();service.close();rmSync(folder,{recursive:true,force:true});
  }
@@ -203,13 +202,31 @@ test('client: 5th energy ad alerts and shows unlimited energy state, blocks extr
  await assert.rejects(()=>app.claimSupply('energy'),/今日已解锁无限体力/);
  assert.equal(events.filter(e=>e[0]==='ad').length,adsBefore);
 
- // Rendering TasksPagePanel shows unlimited energy status and disables energy ad & use buttons.
+ // Rendering TasksPagePanel before hitting 5 ads shows 3/5 stock (not full) and explicit 满5次当日无限体力 copy.
  const buttons=[],texts=[];
  app.stage={w:390,h:844,palette:{ink:'#111',muted:'#666',berry:'#a45',line:'#ddd',cream:'#fff'},ctx:{save(){},restore(){},fillRect(){},set fillStyle(_v){},set globalAlpha(_v){}},measure:t=>String(t).length*10,
   panel(){},frame(){},icon(){},meter(){},hit(){},text:(t)=>texts.push(String(t)),button:(_r,label,_fn,opts)=>buttons.push({label,disabled:Boolean(opts?.disabled)})};
  Object.defineProperties(app,{colors:{value:app.stage.palette},bodyTop:{value:80,writable:true},bodyBottom:{value:800,writable:true},scroll:{value:0,writable:true},extent:{value:0,writable:true}});
  app.tasks={day:'2026-11-27',giftProgress:3,giftMinimum:1,giftMaximum:5,giftXp:0,giftCoins:0,giftCount:0,tasks:[],inventory:[],invitation:{code:'abcdef123456',bound:false,joinedCount:0,qualifiedCount:0,todayRewarded:0,dailyLimit:3,requiredContributions:3,shareDailyLimit:1,todayShared:0}};
  app.scrolled=fn=>fn();app.paragraph=(_t,_x,y)=>y+20;app.giftVisible=()=>true;app.rewardText=()=>'';app.invalidate=()=>{};app.prepareRewardedAd=()=>{};
+
+ profile.supply.energy=3;profile.energyAdToday={count:0,limit:5,unlimited:false};profile.unlimitedEnergyToday=false;
+ app.drawTasksPage();
+ assert.ok(texts.includes('补满体力包 3/5'),'shows 3/5 cap for energy packs');
+ assert.ok(texts.some(t=>t.includes('满5次当日无限体力')),'explicitly specifies 当日无限体力');
+ assert.deepEqual(buttons.find(b=>b.label==='观看 TapTap 广告'),{label:'观看 TapTap 广告',disabled:false});
+
+ // At 5/5 stock (not unlimited): button switches to 库存已满; creation tickets remain 3/3.
+ buttons.length=0;texts.length=0;
+ profile.supply.energy=5;
+ app.drawTasksPage();
+ assert.ok(texts.includes('补满体力包 5/5'));
+ assert.ok(texts.includes('建房券 3/3'));
+ assert.equal(buttons.filter(b=>b.label==='库存已满'&&b.disabled).length,2);
+
+ // Rendering TasksPagePanel after unlocking unlimited energy disables energy ad & use buttons.
+ buttons.length=0;texts.length=0;
+ profile.energyAdToday={count:5,limit:5,unlimited:true};profile.unlimitedEnergyToday=true;
  app.drawTasksPage();
  assert.ok(texts.some(t=>t.includes('今日无限体力生效中')),'shows unlimited banner in supplies');
  assert.deepEqual(buttons.find(b=>b.label==='今日无限体力'),{label:'今日无限体力',disabled:true});
