@@ -61,7 +61,7 @@ export function createRoomRealtimeHub(options){
   let originAllowed=false;try{originAllowed=allowOrigin(request.headers.origin,request)===true;}catch{}
   let address=socket.remoteAddress??'unknown';try{if(options.addressOf)address=options.addressOf(request);}catch{originAllowed=false;}
   const sameAddress=[...peers].filter(peer=>peer.address===address).length;
-  if(url.search||!originAllowed||peers.size>=(options.maxConnections??512)||sameAddress>=(options.maxConnectionsPerAddress??16)){
+  if(url.search||!originAllowed||peers.size>=(options.maxConnections??4096)||sameAddress>=(options.maxConnectionsPerAddress??64)){
    counters.rejected++;socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');return;
   }
   wss.handleUpgrade(request,socket,head,ws=>wss.emit('connection',ws,request,address));

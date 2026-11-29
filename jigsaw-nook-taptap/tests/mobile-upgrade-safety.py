@@ -10,14 +10,22 @@ import tempfile
 import unittest
 import zipfile
 import argparse
+import gzip
+import os
+import shutil
+from collections import namedtuple
 from contextlib import ExitStack, closing
 from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'scripts/upgrade-mobile-backend.py'
+ROLLING_SCRIPT = ROOT / 'scripts/mobile-rolling-backup.py'
 spec = importlib.util.spec_from_file_location('mobile_upgrade', SCRIPT)
 upgrade = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(upgrade)
+rolling_spec = importlib.util.spec_from_file_location('mobile_rolling_backup', ROLLING_SCRIPT)
+rolling = importlib.util.module_from_spec(rolling_spec)
+rolling_spec.loader.exec_module(rolling)
 
 
 class UpgradeSafety(unittest.TestCase):
@@ -164,14 +172,81 @@ class UpgradeSafety(unittest.TestCase):
             snapshot.execute('CREATE TABLE progress(value INTEGER)')
         folder = shared / 'backups' / 'upgrade-test'
         records = upgrade.online_backups(shared, folder)
-        self.assertEqual(sorted(pathlib.Path(record['path']).as_posix() for record in records), ['backups/upgrade-test/mobile-v3.sqlite', 'backups/upgrade-test/sessions.sqlite'])
+        self.assertEqual(sorted(pathlib.Path(record['path']).as_posix() for record in records), ['backups/upgrade-test/mobile-v3.sqlite.gz', 'backups/upgrade-test/sessions.sqlite.gz'])
+        self.assertTrue(all(record.get('compressed') == 'gzip' for record in records))
+        self.assertFalse((folder / 'mobile-v3.sqlite').exists())
         self.assertFalse((folder / 'operations').exists())
         with closing(sqlite3.connect(shared / 'mobile-v3.sqlite')) as source, source:
             source.execute('UPDATE progress SET value=2')
-        with closing(sqlite3.connect(folder / 'mobile-v3.sqlite')) as backup:
+        restored = self.folder / 'restored.sqlite'
+        with gzip.open(folder / 'mobile-v3.sqlite.gz', 'rb') as inp, restored.open('wb') as out:
+            shutil.copyfileobj(inp, out)
+        with closing(sqlite3.connect(restored)) as backup:
             self.assertEqual(backup.execute('SELECT value FROM progress').fetchone(), (1,))
         with closing(sqlite3.connect(shared / 'mobile-v3.sqlite')) as source:
             self.assertEqual(source.execute('SELECT value FROM progress').fetchone(), (2,))
+
+    def test_backup_disk_headroom_and_pruning_safety(self):
+        shared = self.folder / 'shared2'
+        shared.mkdir()
+        for name in ['mobile-v3.sqlite', 'sessions.sqlite']:
+            with closing(sqlite3.connect(shared / name)) as source, source:
+                source.execute('CREATE TABLE t(v INTEGER)')
+                source.execute('INSERT INTO t VALUES(42)')
+        DiskUsage = namedtuple('usage', ['total', 'used', 'free'])
+        with patch.object(shutil, 'disk_usage', return_value=DiskUsage(10_000_000, 9_999_000, 1000)):
+            with self.assertRaisesRegex(RuntimeError, 'Insufficient free disk space'):
+                upgrade.online_backups(shared, shared / 'backups' / 'upgrade-lowdisk')
+        self.assertFalse((shared / 'backups' / 'upgrade-lowdisk').exists())
+
+        backups = shared / 'backups'
+        backups.mkdir(parents=True, exist_ok=True)
+        for index, name in enumerate(['upgrade-20261101-a', 'upgrade-20261102-b', 'upgrade-20261103-c', 'upgrade-20261104-d', 'daily-keep']):
+            entry = backups / name
+            entry.mkdir()
+            ts = 1_700_000_000 + index * 100
+            os.utime(entry, (ts, ts))
+        removed = upgrade.prune_upgrade_backups(backups, keep=2, protect=('upgrade-20261101-a',))
+        self.assertEqual(removed, ['upgrade-20261102-b'])
+        self.assertTrue((backups / 'upgrade-20261101-a').exists())
+        self.assertTrue((backups / 'upgrade-20261103-c').exists())
+        self.assertTrue((backups / 'upgrade-20261104-d').exists())
+        self.assertTrue((backups / 'daily-keep').exists())
+
+        releases = self.folder / 'releases'
+        releases.mkdir()
+        rel_names = ['20261101-base', '20261102-old1', '20261103-old2', '20261104-prev', '20261105-curr']
+        for index, name in enumerate(rel_names):
+            entry = releases / name
+            (entry / 'deployment').mkdir(parents=True)
+            ts = 1_700_000_000 + index * 100
+            if name == '20261105-curr':
+                (entry / 'deployment' / 'result.json').write_text(json.dumps({'publicResourceDependency': '20261101-base'}))
+            os.utime(entry, (ts, ts))
+        pruned_rels = upgrade.prune_old_releases(releases, keep=2, protect=('20261105-curr', '20261104-prev'))
+        self.assertEqual(sorted(pruned_rels), ['20261102-old1', '20261103-old2'])
+        self.assertTrue((releases / '20261101-base').exists(), 'publicResourceDependency must stay protected')
+        self.assertTrue((releases / '20261104-prev').exists())
+        self.assertTrue((releases / '20261105-curr').exists())
+
+    def test_rolling_backup_script_compresses_verifies_and_prunes(self):
+        compile(ROLLING_SCRIPT.read_text(), str(ROLLING_SCRIPT), 'exec')
+        shared = self.folder / 'rolling-shared'
+        shared.mkdir()
+        for name in ['mobile-v3.sqlite', 'sessions.sqlite']:
+            with closing(sqlite3.connect(shared / name)) as source, source:
+                source.execute('PRAGMA journal_mode=WAL')
+                source.execute('CREATE TABLE items(x TEXT)')
+                source.execute("INSERT INTO items VALUES('ok')")
+        for stamp in ['20261126-040000', '20261127-040000', '20261128-040000']:
+            res = rolling.run_rolling_backup(shared, keep=2, min_free_bytes=0, timestamp=stamp)
+            self.assertEqual(res['folder'], 'daily-' + stamp)
+            folder = shared / 'backups' / ('daily-' + stamp)
+            self.assertTrue((folder / 'mobile-v3.sqlite.gz').is_file())
+            self.assertTrue((folder / 'sessions.sqlite.gz').is_file())
+            self.assertTrue((folder / 'backup.json').is_file())
+        remaining = sorted(p.name for p in (shared / 'backups').iterdir() if p.is_dir())
+        self.assertEqual(remaining, ['daily-20261127-040000', 'daily-20261128-040000'])
 
 
 if __name__ == '__main__':

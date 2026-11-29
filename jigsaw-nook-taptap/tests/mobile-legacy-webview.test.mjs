@@ -12,7 +12,9 @@ import {spawn} from 'node:child_process';
 const ORIGIN='https://ma-h5-al.tapimg.com';
 const OLD='Mozilla/5.0 (Linux; Android 10; ABR-AL00 Build/ABR-AL00; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/88.0.4324.93 Mobile Safari/537.36';
 const NEW='Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.39 Mobile Safari/537.36';
-const HARMONY='Mozilla/5.0 (Linux; Android 12; HarmonyOS; NOH-AN00; HMSCore 6.13.0.302) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.5735.196 Mobile Safari/537.36';
+const HARMONY_MODERN='Mozilla/5.0 (Linux; Android 12; HarmonyOS; NOH-AN00; HMSCore 6.13.0.302) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.5735.196 Mobile Safari/537.36';
+const HUAWEI_TBS121='Mozilla/5.0 (Linux; Android 12; DBY-W09 Build/HUAWEIDBY-W09; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/121.0.6167.71 Mobile Safari/537.36';
+const ARKWEB_UNVERSIONED='Mozilla/5.0 (Phone; OpenHarmony 5.0) AppleWebKit/537.36 (KHTML, like Gecko) ArkWeb/4.1.6.1 Mobile Safari/537.36';
 async function gateway(extraEnv={}){
  const stage=mkdtempSync(resolve(tmpdir(),'jigsaw-legacy-webview-'));
  const env={...process.env,H5_PORT:'0',H5_HOST:'127.0.0.1',H5_UPSTREAM:'http://127.0.0.1:1',H5_ALLOWED_ORIGINS:ORIGIN,H5_SESSION_DB:resolve(stage,'sessions.sqlite'),MOBILE_DB:resolve(stage,'mobile.sqlite'),MOBILE_DAILY_APPEARANCES:resolve(stage,'appearances'),H5_AD_ASSISTANCE_ENABLED:'false',...extraEnv};
@@ -24,12 +26,14 @@ async function gateway(extraEnv={}){
  return {config,close,log:()=>log};
 }
 
-test('an old WebView gets solo-local play off in /config; others keep it; each User-Agent is logged once',async()=>{
+test('Chrome < 93 and unversioned ArkWeb/HarmonyOS get solo-local off; modern Huawei/HarmonyOS Chrome 93+ keep it',async()=>{
  const g=await gateway();
  try{
   assert.equal((await g.config(NEW)).soloLocalPlay,true);
+  assert.equal((await g.config(HARMONY_MODERN)).soloLocalPlay,true,'HarmonyOS running Chrome 114 is modern');
+  assert.equal((await g.config(HUAWEI_TBS121)).soloLocalPlay,true,'Huawei device running Chrome 121 WebView is modern');
   assert.equal((await g.config(OLD)).soloLocalPlay,false);
-  assert.equal((await g.config(HARMONY)).soloLocalPlay,false,'HarmonyOS/HUAWEI tokens count as old');
+  assert.equal((await g.config(ARKWEB_UNVERSIONED)).soloLocalPlay,false,'unversioned ArkWeb/OpenHarmony falls back to token gate');
   assert.equal((await g.config('')).soloLocalPlay,true,'no User-Agent: unchanged');
   await g.config(OLD);await g.config(OLD);
   const lines=g.log().split('\n').filter(line=>line.includes('"client_ua"')).map(line=>JSON.parse(line));
@@ -42,5 +46,5 @@ test('MOBILE_LEGACY_WEBVIEW=off stops the gate; MOBILE_LEGACY_UA_TOKENS empty le
  const off=await gateway({MOBILE_LEGACY_WEBVIEW:'off'});
  try{assert.equal((await off.config(OLD)).soloLocalPlay,true);assert.match(off.log(),/"legacy":false/);}finally{await off.close();}
  const versionOnly=await gateway({MOBILE_LEGACY_UA_TOKENS:''});
- try{assert.equal((await versionOnly.config(HARMONY)).soloLocalPlay,true);assert.equal((await versionOnly.config(OLD)).soloLocalPlay,false);}finally{await versionOnly.close();}
+ try{assert.equal((await versionOnly.config(ARKWEB_UNVERSIONED)).soloLocalPlay,true);assert.equal((await versionOnly.config(OLD)).soloLocalPlay,false);}finally{await versionOnly.close();}
 });
