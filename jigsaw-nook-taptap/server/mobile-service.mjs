@@ -137,9 +137,11 @@ export function createMobileService(options={}){
  CREATE INDEX IF NOT EXISTS mobile_requests_created ON mobile_requests(created_at);
  CREATE INDEX IF NOT EXISTS mobile_requests_room_action_created ON mobile_requests(created_at) WHERE scope GLOB 'room-action:*';
  CREATE TABLE IF NOT EXISTS mobile_ad_challenges(token TEXT PRIMARY KEY,owner TEXT NOT NULL,kind TEXT NOT NULL,request_id TEXT NOT NULL,context TEXT NOT NULL,auth_hash TEXT NOT NULL,expires_at INTEGER NOT NULL,used INTEGER NOT NULL DEFAULT 0,UNIQUE(owner,context,request_id));
+ CREATE INDEX IF NOT EXISTS mobile_ad_challenges_expires ON mobile_ad_challenges(expires_at);
  CREATE TABLE IF NOT EXISTS mobile_tool_uses(room_id TEXT NOT NULL,owner TEXT NOT NULL,kind TEXT NOT NULL,uses INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(room_id,owner,kind));
  CREATE INDEX IF NOT EXISTS mobile_tool_uses_owner_kind ON mobile_tool_uses(owner,kind);
  CREATE TABLE IF NOT EXISTS mobile_tool_grants(room_id TEXT NOT NULL,owner TEXT NOT NULL,request_id TEXT NOT NULL,kind TEXT NOT NULL,expires_at INTEGER NOT NULL,data TEXT NOT NULL,PRIMARY KEY(room_id,owner,request_id));
+ CREATE INDEX IF NOT EXISTS mobile_tool_grants_expires ON mobile_tool_grants(expires_at);
  CREATE TABLE IF NOT EXISTS mobile_settlements(room_id TEXT NOT NULL,owner TEXT NOT NULL,energy INTEGER NOT NULL,contribution INTEGER NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(room_id,owner));
  CREATE TABLE IF NOT EXISTS mobile_chat(id INTEGER PRIMARY KEY AUTOINCREMENT,room_id TEXT NOT NULL,owner TEXT NOT NULL,request_id TEXT NOT NULL,data TEXT NOT NULL,sent_at INTEGER NOT NULL,UNIQUE(room_id,owner,request_id));
  CREATE INDEX IF NOT EXISTS mobile_chat_room_id ON mobile_chat(room_id,id);
@@ -307,24 +309,39 @@ export function createMobileService(options={}){
   }catch(error){if(began){db.exec('ROLLBACK');for(const value of written)value.dirty=true;}throw error;}
  };
  const cursorTimer=setInterval(flushCursors,options.cursorFlushMs??500);cursorTimer.unref();
- // A room-action receipt stores the whole room reply for one drop and only guards client retries for a few minutes.
- // Keep a day of them and delete older ones in small batches, yielding between batches so a sweep never holds the
- // write lock for long. Other receipts (purchases, offline clears, invitations) are small and stay.
- const requestRetentionMs=options.requestRetentionMs??86400000,requestPruneBatch=options.requestPruneBatch??2000,requestPruneYieldMs=options.requestPruneYieldMs??50;
- const pruneRequestStatement=db.prepare("DELETE FROM mobile_requests WHERE rowid IN (SELECT rowid FROM mobile_requests WHERE created_at<? AND scope GLOB 'room-action:*' LIMIT ?)");
+ // Prune expired idempotency receipts and auxiliary log rows in small batches, yielding between batches so a sweep
+ // never holds the SQLite write lock for long. High-churn room-action receipts keep 1 day; other receipts keep 14 days
+ // (plenty for client retry windows without growing the DB forever); expired ad challenges & tool grants keep 7 days
+ // past expiry; raw analytics events keep 90 days.
+ const requestRetentionMs=options.requestRetentionMs??86400000,otherRequestRetentionMs=options.otherRequestRetentionMs??14*86400000,auxRetentionMs=options.auxRetentionMs??7*86400000,eventRetentionMs=options.eventRetentionMs??90*86400000;
+ const requestPruneBatch=options.requestPruneBatch??2000,requestPruneYieldMs=options.requestPruneYieldMs??50;
+ const prunePhases=[
+  {stmt:db.prepare("DELETE FROM mobile_requests WHERE rowid IN (SELECT rowid FROM mobile_requests WHERE created_at<? AND scope GLOB 'room-action:*' LIMIT ?)"),cutoff:now=>now-requestRetentionMs,countRequests:true},
+  {stmt:db.prepare('DELETE FROM mobile_requests WHERE rowid IN (SELECT rowid FROM mobile_requests WHERE created_at<? LIMIT ?)'),cutoff:now=>now-otherRequestRetentionMs,countRequests:true},
+  {stmt:db.prepare('DELETE FROM mobile_ad_challenges WHERE rowid IN (SELECT rowid FROM mobile_ad_challenges WHERE expires_at<? LIMIT ?)'),cutoff:now=>now-auxRetentionMs,countRequests:false},
+  {stmt:db.prepare('DELETE FROM mobile_tool_grants WHERE rowid IN (SELECT rowid FROM mobile_tool_grants WHERE expires_at<? LIMIT ?)'),cutoff:now=>now-auxRetentionMs,countRequests:false},
+  {stmt:db.prepare('DELETE FROM mobile_events WHERE rowid IN (SELECT rowid FROM mobile_events WHERE created_at<? LIMIT ?)'),cutoff:now=>now-eventRetentionMs,countRequests:false},
+ ];
  let requestPrune=null,requestPruneStep=null;
  // The sweep is published before its first batch runs: a sweep that finishes in one batch clears requestPrune
  // synchronously, and assigning afterwards would leave a settled promise there and stop every later sweep.
  const pruneRequests=()=>{
   if(requestPrune)return requestPrune;
   let finish;const sweep=requestPrune=new Promise(done=>{finish=done;});
-  let removed=0;
+  let phase=0,removed=0;
   const step=()=>{
    requestPruneStep=null;
-   let changes=0;try{changes=Number(pruneRequestStatement.run(clock()-requestRetentionMs,requestPruneBatch).changes);}catch(error){console.warn('mobile request prune stopped:',error.message);}
-   removed+=changes;
-   if(changes>=requestPruneBatch){requestPruneStep=setTimeout(step,requestPruneYieldMs);requestPruneStep.unref?.();}
-   else{requestPrune=null;finish(removed);}
+   try{
+    while(phase<prunePhases.length){
+     const current=prunePhases[phase];
+     const changes=Number(current.stmt.run(current.cutoff(clock()),requestPruneBatch).changes);
+     if(current.countRequests)removed+=changes;
+     if(changes>=requestPruneBatch){requestPruneStep=setTimeout(step,requestPruneYieldMs);requestPruneStep.unref?.();return;}
+     phase++;
+     if(changes>0&&phase<prunePhases.length){requestPruneStep=setTimeout(step,requestPruneYieldMs);requestPruneStep.unref?.();return;}
+    }
+   }catch(error){console.warn('mobile request prune stopped:',error.message);}
+   requestPrune=null;finish(removed);
   };
   step();
   return sweep;
@@ -602,6 +619,10 @@ export function createMobileService(options={}){
  }
  // A drop receipt keeps only the contribution; the whole room reply was ~12 KB per drop.
  const roomActionReceipt=result=>result.mobileContribution?{mobileContribution:result.mobileContribution}:{};
+ // Compact receipts for non-drop idempotent mutations: persist only the small outcome payload instead of full profile/room/task views.
+ const viewReceipt=view=>({store:()=>({}),restore:()=>view()});
+ const fieldReceipt=(key,view)=>({store:r=>({[key]:r[key]}),restore:s=>({...view(),[key]:s[key]})});
+ const roomTicketReceipt=(p,now)=>({store:r=>({token:r.token,playerId:r.playerId,roomId:r.room.id,...(r.inviteCode?{inviteCode:r.inviteCode}:{})}),restore:s=>({token:s.token,playerId:s.playerId,room:snapshotView(readRoom(s.roomId),now,null,p.id),...(s.inviteCode?{inviteCode:s.inviteCode}:{})})});
  function recordPlayerSnaps(room,ownerId,beforeGroups,groupId){
   if(room.diagnostic===true||room.visibility==='solo')return;
   const beforeGroup=beforeGroups.find(g=>g.id===groupId),afterGroup=room.puzzle.groups.find(g=>g.id===groupId);
@@ -855,7 +876,7 @@ export function createMobileService(options={}){
     ?{requestId:input.requestId,kind:'underlay',pieceIds:[],expiresAt:now+LEGACY_TOOL_MS,pausable:true,active:true,remainingMs:LEGACY_TOOL_MS,activeSince:now}
     :{requestId:input.requestId,kind:input.kind,pieceIds,expiresAt:now+(grantLasting?LASTING_TOOL_MS:LEGACY_TOOL_MS),...(grantLasting?{lasting:true,startedAt:now}:{})};
    db.prepare('INSERT INTO mobile_tool_grants VALUES(?,?,?,?,?,?)').run(room.id,p.id,input.requestId,input.kind,grant.expiresAt,JSON.stringify(grant));return view();
-  });
+  },viewReceipt(view));
  }
  function route(request,p,input,url,now){
   const path=url.pathname,method=request.method;
@@ -872,7 +893,7 @@ export function createMobileService(options={}){
      groups:Array.from({length:9},(_,n)=>({id:n,pieces:[n],dx:80+(n%3)*60,dy:80+Math.floor(n/3)*60,locked:false}))};
     const room={id:id(),ownerId:p.id,visibility:'private',diagnostic:true,title:'老头 · 九格拼合测试',artwork:creationArtwork(photo,48,request),puzzle,mobilePieces:9,mobileMode:'diagnostic',mobileInviteCode:null,revision:0,createdAt:now,expiresAt:now+86400000,completedAt:null,retentionVersion:2,lastPlayedAt:now,members:[],leases:{},startedAt:null,participants:{}};
     saveRoom(room);return join(room,p,{},now,request);
-   });
+   },roomTicketReceipt(p,now));
   }
   if(path==='/api/mobile/privacy-request')return privacy.route(request,input,now);
   if(path==='/api/mobile/social'||path.startsWith('/api/mobile/social/'))return social.route(request,p,input,url,now);
@@ -911,7 +932,7 @@ export function createMobileService(options={}){
      totalEnergy+=energy;results.push({clearId,levelId,status,energy,...(code?{code}:{})});
     }
     saveProfile(p);return {results,energy:totalEnergy,levels:levels.view(p.id,now),profile:profileView(p,now)};
-   });
+   },{store:r=>({results:r.results,energy:r.energy}),restore:s=>({results:s.results,energy:s.energy,levels:levels.view(p.id,now),profile:profileView(p,now)})});
   }
   if(path==='/api/mobile/profile'){
    if(method==='PATCH'){
@@ -926,9 +947,9 @@ export function createMobileService(options={}){
    return {...view,profile:profileView(p,now)};
   };
   if(path==='/api/mobile/collection'&&method==='GET')return collectionView();
-  if(path==='/api/mobile/collection/buy'&&method==='POST')return replay(p,'collection-buy',input,now,()=>{const purchase=collection.buy(p.id,input.packId,now);return {...collectionView(),purchase};});
-  if(path==='/api/mobile/collection/craft'&&method==='POST')return replay(p,'collection-craft',input,now,()=>{const crafted=collection.craft(p.id,input.decorationId,now);return {...collectionView(),crafted};});
-  if(path==='/api/mobile/collection/equip'&&method==='POST')return replay(p,'collection-equip',input,now,()=>{collection.equip(p.id,input.decorationId);return collectionView();});
+  if(path==='/api/mobile/collection/buy'&&method==='POST')return replay(p,'collection-buy',input,now,()=>{const purchase=collection.buy(p.id,input.packId,now);return {...collectionView(),purchase};},fieldReceipt('purchase',collectionView));
+  if(path==='/api/mobile/collection/craft'&&method==='POST')return replay(p,'collection-craft',input,now,()=>{const crafted=collection.craft(p.id,input.decorationId,now);return {...collectionView(),crafted};},fieldReceipt('crafted',collectionView));
+  if(path==='/api/mobile/collection/equip'&&method==='POST')return replay(p,'collection-equip',input,now,()=>{collection.equip(p.id,input.decorationId);return collectionView();},viewReceipt(collectionView));
   // 治愈时光: two completed rewarded ads unlock one picture permanently, capped at 2 unlock ads (1 picture) per Beijing day.
   // Only redeemed watches/unlocks consume the daily quota; unredeemed challenges from failed/closed ads
   // must not block retries, while /redeem atomically enforces the daily cap inside the DB transaction.
@@ -942,7 +963,7 @@ export function createMobileService(options={}){
    if(typeof input.imageId!=='string')fail(400,'INVALID_AD_IMAGE','请选择要解锁的图片');collection.adUnlockAlbum(input.imageId,now);
    consumeChallenge(p,{...input,kind:'image'},'unlock:'+input.imageId,'',now);
    const result=collection.unlockAdImage(p.id,input.imageId,now);return {...collectionView(),unlocked:{imageId:input.imageId,...result}};
-  });
+  },fieldReceipt('unlocked',collectionView));
   if(path==='/api/mobile/collection/unlock/cancel'&&method==='POST'){
    if(typeof input.imageId!=='string'||!requestKey(input.requestId)||typeof input.rewardToken!=='string')fail(400,'INVALID_AD_IMAGE','解锁请求无效');
    const row=db.prepare('SELECT * FROM mobile_ad_challenges WHERE token=? AND owner=? AND context=? AND kind=? AND request_id=?').get(input.rewardToken,p.id,'unlock:'+input.imageId,'image',input.requestId);
@@ -966,7 +987,7 @@ export function createMobileService(options={}){
    const doubled=collection.claimCompletionDouble(p.id,room.id,now);
    events.record(p.id,'completion-double',room.id,{coins:doubled.coins,fragments:doubled.fragments},now);
    return {doubled:{roomId:room.id,...doubled},completion:collection.completion(p.id,room.id),collection:collection.summary(p.id,now),profile:profileView(p,now)};
-  });
+  },{store:r=>({doubled:r.doubled}),restore:s=>({doubled:s.doubled,completion:collection.completion(p.id,s.doubled.roomId),collection:collection.summary(p.id,now),profile:profileView(p,now)})});
   if(path==='/api/mobile/completion/double/cancel'&&method==='POST'){
    if(typeof input.roomId!=='string'||!requestKey(input.roomId)||!requestKey(input.requestId)||typeof input.rewardToken!=='string')fail(400,'INVALID_ROOM','翻倍请求无效');
    const row=db.prepare('SELECT * FROM mobile_ad_challenges WHERE token=? AND owner=? AND context=? AND kind=? AND request_id=?').get(input.rewardToken,p.id,'completion-double:'+input.roomId,'completion-double',input.requestId);
@@ -980,16 +1001,16 @@ export function createMobileService(options={}){
   }
   if(retention&&path==='/api/mobile/retention/weekly-claim'&&method==='POST')return replay(p,'weekly-gift-claim',input,now,()=>{
    const granted=retention.claim(p,now);saveProfile(p);return {...retention.view(p.id,now,engine.dailyPuzzleDate(dailyClock(now))),granted,profile:profileView(p,now)};
-  });
+  },fieldReceipt('granted',()=>({...retention.view(p.id,now,engine.dailyPuzzleDate(dailyClock(now))),profile:profileView(p,now)})));
   if(path==='/api/mobile/tuanzi'||path.startsWith('/api/mobile/tuanzi/'))return tuanziRoute(request,p,input,path,now);
   if(!web&&path==='/api/mobile/redeem'&&method==='POST'){
    if(!redeem)fail(503,'REDEEM_DISABLED','兑换功能暂未开放');
-   return replay(p,'redeem-code',input,now,()=>{const redeemed=redeem.claim(p,input.code,now);saveProfile(p);return {redeemed,profile:profileView(p,now)};});
+   return replay(p,'redeem-code',input,now,()=>{const redeemed=redeem.claim(p,input.code,now);saveProfile(p);return {redeemed,profile:profileView(p,now)};},fieldReceipt('redeemed',()=>({profile:profileView(p,now)})));
   }
   if(path==='/api/mobile/tasks'&&method==='GET')return taskView();
-  if(path==='/api/mobile/gifts/open'&&method==='POST')return replay(p,'gift-open',input,now,()=>{const opened=tasks.open(p,input,now);return {...taskView(),opened};});
-  if(path==='/api/mobile/invitations/share'&&method==='POST')return replay(p,'invitation-share',input,now,()=>{if(shareRewards&&input.shared!==true)fail(403,'SHARE_REQUIRED','请通过分享面板完成分享，复制链接不计奖励');const shared=tasks.share(p,input,now);return {...taskView(),shared};});
-  if(path==='/api/mobile/invitations/accept'&&method==='POST')return replay(p,'invitation-accept',input,now,()=>{const accepted=tasks.accept(p,input,now);return {...taskView(),accepted};});
+  if(path==='/api/mobile/gifts/open'&&method==='POST')return replay(p,'gift-open',input,now,()=>{const opened=tasks.open(p,input,now);return {...taskView(),opened};},fieldReceipt('opened',taskView));
+  if(path==='/api/mobile/invitations/share'&&method==='POST')return replay(p,'invitation-share',input,now,()=>{if(shareRewards&&input.shared!==true)fail(403,'SHARE_REQUIRED','请通过分享面板完成分享，复制链接不计奖励');const shared=tasks.share(p,input,now);return {...taskView(),shared};},fieldReceipt('shared',taskView));
+  if(path==='/api/mobile/invitations/accept'&&method==='POST')return replay(p,'invitation-accept',input,now,()=>{const accepted=tasks.accept(p,input,now);return {...taskView(),accepted};},fieldReceipt('accepted',taskView));
   if(path==='/api/mobile/share/challenge'&&method==='POST'){
    if(!shareRewards||web)fail(503,'SHARE_UNAVAILABLE','当前平台未开放分享奖励');
    // Keep legacy supply share endpoints working for older TapTap/WeChat clients; new TapTap UI only calls /api/mobile/supply/*.
@@ -1010,7 +1031,7 @@ export function createMobileService(options={}){
    if(!shareRewards||web)fail(503,'SHARE_UNAVAILABLE','当前平台未开放分享奖励');
    if(input.context!=='supply'||!['energy','create'].includes(input.kind))fail(400,'INVALID_SUPPLY','补给种类无效');
    if(p.supply[input.kind]>=supplyCap(input.kind))fail(409,'SUPPLY_FULL','库存已满');if(input.kind==='energy'&&p.shareEnergyDay===shareEnergyDay(now))fail(409,'SHARE_DAILY_LIMIT',SHARE_ENERGY_DAILY_TEXT);consumeChallenge(p,input,'share:supply','',now);p.supply[input.kind]++;if(input.kind==='energy')p.shareEnergyDay=shareEnergyDay(now);saveProfile(p);return profileView(p,now);
-  });
+  },viewReceipt(()=>profileView(p,now)));
   if(path==='/api/mobile/supply/challenge'&&method==='POST')return challenge(p,{kind:input.kind,requestId:input.requestId,allowSkip:input.adSkipped===true},now);
   if(path==='/api/mobile/supply/redeem'&&method==='POST')return replay(p,'supply-redeem',input,now,()=>{
    if(!adsEnabled&&!(!web&&input.adSkipped===true))fail(503,'ADS_UNAVAILABLE','当前平台暂未开放广告，请稍后再试');
@@ -1029,7 +1050,7 @@ export function createMobileService(options={}){
     if(p.energyAdCount>=ENERGY_AD_DAILY_LIMIT){p.energy=Math.max(p.energy,playerEnergyCap(p));p.energyAt=now;}
    }
    saveProfile(p);return profileView(p,now);
-  });
+  },viewReceipt(()=>profileView(p,now)));
   if(path==='/api/mobile/supply/cancel'&&method==='POST'){
    if(!['energy','create'].includes(input.kind)||!requestKey(input.requestId)||typeof input.rewardToken!=='string')fail(400,'INVALID_SUPPLY','补给请求无效');
    const challenge=db.prepare("SELECT * FROM mobile_ad_challenges WHERE token=? AND owner=? AND context='supply' AND kind=? AND request_id=?").get(input.rewardToken,p.id,input.kind,input.requestId);
@@ -1040,7 +1061,7 @@ export function createMobileService(options={}){
   if(path==='/api/mobile/supply/use'&&method==='POST')return replay(p,'supply-use',input,now,()=>{
    if(!energyEnabled)fail(409,'ENERGY_UNAVAILABLE','网页版无需体力补给');
    if(input.kind!=='energy')fail(400,'INVALID_SUPPLY','建房券会在创建成功时使用');if(unlimitedEnergyToday(p,now))fail(409,'ENERGY_UNLIMITED_TODAY','今日已解锁无限体力，补满体力包已为你保留');if(p.energy>=playerEnergyCap(p))fail(409,'ENERGY_FULL','体力已满，无需使用');if(p.supply.energy<1)fail(409,'SUPPLY_EMPTY','没有体力包');p.supply.energy--;p.energy=playerEnergyCap(p);p.energyAt=now;saveProfile(p);return profileView(p,now);
-  });
+  },viewReceipt(()=>profileView(p,now)));
   if(path==='/api/rewarded/challenge'&&method==='POST'){
    if(typeof input.context!=='string'||!/^room\/[a-f0-9]{32}$/.test(input.context)||!['hint','underlay'].includes(input.kind))fail(400,'INVALID_TOOL','广告工具请求无效');
    const room=readRoom(input.context.slice(5));authorize(room,request,now);
@@ -1111,7 +1132,7 @@ export function createMobileService(options={}){
    const room={id:id(),ownerId:p.id,visibility,title:photo.title,artwork,puzzle:engine.createFittedPuzzle(photo.id,grid.cols,grid.rows),mobilePieces:pieces,mobileMode:mode,mobileDay:mode==='daily'?engine.dailyPuzzleDate(dailyClock(now)):null,mobileInviteCode:visibility==='private'?randomBytes(16).toString('hex'):null,revision:0,createdAt:now,expiresAt:now+30*86400000,completedAt:null,retentionVersion:2,lastPlayedAt:now,members:[],leases:{},startedAt:null,participants:{}};
    if(level)room.mobileLevelId=level.id;
    if(starter)p.starterSelectionAvailable=false;else if(needsTicket)p.supply.create--;requestCreatedRooms?.add(room.id);saveRoom(room);events.record(p.id,'room-create',room.id,{mode,pieces,visibility},now);if(level)events.record(p.id,'level-start',room.id,{levelId:level.id,pieces},now);return join(room,p,{},now,request);
-  });
+  },roomTicketReceipt(p,now));
   const match=/^\/api\/rooms\/([a-f0-9]{32})(?:\/(join|cursors|cheers|chat|assistance|management|continuation|invitation|tap-preview))?$/.exec(path);
   if(!match)fail(404,'NOT_FOUND','接口不存在');const preloadedRoom=request[diagnosticTransport]?.room;const room=preloadedRoom&&preloadedRoom.id===match[1]?preloadedRoom:readRoom(match[1]),part=match[2];
   if(room.diagnostic===true&&(room.ownerId!==p.id||!diagnosticAllowed(p.id)))fail(403,'DIAGNOSTIC_FORBIDDEN','该测试房间仅对指定账号开放');
@@ -1227,15 +1248,15 @@ export function createMobileService(options={}){
   if(method!=='POST')fail(405,'METHOD_NOT_ALLOWED','请求方式无效');
   if(!tuanzi.ensure(p.id,now))fail(403,'TUANZI_LOCKED','通关故事 1-2 后，团子就会搬进小窝');
   tuanzi.advance(p.id,now);
-  if(path==='/api/mobile/tuanzi/buy')return replay(p,'tuanzi-buy',input,now,()=>{const bought=tuanzi.buy(p.id,input.itemId,input.requestId,now);return {...view(),bought};});
-  if(path==='/api/mobile/tuanzi/pack')return replay(p,'tuanzi-pack',input,now,()=>{const packed=tuanzi.pack(p.id,input,now);return {...view(),packed};});
-  if(path==='/api/mobile/tuanzi/sill')return replay(p,'tuanzi-sill',input,now,()=>{const sill=tuanzi.sill(p.id,now);return {...view(),sillClaimed:sill};});
-  if(path==='/api/mobile/tuanzi/postcards/read')return replay(p,'tuanzi-read',input,now,()=>{const read=tuanzi.read(p.id,input.cardIds,now);return {...view(),read};});
+  if(path==='/api/mobile/tuanzi/buy')return replay(p,'tuanzi-buy',input,now,()=>{const bought=tuanzi.buy(p.id,input.itemId,input.requestId,now);return {...view(),bought};},fieldReceipt('bought',view));
+  if(path==='/api/mobile/tuanzi/pack')return replay(p,'tuanzi-pack',input,now,()=>{const packed=tuanzi.pack(p.id,input,now);return {...view(),packed};},fieldReceipt('packed',view));
+  if(path==='/api/mobile/tuanzi/sill')return replay(p,'tuanzi-sill',input,now,()=>{const sill=tuanzi.sill(p.id,now);return {...view(),sillClaimed:sill};},fieldReceipt('sillClaimed',view));
+  if(path==='/api/mobile/tuanzi/postcards/read')return replay(p,'tuanzi-read',input,now,()=>{const read=tuanzi.read(p.id,input.cardIds,now);return {...view(),read};},fieldReceipt('read',view));
   const card=/^\/api\/mobile\/tuanzi\/postcards\/([a-z0-9-]{1,64})\/(complete|room)$/.exec(path);
   if(card?.[2]==='complete')return replay(p,'tuanzi-complete',input,now,()=>{
    if(!Number.isSafeInteger(input.elapsedMs)||input.elapsedMs<0)fail(400,'TUANZI_COMPLETE_INVALID','拼图记录无效');
    const completed=tuanzi.completeCard(p.id,card[1],now);return {...view(),completed};
-  });
+  },fieldReceipt('completed',view));
   // A private table for a gallery postcard: friends join by invite, it costs no energy, never reaches the lobby
   // and does not take one of the five unfinished-room slots.
   if(card?.[2]==='room')return replay(p,'tuanzi-room',input,now,()=>{
@@ -1246,7 +1267,7 @@ export function createMobileService(options={}){
    const artwork=creationArtwork(photo,row.pieces,request),grid=mobileGridForPhoto({...photo,...artwork},row.pieces,'postcard');if(!grid)fail(400,'UNSUPPORTED_RESOLUTION','图片不支持该片数');
    const room={id:id(),ownerId:p.id,visibility:'private',title:photo.title,artwork,puzzle:engine.createFittedPuzzle(photo.id,grid.cols,grid.rows),mobilePieces:row.pieces,mobileMode:'postcard',mobileDay:null,mobileInviteCode:randomBytes(16).toString('hex'),revision:0,createdAt:now,expiresAt:now+30*86400000,completedAt:null,retentionVersion:2,lastPlayedAt:now,members:[],leases:{},startedAt:null,participants:{},tuanziCard:{owner:p.id,cardId:card[1]}};
    requestCreatedRooms?.add(room.id);saveRoom(room);events.record(p.id,'room-create',room.id,{mode:'postcard',pieces:row.pieces,visibility:'private'},now);return join(room,p,{},now,request);
-  });
+  },roomTicketReceipt(p,now));
   fail(404,'NOT_FOUND','接口不存在');
  }
  async function bindTapTap(request){
@@ -1418,7 +1439,8 @@ export function createMobileService(options={}){
    try{
     const isMoveAction=(transport?.input?.action?.type??input?.type)==='move';
     const p=readProfile(request.identity,now);if(needsName(p))p.name=randomName(p.id);
-    if(!isMoveAction){saveProfile(p);social.touch(p.id,now);tuanziSide('activity',()=>tuanzi.activity(p.id,now));}
+    const isNewProfile=requestProfileData?.get(p.id)===null;
+    if(!isMoveAction){saveProfile(p);if(isNewProfile&&url.pathname!=='/api/room-history')roomHistory.markSeeded(p.id);social.touch(p.id,now);tuanziSide('activity',()=>tuanzi.activity(p.id,now));}
     const execute=(action,since,preloadedRoom)=>{
      const before=action.type==='drop'?structuredClone(p):null;
      const subRequest=preloadedRoom?{...request,[diagnosticTransport]:{...transport,room:preloadedRoom,deferSave:true}}:request;

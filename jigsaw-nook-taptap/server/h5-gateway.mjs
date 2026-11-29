@@ -39,14 +39,15 @@ function updateCookies(cookies,lines){
   return [...values].map(([k,v])=>k+'='+v).join('; ');
 }
 // TapTap v53.3 and older call built-ins that WebViews before Chrome 93 lack: Array.prototype.at in every solo-local
-// drop and Object.hasOwn in each WebSocket action reply. On those phones pieces looked placed at 0 / 12 and drags were
-// cancelled (2026-11-02, Huawei P50 Pro). Such a WebView gets solo-local play off in /config and no WebSocket actions on
-// its realtime connection, so it plays with HTTP drags. One log line per distinct User-Agent, kind and hour.
+// drop and Object.hasOwn in each WebSocket action reply (2026-11-02, Huawei P50 Pro). When a WebView reports a
+// Chromium/Chrome version, only Chrome < 93 is treated as legacy so modern Huawei/HarmonyOS devices running Chrome 93+
+// keep solo-local play and WebSocket actions; unversioned legacy tokens still fall back safely.
 export const LEGACY_UA_TOKENS=/HarmonyOS|OpenHarmony|ArkWeb|HUAWEI|HMSCore/i;
 export function legacyWebView(userAgent,tokens=LEGACY_UA_TOKENS){
   if(typeof userAgent!=='string'||!userAgent)return false;
   const chrome=/\b(?:Chrome|Chromium)\/(\d+)\./.exec(userAgent);
-  return !!chrome&&Number(chrome[1])<93||!!tokens&&tokens.test(userAgent);
+  if(chrome)return Number(chrome[1])<93;
+  return !!tokens&&tokens.test(userAgent);
 }
 export function createH5Gateway(options){
   const target=new URL(options.upstream??'http://127.0.0.1');
@@ -59,8 +60,11 @@ export function createH5Gateway(options){
   if(databasePath!==':memory:'){mkdirSync(dirname(resolve(databasePath)),{recursive:true,mode:0o700});}
   const db=new DatabaseSync(databasePath);
   if(databasePath!==':memory:')chmodSync(databasePath,0o600);
-  db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS h5_sessions(token_hash TEXT PRIMARY KEY,cookies TEXT NOT NULL,expires_at INTEGER NOT NULL);');
+  db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS h5_sessions(token_hash TEXT PRIMARY KEY,cookies TEXT NOT NULL,expires_at INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS h5_sessions_expires ON h5_sessions(expires_at);');
   db.exec('CREATE TABLE IF NOT EXISTS h5_ad_watches(token TEXT PRIMARY KEY,session_key TEXT NOT NULL,context TEXT NOT NULL,kind TEXT NOT NULL,request_id TEXT NOT NULL,auth_hash TEXT NOT NULL,expires_at INTEGER NOT NULL,used INTEGER NOT NULL DEFAULT 0); CREATE UNIQUE INDEX IF NOT EXISTS h5_ad_request ON h5_ad_watches(session_key,context,request_id); CREATE TABLE IF NOT EXISTS h5_help(session_key TEXT NOT NULL,context TEXT NOT NULL,request_id TEXT NOT NULL,kind TEXT NOT NULL,grant_json TEXT NOT NULL,expires_at INTEGER NOT NULL,PRIMARY KEY(session_key,context,request_id));');
+  const maxSessions=Math.max(100,Number(options.maxSessions)||200000);
+  const sessionRateLimit=Math.max(10,Number(options.sessionRateLimit)||120);
+  const realtimeRateLimit=Math.max(10,Number(options.realtimeRateLimit)||240);
   const adsEnabled=options.adAssistanceEnabled===true&&Boolean(options.rewardedAdUnitId);
   const tickets=new Map(),limits=new Map(),deniedOrigins=new Map();
   const logDeniedOrigin=source=>{
@@ -221,11 +225,11 @@ export function createH5Gateway(options){
         json(response,200,{rewardedAdUnitId:available?options.rewardedAdUnitId||'':'',...orientationUnits,adRewardEnabled:available,mobileMode:options.mobileService?.mode??null,...(options.mobileService?.realtime?{realtime:{version:1}}:{}),capabilities:{...capabilities,ads:available,...(legacy?{soloLocalPlay:false}:{})}});return;
       }
       if(url.pathname==='/h5/session'&&request.method==='POST'){
-        if(!requestLimit(request,'session',30)){json(response,429,{error:'请稍后再试'},{'Retry-After':'60'});return;}
+        if(!requestLimit(request,'session',sessionRateLimit)){json(response,429,{error:'请稍后再试'},{'Retry-After':'60'});return;}
         await readBody(request);cleanup.run(Date.now());
         db.prepare('DELETE FROM h5_ad_watches WHERE expires_at<?').run(Date.now()-86400000);
         db.prepare('DELETE FROM h5_help WHERE expires_at<?').run(Date.now()-86400000);
-        if(db.prepare('SELECT COUNT(*) n FROM h5_sessions').get().n>=10000){json(response,503,{error:'暂时无法连接，请稍后再试'});return;}
+        if(db.prepare('SELECT COUNT(*) n FROM h5_sessions').get().n>=maxSessions){json(response,503,{error:'暂时无法连接，请稍后再试'});return;}
         const token=randomBytes(32).toString('hex');
         insert.run(digest(token),'puzzle_guest='+randomBytes(32).toString('hex'),Date.now()+SESSION_MS);
         json(response,201,{token});return;
@@ -326,7 +330,7 @@ export function createH5Gateway(options){
     realtime=createRoomRealtimeHub({server,path:'/h5/realtime',addressOf:clientAddress,
       allowOrigin:source=>!source||origins.has(source)&&source!=='null',
       subscribe(request,message){
-        if(!requestLimit(request,'realtime',60))throw Object.assign(Error('请稍后再试'),{status:429,code:'REALTIME_RATE_LIMIT'});
+        if(!requestLimit(request,'realtime',realtimeRateLimit))throw Object.assign(Error('请稍后再试'),{status:429,code:'REALTIME_RATE_LIMIT'});
         const session=requireSession(request,message.session);
         const legacy=clientWebView(request,'realtime'),context=service.subscribe({roomId:message.roomId,identity:session.key,authorization:'Bearer '+message.token,artworkSnapshot:true,sessionToken:message.session});
         return !legacy?context:context&&typeof context.then==='function'?context.then(legacyRealtime):legacyRealtime(context);
@@ -368,8 +372,14 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).hr
   // token pattern (empty: Chrome < 93 only).
   let legacyTokens;
   if(process.env.MOBILE_LEGACY_UA_TOKENS!==undefined){try{legacyTokens=process.env.MOBILE_LEGACY_UA_TOKENS?new RegExp(process.env.MOBILE_LEGACY_UA_TOKENS,'i'):null;}catch{console.warn(JSON.stringify({event:'legacy_ua_tokens_invalid'}));}}
+  const realtimeEnvOptions={
+    ...(Number(process.env.H5_REALTIME_MAX_CONNECTIONS)>0?{maxConnections:Number(process.env.H5_REALTIME_MAX_CONNECTIONS)}:{}),
+    ...(Number(process.env.H5_REALTIME_MAX_PER_IP)>0?{maxConnectionsPerAddress:Number(process.env.H5_REALTIME_MAX_PER_IP)}:{}),
+  };
   const server=createH5Gateway({
     legacyWebView:{gate:process.env.MOBILE_LEGACY_WEBVIEW!=='off',...(legacyTokens!==undefined?{tokens:legacyTokens}:{})},
+    maxSessions:Number(process.env.H5_MAX_SESSIONS)||undefined,
+    realtimeOptions:realtimeEnvOptions,
     publicApiBase:process.env.H5_PUBLIC_API_BASE,publicGameBase:process.env.H5_PUBLIC_GAME_BASE,
     mobileService,assetDir:process.env.MOBILE_ASSET_DIR||resolve('public'),
     upstream:process.env.H5_UPSTREAM||'https://jigsawnook.online',

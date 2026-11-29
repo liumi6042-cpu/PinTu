@@ -62,7 +62,10 @@ test('weekly claim gives supply once, replays durable response and describes tod
  assert.deepEqual(f.claim(input),first);
  f.advance();assert.equal(f.view().weeklyGift.tomorrowDay,3);
  assert.equal(f.view().weeklyGift.days[1].state,'today');
- assert.deepEqual(f.claim(input),first,'replay after midnight cannot claim another gift');
+ const replayed=f.claim(input);
+ assert.deepEqual(replayed.granted,first.granted,'replay after midnight cannot claim another gift');
+ assert.equal(replayed.weeklyGift.claimed,1);
+ assert.equal(replayed.profile.supply.energy,first.profile.supply.energy);
  assert.equal(f.claim().granted.day,2);
 });
 

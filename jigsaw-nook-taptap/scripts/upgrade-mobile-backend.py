@@ -4,6 +4,7 @@ Only the mobile current symlink and mobile service are switched. Immutable
 public resources are verified before being reused from the previous release.
 """
 import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -42,6 +43,7 @@ CODE_PATHS = {
 }
 RELEASE_PATTERN = r'\d{8}-[a-z0-9-]{2,32}'
 SHA_PATTERN = r'[a-f0-9]{64}'
+MIN_BACKUP_FREE_HEADROOM_BYTES = 1536 * 1024 * 1024
 
 
 def ensure(condition, message):
@@ -242,27 +244,122 @@ def extract_regular_files(archive, target, *, previous_public=None, assets=()):
             destination.chmod(0o644)
 
 
-def online_backups(shared, folder):
+def compress_and_verify_gzip(source, destination):
+    """Stream-compress source to destination (.gz), verify lossless round-trip, then remove source."""
+    raw_hash = hashlib.sha256()
+    raw_size = 0
+    with source.open('rb') as inp, gzip.open(destination, 'wb', compresslevel=6) as out:
+        for chunk in iter(lambda: inp.read(1024 * 1024), b''):
+            raw_hash.update(chunk)
+            raw_size += len(chunk)
+            out.write(chunk)
+    verify_hash = hashlib.sha256()
+    verify_size = 0
+    with gzip.open(destination, 'rb') as check:
+        for chunk in iter(lambda: check.read(1024 * 1024), b''):
+            verify_hash.update(chunk)
+            verify_size += len(chunk)
+    ensure(verify_size == raw_size and verify_hash.hexdigest() == raw_hash.hexdigest(), 'Gzip backup verification failed: ' + str(destination))
+    destination.chmod(0o600)
+    source.unlink()
+    return raw_size, raw_hash.hexdigest(), destination.stat().st_size, digest(destination)
+
+
+def check_backup_disk_headroom(shared, databases, min_free_bytes=MIN_BACKUP_FREE_HEADROOM_BYTES):
+    needed = sum(path.stat().st_size for path in databases) + min_free_bytes
+    free = shutil.disk_usage(shared).free
+    ensure(free >= needed, f'Insufficient free disk space for online backup: {free} bytes available, need at least {needed} bytes')
+    return free
+
+
+def online_backups(shared, folder, *, compress=True, min_free_bytes=MIN_BACKUP_FREE_HEADROOM_BYTES):
     # Only the live databases at the top of shared/. Snapshots in operations/ and backups/ are backups already; copying
     # them too filled the disk on 2026-10-30 (about 5 GB of release snapshots) and took the service down.
     databases = sorted(path for path in shared.glob('*') if path.is_file() and path.suffix in ('.sqlite', '.sqlite3', '.db'))
     ensure(shared / 'mobile-v3.sqlite' in databases and shared / 'sessions.sqlite' in databases, 'Expected persistent mobile/session databases missing')
+    check_backup_disk_headroom(shared, databases, min_free_bytes=min_free_bytes)
     folder.mkdir(mode=0o700, parents=True, exist_ok=False)
     records = []
-    for source in databases:
-        ensure(not source.is_symlink() and shared in source.resolve().parents, 'Database path escapes shared storage')
-        destination = folder / source.relative_to(shared)
-        destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        # VACUUM INTO copies one consistent read snapshot; the page-by-page online backup restarts whenever the
-        # busy live database is written to and never finished on the 1.5 GB mobile-v3.sqlite (2026-10-30).
-        ensure(not destination.exists(), 'Backup destination exists: ' + str(destination))
-        with closing(sqlite3.connect(source.as_uri() + '?mode=ro', uri=True, timeout=30)) as original:
-            original.execute('VACUUM INTO ?', (str(destination),))
-        with closing(sqlite3.connect(destination.as_uri() + '?mode=ro', uri=True, timeout=30)) as backup:
-            ensure(backup.execute('PRAGMA quick_check').fetchone() == ('ok',), 'SQLite backup verification failed')
-        destination.chmod(0o600)
-        records.append({'path': str(destination.relative_to(shared)), 'sha256': digest(destination), 'bytes': destination.stat().st_size})
+    try:
+        for source in databases:
+            ensure(not source.is_symlink() and shared in source.resolve().parents, 'Database path escapes shared storage')
+            destination = folder / source.relative_to(shared)
+            destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            # VACUUM INTO copies one consistent read snapshot; the page-by-page online backup restarts whenever the
+            # busy live database is written to and never finished on the 1.5 GB mobile-v3.sqlite (2026-10-30).
+            ensure(not destination.exists(), 'Backup destination exists: ' + str(destination))
+            with closing(sqlite3.connect(source.as_uri() + '?mode=ro', uri=True, timeout=30)) as original:
+                original.execute('VACUUM INTO ?', (str(destination),))
+            with closing(sqlite3.connect(destination.as_uri() + '?mode=ro', uri=True, timeout=30)) as backup:
+                ensure(backup.execute('PRAGMA quick_check').fetchone() == ('ok',), 'SQLite backup verification failed')
+            if compress:
+                gz_destination = destination.with_name(destination.name + '.gz')
+                ensure(not gz_destination.exists(), 'Compressed backup destination exists: ' + str(gz_destination))
+                raw_size, raw_sha, gz_size, gz_sha = compress_and_verify_gzip(destination, gz_destination)
+                records.append({
+                    'path': str(gz_destination.relative_to(shared)),
+                    'sha256': gz_sha,
+                    'bytes': gz_size,
+                    'uncompressedBytes': raw_size,
+                    'uncompressedSha256': raw_sha,
+                    'compressed': 'gzip',
+                })
+            else:
+                destination.chmod(0o600)
+                records.append({'path': str(destination.relative_to(shared)), 'sha256': digest(destination), 'bytes': destination.stat().st_size})
+    except Exception:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
     return records
+
+
+def prune_upgrade_backups(backups_dir, *, keep=2, protect=()):
+    """Delete older upgrade-* backup folders while always preserving protected and newest backups."""
+    if not backups_dir.is_dir():
+        return []
+    keep_count = max(1, int(keep))
+    protected = set(protect)
+    candidates = [entry for entry in backups_dir.iterdir() if entry.is_dir() and not entry.is_symlink() and entry.name.startswith('upgrade-')]
+    candidates.sort(key=lambda entry: (entry.stat().st_mtime_ns, entry.name), reverse=True)
+    retained = protected | {entry.name for entry in candidates[:keep_count]}
+    removed = []
+    for entry in candidates:
+        if entry.name in retained:
+            continue
+        shutil.rmtree(entry)
+        removed.append(entry.name)
+    return removed
+
+
+def prune_old_releases(releases_dir, *, keep=5, protect=()):
+    """Delete obsolete release directories while preserving protected releases and their publicResourceDependency chain."""
+    if not releases_dir.is_dir():
+        return []
+    keep_count = max(2, int(keep))
+    candidates = [entry for entry in releases_dir.iterdir() if entry.is_dir() and not entry.is_symlink() and re.fullmatch(RELEASE_PATTERN, entry.name)]
+    candidates.sort(key=lambda entry: (entry.stat().st_mtime_ns, entry.name), reverse=True)
+    by_name = {entry.name: entry for entry in candidates}
+    retained = {name for name in protect if name in by_name} | {entry.name for entry in candidates[:keep_count]}
+    queue = list(retained)
+    while queue:
+        name = queue.pop()
+        result_file = by_name[name] / 'deployment' / 'result.json'
+        if not result_file.is_file():
+            continue
+        try:
+            dep = json.loads(result_file.read_text()).get('publicResourceDependency')
+        except (OSError, ValueError):
+            continue
+        if isinstance(dep, str) and dep in by_name and dep not in retained:
+            retained.add(dep)
+            queue.append(dep)
+    removed = []
+    for entry in candidates:
+        if entry.name in retained:
+            continue
+        shutil.rmtree(entry)
+        removed.append(entry.name)
+    return removed
 
 
 def switch_current(base, destination, name):
@@ -298,6 +395,9 @@ def main():
     parser.add_argument('--expect-current', required=True)
     parser.add_argument('--pc-service', type=validated_pc_service, default='jigsaw-web@3104.service', help='Current protected PC service; only a valid jigsaw-web@<port>.service is accepted')
     parser.add_argument('--check-only', action='store_true', help='Verify host/archive/resources without writing, switching or restarting')
+    parser.add_argument('--keep-backups', type=int, default=2, help='Number of newest upgrade-* backups to retain after verified switch')
+    parser.add_argument('--keep-releases', type=int, default=5, help='Number of newest release directories to retain after verified switch')
+    parser.add_argument('--no-compress-backup', action='store_true', help='Keep uncompressed SQLite upgrade backup instead of gzip')
     args = parser.parse_args()
     ensure(re.fullmatch(RELEASE_PATTERN, args.release) and re.fullmatch(RELEASE_PATTERN, args.expect_current), 'Invalid release identifier')
     ensure(re.fullmatch(SHA_PATTERN, args.sha256), 'Invalid archive digest')
@@ -341,7 +441,10 @@ def main():
                 resource_file(resource_tree, item)
         else:
             ensure(manifest.get('packageKind') in (None, 'full'), 'Unknown package kind')
-        preview = {'release': args.release, 'previousRelease': args.expect_current, 'archiveSha256': args.sha256, 'packageKind': manifest.get('packageKind', 'full'), 'payloadFiles': len(payload), 'resourceCount': len(assets), 'pcService': args.pc_service, 'checkOnly': args.check_only}
+        live_databases = sorted(path for path in shared.glob('*') if path.is_file() and path.suffix in ('.sqlite', '.sqlite3', '.db'))
+        ensure(shared / 'mobile-v3.sqlite' in live_databases and shared / 'sessions.sqlite' in live_databases, 'Expected persistent mobile/session databases missing')
+        free_bytes = check_backup_disk_headroom(shared, live_databases)
+        preview = {'release': args.release, 'previousRelease': args.expect_current, 'archiveSha256': args.sha256, 'packageKind': manifest.get('packageKind', 'full'), 'payloadFiles': len(payload), 'resourceCount': len(assets), 'pcService': args.pc_service, 'checkOnly': args.check_only, 'freeBytes': free_bytes}
         if args.check_only:
             ensure(fingerprint(protected, links, args.pc_service) == before and current.resolve() == old, 'Protected host state changed during check')
             print(json.dumps(preview))
@@ -360,7 +463,7 @@ def main():
         ensure(digest(archive) == args.sha256, 'Archive changed during preparation')
         record = target / 'deployment'
         record.mkdir(mode=0o700)
-        records = online_backups(shared, shared / 'backups' / ('upgrade-' + args.release))
+        records = online_backups(shared, shared / 'backups' / ('upgrade-' + args.release), compress=not args.no_compress_backup)
         backup_record = {'createdAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'databases': records, 'strategy': 'sqlite-online-backup; rollback keeps current shared data'}
         (record / 'backup.json').write_text(json.dumps(backup_record, indent=2) + '\n')
         (record / 'backup.json').chmod(0o600)
@@ -370,14 +473,14 @@ def main():
             switch_current(BASE, target, args.release)
             switched = True
             run('systemctl', 'restart', SERVICE)
-            # Up to 60 s: a release that adds an index builds it at startup, which on the 1.5 GB live database
-            # took longer than the former 10 s (2026-10-30).
-            for attempt in range(240):
+            # Up to 120 s: a release that adds an index builds it at startup, which on a multi-GB live database
+            # can take longer than 60 s under load.
+            for attempt in range(480):
                 try:
                     ensure(json_get('http://127.0.0.1:3292/healthz').get('mode') == 'mobile-v3-isolated', 'Unexpected health mode')
                     break
                 except Exception:
-                    if attempt == 239:
+                    if attempt == 479:
                         raise
                     time.sleep(.25)
             config = json_get('http://127.0.0.1:3292/h5/config')
@@ -388,6 +491,17 @@ def main():
             ensure(run('systemctl', 'is-active', SERVICE) == 'active', 'Mobile service is not active')
             ensure(fingerprint(protected, links, args.pc_service) == before, 'Protected PC/H5/config files changed')
             result = {**preview, 'active': True, 'backupCount': len(records), 'sharedDataPreserved': True, 'pcAndLegacyUnchanged': True, 'frontendDeployed': False, 'publicResourceDependency': resource_release}
+            (record / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
+            (record / 'result.json').chmod(0o600)
+            pruned_backups = []
+            pruned_releases = []
+            try:
+                pruned_backups = prune_upgrade_backups(shared / 'backups', keep=args.keep_backups, protect=('upgrade-' + args.release,))
+                pruned_releases = prune_old_releases(BASE / 'releases', keep=args.keep_releases, protect=(args.release, args.expect_current, *([resource_release] if resource_release else [])))
+            except Exception as prune_error:
+                result['pruneWarning'] = str(prune_error)
+            result['prunedBackups'] = pruned_backups
+            result['prunedReleases'] = pruned_releases
             (record / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
             (record / 'result.json').chmod(0o600)
             print(json.dumps(result))

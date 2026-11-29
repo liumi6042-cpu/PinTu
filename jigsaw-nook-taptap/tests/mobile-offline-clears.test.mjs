@@ -82,7 +82,11 @@ test('twenty entries sort across nonlexical chapters and numeric level indices',
 test('a missing predecessor defers a clear until a later fresh request, without consuming its clearId',t=>{
  const f=fixture(t);f.sync([f.clear()]);const third=f.clear('ch1-3'),requestId=rid(),deferred=f.sync([third],requestId);
  assert.equal(deferred.results[0].status,'deferred');assert.equal(deferred.energy,0);assert.equal(f.events().length,1);
- f.sync([f.clear('ch1-2')]);assert.deepEqual(f.sync([third],requestId),deferred,'the original request remains replayable');
+ const afterSecond=f.sync([f.clear('ch1-2')]),replayed=f.sync([third],requestId);
+ assert.deepEqual(replayed.results,deferred.results,'the original request remains replayable');
+ assert.equal(replayed.energy,0);
+ assert.equal(replayed.profile.energy,afterSecond.profile.energy);
+ assert.equal(replayed.levels.current.id,afterSecond.levels.current.id);
  assert.equal(f.sync([third]).results[0].status,'accepted');assert.equal(f.events().length,3);
 });
 
@@ -104,7 +108,9 @@ test('a level cleared offline still creates and completes online with no second 
 
 test('request replay survives restart, conflicts on body changes, and stays scoped to the owner',t=>{
  const f=fixture(t),entry=f.clear(),requestId=rid(),first=f.sync([entry],requestId);f.advance(1234);f.reopen({});
- assert.deepEqual(f.sync([entry],requestId),first);assert.equal(f.stored().energy,230);assert.equal(f.events().length,1);
+ const replayed=f.sync([entry],requestId);
+ assert.deepEqual(replayed.results,first.results);assert.equal(replayed.energy,first.energy);assert.deepEqual(replayed.levels,first.levels);assert.equal(replayed.profile.energy,first.profile.energy);
+ assert.equal(f.stored().energy,230);assert.equal(f.events().length,1);
  const conflict=f.call(path,{requestId,clears:[{...entry,elapsedMs:entry.elapsedMs+1}]});assert.equal(conflict.status,409);assert.equal(conflict.data.code,'REQUEST_CONFLICT');
  assert.equal(f.sync([entry],requestId,peer).results[0].status,'accepted');assert.equal(f.stored(peer).energy,230);
  const again=f.sync([{...entry,clearId:rid()}]);assert.equal(again.results[0].status,'duplicate');assert.equal(again.energy,0);assert.equal(f.stored().energy,230);

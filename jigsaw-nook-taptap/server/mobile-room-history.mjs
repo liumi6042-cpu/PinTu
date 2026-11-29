@@ -43,9 +43,12 @@ export function createMobileRoomHistory({db,card}){
     return {...value,title:completed?'已完成':value.title,completedAt:room.completedAt,lastJoinedAt:row.last_joined_at,unavailable:!!row.closed_at};
    });
  }
+ function markSeeded(owner){
+  db.prepare('INSERT OR IGNORE INTO mobile_room_history_seeded VALUES(?)').run(owner);
+ }
  function removeOwned(owner,roomId,now){
   // 删除自创入口不改历史、不删除房间，也不影响原有准入和奖励。
   db.prepare('INSERT OR IGNORE INTO mobile_room_list_removals VALUES(?,?,?)').run(owner,roomId,now);
  }
- return {joined,view,removeOwned,limits:{drafts:DRAFT_LIMIT,completed:COMPLETED_LIMIT}};
+ return {joined,view,removeOwned,markSeeded,limits:{drafts:DRAFT_LIMIT,completed:COMPLETED_LIMIT}};
 }

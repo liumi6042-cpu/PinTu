@@ -145,6 +145,7 @@ export function createMobileSocial({db,readProfile,replay,readRoom,authorizeRoom
   // Check before replay so a receipt from an older, permissive version cannot
   // bypass a host policy change. Reading history and structured invitations stay available.
   if(part==='/messages'&&input.kind==='text'&&!privateMessages)fail(403,'PRIVATE_MESSAGES_UNAVAILABLE','公开测试暂不开放自由文本私信，请使用房间邀请或预设短句');
+  const socialReceipt=['/requests','/requests/respond','/friends/remove','/block','/unblock'].includes(part)?{store:()=>({}),restore:()=>view(owner,now)}:undefined;
   return replay(p,'social:'+part,input,now,()=>{
    if(part==='/reports')return report(owner,input,request,now);
    const peer=peerOf(part.startsWith('/messages')?input.peer:input.code,owner);
@@ -188,7 +189,7 @@ export function createMobileSocial({db,readProfile,replay,readRoom,authorizeRoom
    const recent=db.prepare('SELECT sent_at FROM mobile_private_messages WHERE sender=? ORDER BY id DESC LIMIT 1').get(owner);if(recent&&now-recent.sent_at<3000)fail(429,'MESSAGE_RATE_LIMIT','消息发送较快，请稍后');
    const inserted=db.prepare('INSERT INTO mobile_private_messages(sender,recipient,kind,data,sent_at) VALUES(?,?,?,?,?)').run(owner,peer,input.kind,JSON.stringify(data),now);
    const row=db.prepare('SELECT * FROM mobile_private_messages WHERE id=?').get(inserted.lastInsertRowid);return {message:messageView(row,owner,now),serverTime:now};
-  });
+  },socialReceipt);
  }
  const areFriends=(owner,peer)=>isFriend(owner,peer)&&isFriend(peer,owner)&&!eitherBlocked(owner,peer);
  // Cards are true reads: do not use person()/ensure(), which may allocate a code.
