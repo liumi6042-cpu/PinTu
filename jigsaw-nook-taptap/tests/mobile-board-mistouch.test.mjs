@@ -90,16 +90,20 @@ test('two quick fingers on bare table still pinch-zoom',async()=>{
  up(board,[],[a,b]);board.destroy();
 });
 
-test('the 原图 thumbnail opens on lift; a drag that starts on it reaches the table',async()=>{
+test('the 原图 thumbnail opens on lift; dragging it moves the thumbnail without moving the table',async()=>{
  const {p,board}=await setup();board.showPreview=true;board.draw(p.ctx);
- const r=board.previewThumb;assert.ok(r,'thumbnail drawn');const t={id:1,x:r.x+r.w/2,y:r.y+r.h/2};
+ const r={...board.previewThumb};assert.ok(r,'thumbnail drawn');const t={id:1,x:r.x+r.w/2,y:r.y+r.h/2};
  assert.equal(down(board,[t],[t]),true);assert.equal(board.previewZoomed,false,'nothing opens on touch-down');
  up(board,[],[t]);assert.equal(board.previewZoomed,true,'a tap opens the large view on lift');
- board.showPreview=false;board.showPreview=true;board.draw(p.ctx);
+ board.closePreviewZoom();board.draw(p.ctx);
  const camera={...board.camera};down(board,[t],[t]);move(board,[{...t,x:t.x-40,y:t.y+30}]);
  assert.equal(board.previewZoomed,false,'a drag never opens the large view');
- assert.ok(board.pan||board.drag,'the table took over the finger');
+ assert.equal(board.pan,null,'dragging the thumbnail does not pan the table');
+ assert.equal(board.drag,null,'dragging the thumbnail does not grab a piece underneath');
  move(board,[{...t,x:t.x-70,y:t.y+50}]);up(board,[],[{...t,x:t.x-70,y:t.y+50}]);
- if(!board.drag)assert.notDeepEqual({x:board.camera.x,y:board.camera.y},{x:camera.x,y:camera.y},'the view panned');
+ board.draw(p.ctx);
+ assert.equal(board.previewZoomed,false,'releasing after a drag stays closed');
+ assert.deepEqual({x:board.camera.x,y:board.camera.y},{x:camera.x,y:camera.y},'the view stayed put');
+ assert.ok(Math.abs(board.previewThumb.x-(r.x-70))<.01&&Math.abs(board.previewThumb.y-(r.y+50))<.01,'the thumbnail moved to the new spot');
  board.destroy();
 });

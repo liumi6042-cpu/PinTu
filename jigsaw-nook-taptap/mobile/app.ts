@@ -4,7 +4,7 @@ import {Stage} from './ui';
 import {comicFor,reducedComicMotion,type Comic,type ComicPageState} from './story-comic';
 import {OfflineMode,OFFLINE_REQUIRED,type OfflineInput} from './offline-mode';
 import {cacheServerLevels,isOfflineFallbackError,preferOfflineLevelRoom} from '../lib/offline-play';
-import {PuzzleBoard,DRAG_SLOP} from './puzzle-board';
+import {PuzzleBoard,DRAG_SLOP,TRAY_LANDSCAPE_BOTTOM} from './puzzle-board';
 import {SocialPanel} from './social-panel';
 import {RoomInviteQueue,InviteSeenStore,pickIncomingInvite,type IncomingInvite,type InviteJob} from './friend-invite';
 import type {SocialPlayer,SocialSnapshot} from './social-types';
@@ -50,7 +50,7 @@ import {drawRoomPanelView,drawDesktopToolsPanel,drawToolColumnPanel,drawLandscap
 import {storyCompletionLinesPanel,drawCompletionTransitionPanel,drawSettleButtonPanel,drawCompletionSeatPanel,drawCompletionSeatsPanel,drawCompletionPicturePanel,drawCompletionBarPanel,drawCompletionContentPanel,drawLandscapeCompletionPanel,drawCompletionEffectsPanel} from './panels/completion-panel';
 
 /** Shown under 更多 so testers can tell which package they are running; bump it with every TapTap package. */
-const CLIENT_PACKAGE_VERSION='v53.46';
+const CLIENT_PACKAGE_VERSION='v53.47';
 /** Server /api/mobile/gifts/open validates 1..20 gifts per request; larger bulk opens are split into sequential batches. */
 const GIFT_OPEN_BATCH_LIMIT=20;
 
@@ -1605,6 +1605,8 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
  private roomZoomBase=1;
  private placeBoard(board:PuzzleBoard,topInset:number,fit:()=>void){
   board.phoneLandscapeRoom=this.platform.config.id!=='web'&&this.layout==='phoneLandscape';
+  // Only TapTap/WeChat phone landscape clears the bottom bar; tablet landscape, portrait, desktop and Web keep bottom controls below the tray.
+  board.trayBottomInset=board.phoneLandscapeRoom?TRAY_LANDSCAPE_BOTTOM:this.layout==='phoneLandscape'?58:75+(this.layout==='desktop'?this.currentViewport().bottom:0);
   board.selfDecoration=this.client.profile?.collection?.equipped??null;board.previewTopInset=topInset;
   // The closed landscape tool toggle sits in the top-right corner, so the thumbnail starts below it.
   // Landscape keeps 锁定 under the corner tool toggle; the 原图 thumbnail then moves up, left of that column.
@@ -1968,7 +1970,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
      [board?.trayOpen?'关闭碎片托盘':'打开碎片托盘 · 点选或拖出',()=>{if(board)board.trayOpen=!board.trayOpen;this.modal=null;this.toolsOpen=false;this.invalidate();}],
      ['整理散落拼块',()=>void this.run(async()=>{await room?.organize();this.modal=null;this.toolsOpen=false;this.note('散片已整理');})],
      [this.lockButtonEnabled?'关闭锁定按钮':'启用锁定按钮 · 锁住后单指不移动画面',()=>{this.setLockButtonEnabled(!this.lockButtonEnabled);this.modal=null;this.toolsOpen=false;this.invalidate();}],
-     [board?.showPreview?'关闭原图小窗':'原图小窗 · 点小窗可放大',()=>{if(board)board.showPreview=!board.showPreview;this.modal=null;this.invalidate();}],
+     [board?.showPreview?'关闭原图小窗':'原图小窗 · 可拖动，点小窗放大',()=>{if(board)board.showPreview=!board.showPreview;this.modal=null;this.invalidate();}],
      [this.minimapEnabled?'关闭小地图':'打开小地图 · 放大时左上角显示全桌',()=>{this.setMinimapEnabled(!this.minimapEnabled);this.modal=null;this.toolsOpen=false;this.invalidate();}],
     ] as const){if(label==='整理散落拼块'&&!this.soloRoom)continue;if(label.includes('小地图')&&this.layout==='desktop')continue;this.button(left,cy,width,label,action,'cream',40);cy+=51;}
     this.button(left,cy,width,'卡顿与网络诊断 · 查看帧率/延迟或复制日志',()=>this.showModal('lagFeedback'),'cream',40);cy+=51;
