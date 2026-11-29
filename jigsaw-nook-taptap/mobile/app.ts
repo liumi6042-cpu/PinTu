@@ -50,7 +50,7 @@ import {drawRoomPanelView,drawDesktopToolsPanel,drawToolColumnPanel,drawLandscap
 import {storyCompletionLinesPanel,drawCompletionTransitionPanel,drawSettleButtonPanel,drawCompletionSeatPanel,drawCompletionSeatsPanel,drawCompletionPicturePanel,drawCompletionBarPanel,drawCompletionContentPanel,drawLandscapeCompletionPanel,drawCompletionEffectsPanel} from './panels/completion-panel';
 
 /** Shown under 更多 so testers can tell which package they are running; bump it with every TapTap package. */
-const CLIENT_PACKAGE_VERSION='v53.47';
+const CLIENT_PACKAGE_VERSION='v53.48';
 /** Server /api/mobile/gifts/open validates 1..20 gifts per request; larger bulk opens are split into sequential batches. */
 const GIFT_OPEN_BATCH_LIMIT=20;
 
@@ -151,6 +151,7 @@ export class GameApp{
  private nineTimings=new Map<string,RoomRequestTiming>();
  private roomTimings=new Map<string,RoomRequestTiming&{at:number}>();
  private socialBgTick=0;
+ private lastRoomInputAt=0;
  private get nineGridAvailable(){return this.platform.config.id==='taptap'&&this.client.profile?.taptap?.diagnostics===true||this.platform.config.id==='web'&&this.client.config.identityMode==='web-cookie'&&this.client.profile?.diagnostics===true;}
  private get adminDiagnosticsAllowed(){return this.platform.config.development===true||this.nineGridAvailable;}
  /** Room network & lag diagnostics floating pill is open to all players (opt-in from Settings or lag prompt). */
@@ -166,10 +167,13 @@ export class GameApp{
   return state&&Number.isFinite(state.cols)&&Number.isFinite(state.rows)?state.cols*state.rows:0;
  }
  recordFrameSample(gapMs:number,drawMs:number,painted:boolean){
+  const now=Date.now();
   const active=this.route==='room'&&this.imageReady&&!this.hidden&&!this.completionFx&&!this.modalBlocksInput&&!this.nineGridRoom;
   const pieces=this.roomPieceCount();
-  const context=this.room?`${pieces}片/${this.board?.performanceDetails?.().gesture??'静止'}`:undefined;
-  if(this.lag.recordFrame({now:Date.now(),gapMs,drawMs,painted,active,context}))this.invalidate();
+  const gesture=this.board?.performanceDetails?.().gesture??'静止';
+  const interacting=gesture!=='静止'||(this.lastRoomInputAt>0&&now-this.lastRoomInputAt<=1500);
+  const context=this.room?`${pieces}片/${gesture}`:undefined;
+  if(this.lag.recordFrame({now,gapMs,drawMs,painted,active,interacting,context}))this.invalidate();
  }
  performanceDetails(){const board=this.board?.performanceDetails();return board?[board.gesture+' · '+board.pieces+'片 · 缓存'+(board.cache?'命中':'未使用'),'同步：'+(this.realtime?.connected?'实时连接':'请求同步'),'缓存重画 '+board.builds+' · 分配 '+board.allocations+' 次','缓冲 '+(board.bufferBytes/1048576).toFixed(1)+'MB · 触点 '+board.pointers]:['大厅'];}
  private setTeammateSoundEnabled(enabled:boolean){this.teammateSoundEnabled=enabled;if(this.board)this.board.teammateSoundEnabled=enabled;try{this.platform.storage.set(TEAMMATE_SOUND_KEY,enabled?'1':'0');}catch{}this.invalidate();}
@@ -185,7 +189,7 @@ export class GameApp{
   const members=snap?.members?.length??0,leases=Object.keys(snap?.leases??{}).length,cursors=this.board?.remoteCursorCount??0,rev=snap?.revision??0;
   const pieces=snap?.puzzle?snap.puzzle.cols*snap.puzzle.rows:(this.board?.performanceDetails?.().pieces??0);
   const mode=room?(offline?'离线':room.offlineFallback?'断连本地':localSolo?'单人本地':'多人联机'):'大厅/未入房';
-  const latestTiming=[...(this.roomTimings?.values()??[])].sort((a,b)=>b.at-a.at)[0];
+  const latestTiming=[...(this.roomTimings?.values()??[])].filter(t=>t.action!=='drop-start'&&t.action!=='drop-queue'&&t.action!=='drop-total').sort((a,b)=>b.at-a.at)[0];
   const rttShort=latestTiming?Math.round(latestTiming.ms)+'ms':'—';
   const hasPreview=d?.preview==='taptap-test',previewOn=d?.previewConnected===true,previewHybrid=previewOn&&d?.previewHybrid===true;
   const wsTag=room?(offline?'离线':localSolo?'本地':wsConnected?'WS✓':'WS断'):'大厅';
@@ -417,7 +421,7 @@ export class GameApp{
   this.maybeWeeklyGift();this.checkStreakToast();
   if(this.welcomePending)this.maybeWelcome();
   if(this.modal==='welcome'&&this.welcome?.slot.tone==='night')changed=true;
-  if(this.route==='room'&&this.adminDiagEnabled)changed=true;
+  if(this.route==='room'&&this.adminDiagEnabled&&!this.modal)changed=true;
   if(changed||this.authorizationTesting||this.platform.config.previewTestRoom&&(this.route==='room'||this.modal==='settings'))this.invalidate();
  }
  private note(message:string,permanent=false){this.message=message;this.messageUntil=permanent?Infinity:Date.now()+3000;this.invalidate();}
@@ -867,7 +871,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
    if(name==='puzzle:successful-drop'&&this.room===room){this.board?.confirmMobileContribution(detail as MobileContributionReceipt);if(!this.nineGridRoom)this.telemetry?.milestone('new_user','完成首次拼合');}
    if(name==='mobile:auto-supply'&&this.room===room)this.announceAutoSupply(detail as AutoSupplyUsed);
    if(name==='mobile:profile')this.invalidate();
-   if(name==='room:request-timing'&&this.room===room){const timing=detail as RoomRequestTiming,now=Date.now();if(timing.action==='drop-start'){for(const key of ['drop','drop-queue','drop-total'])this.nineTimings?.delete(key);}this.nineTimings?.set(timing.action,timing);(this.roomTimings??=new Map()).set(timing.action,{...timing,at:now});const triggered=this.lag.recordNetwork({now,action:timing.action,ms:timing.ms,status:timing.status,serverMs:timing.serverMs,active:this.route==='room'&&this.imageReady&&!this.hidden&&!this.completionFx&&!this.nineGridRoom&&!offline,context:this.roomPieceCount(room)+'片'});if(triggered||this.adminDiagEnabled||this.nineGridRoom||this.modal==='lagFeedback')this.invalidate();}
+   if(name==='room:request-timing'&&this.room===room){const timing=detail as RoomRequestTiming,now=Date.now();if(timing.action==='drop-start'){for(const key of ['drop','drop-queue','drop-total'])this.nineTimings?.delete(key);}this.nineTimings?.set(timing.action,timing);const synthetic=timing.action==='drop-start'||timing.action==='drop-queue'||timing.action==='drop-total';if(!synthetic)(this.roomTimings??=new Map()).set(timing.action,{...timing,at:now});const triggered=synthetic?false:this.lag.recordNetwork({now,action:timing.action,ms:timing.ms,status:timing.status,serverMs:timing.serverMs,active:this.route==='room'&&this.imageReady&&!this.hidden&&!this.completionFx&&!this.nineGridRoom&&!offline,context:this.roomPieceCount(room)+'片'});if(triggered||(this.adminDiagEnabled&&!this.modal)||this.nineGridRoom)this.invalidate();}
    if(name==='mobile:gameplay-error')this.note((detail as {message?:string})?.message||'操作暂未完成');
    if(name==='mobile:energy-empty'){if(this.energyEnabled){this.note('体力不足，请使用礼包或补给');this.navigate('supplies');}else this.note('当前游戏规则需要重新连接，请返回大厅后再进入房间');}
   }});this.room=room;this.setCompletionPhase('idle');this.completionLive=!room.snapshot.completedAt;
@@ -1991,7 +1995,11 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
      this.button(left,cy,width,'复制玩家 QQ 群号：'+PLAYER_QQ_GROUP,()=>void this.copyQqGroup(),'cream',40);cy+=50;
      cy=this.paragraph('请将复制的诊断日志粘贴发送到玩家交流 QQ 群 '+PLAYER_QQ_GROUP+'，也可以在群里领兑换码、约朋友一起拼。',left,cy,width,12,this.colors.muted)+14;
     }
-    this.button(left,cy,width,(this.adminDiagEnabled?'✓ ':'')+'房间顶部显示网络诊断浮窗',()=>this.setAdminDiagEnabled(!this.adminDiagEnabled),this.adminDiagEnabled?'berry':'cream',39);cy+=49;
+    if(!this.adminDiagEnabled){
+     this.button(left,cy,width,'开启房间顶部网络诊断浮窗',()=>this.setAdminDiagEnabled(true),'cream',39);cy+=49;
+    }else{
+     cy=this.paragraph('房间顶部网络诊断浮窗已开启（如需关闭请前往「设置」中切换）。',left,cy,width,12,this.colors.muted)+12;
+    }
     if(this.room&&!snap.lag.mutedForRoom){this.button(left,cy,width,'本局不再弹出卡顿提示',()=>{this.lag.muteForRoom();this.showModal(null);this.note('本局将不再自动弹出卡顿提示');},'linen',38);cy+=48;}
     break;
    }
@@ -2009,6 +2017,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
  }
 
  input(input:Input):boolean{
+  if(this.route==='room'&&!this.boardInputBlocked&&(input.type==='down'||input.type==='move'||input.type==='wheel'))this.lastRoomInputAt=Date.now();
   if(input.type==='down'&&this.settingsTipDrawn&&this.canShowSettingsTip){this.settingsTipSeen=true;this.settingsTipDrawn=false;try{this.platform.storage.set(settingsTipKey,'1');}catch{}this.invalidate();}
   if(this.needsPrivacyChoice||this.loginLogOpen){
    const point=input.changed[0]??input.points[0];
