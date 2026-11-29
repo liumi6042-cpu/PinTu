@@ -80,6 +80,7 @@ function openSharedWallet(dbPath) {
       linkedMainProfile,
       dbPath,
       ledger,
+      serverNow: Date.now(),
     };
   }
 

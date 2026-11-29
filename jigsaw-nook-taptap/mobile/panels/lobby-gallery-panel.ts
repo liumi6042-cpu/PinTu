@@ -132,9 +132,20 @@ export function drawTuanziLobbyCardPanel(this:AppHost,r:Rect,compact:boolean){
   }
   const tx=r.x+18+iconSize,tw=Math.max(60,r.w-tx+r.x-bw-14);
   const title=compact?'团子的小窝 · 华夏行记':'团子的小窝 · 华夏行记 50 城';
-  const sub=sum.unread>0
-   ?`有 ${sum.unread} 封新来信 · 华夏集 ${sum.collected}/${sum.total} 城`
-   :`已集齐 ${sum.collected}/${sum.total} 城 · 显影解锁图库多人建房`;
+  let sub=`已集齐 ${sum.collected}/${sum.total} 城 · 显影解锁图库多人建房`;
+  if(sum.unread>0){
+   sub=`有 ${sum.unread} 封新来信 · 华夏集 ${sum.collected}/${sum.total} 城`;
+  }else if(sum.isAway&&typeof sum.returnAt==='number'){
+   const nowMs=typeof this.tuanziV2?.clockNow==='function'?this.tuanziV2.clockNow():Date.now();
+   const remMs=Math.max(0,sum.returnAt-nowMs);
+   if(remMs<=0){
+    sub=`团子已携明信片归来 · 华夏集 ${sum.collected}/${sum.total} 城`;
+   }else{
+    const mins=Math.max(1,Math.ceil(remMs/60000)),hrs=Math.floor(mins/60),remM=mins%60;
+    const eta=hrs>0?(remM>0?`${hrs}时${remM}分`:`${hrs}小时`):`${mins}分钟`;
+    sub=`旅途中 · 约${eta}后归 · ${sum.collected}/${sum.total}城`;
+   }
+  }
   s.text(title,tx,r.y+(compact?10:13),compact?13:15,ink,800,tw);
   s.text(sub,tx,r.y+(compact?30:37),compact?11:12,muted,600,tw);
   s.button({x:r.x+r.w-bw-10,y:r.y+(r.h-bh)/2,w:bw,h:bh},'进小窝',()=>this.openTuanziV2(),{tone:'berry',fontSize:compact?12:13});

@@ -732,6 +732,98 @@ body.embed-mode .wood-back {
   padding-left: 1px;
   flex-shrink: 0;
 }
+.trip-status-card {
+  position: absolute;
+  left: 50%;
+  bottom: 204px;
+  transform: translateX(-50%);
+  width: 266px;
+  z-index: 21;
+  padding: 9px 13px 10px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(255, 250, 239, 0.96) 0%, rgba(246, 233, 208, 0.95) 100%);
+  border: 2px solid rgba(176, 122, 62, 0.85);
+  box-shadow: 0 9px 22px rgba(28, 14, 5, 0.36);
+  pointer-events: none;
+  font-family: var(--font-ui);
+}
+.trip-status-card.no-rush {
+  bottom: 152px;
+}
+.trip-status-card .ts-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #4b2a16;
+}
+.trip-status-card .ts-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #c8523d;
+  box-shadow: 0 0 0 3px rgba(200, 82, 61, 0.22);
+  flex-shrink: 0;
+}
+.trip-status-card .ts-head {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.trip-status-card .ts-pct {
+  font-size: 11px;
+  font-weight: 800;
+  color: #9e4624;
+  flex-shrink: 0;
+}
+.trip-status-card .ts-eta {
+  margin-top: 4px;
+  font-family: var(--font-hand);
+  font-size: 15.5px;
+  font-weight: 700;
+  color: #361c0f;
+  letter-spacing: 0.2px;
+}
+.trip-status-card .ts-rail {
+  position: relative;
+  margin-top: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(154, 113, 74, 0.24);
+  overflow: visible;
+}
+.trip-status-card .ts-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #df9c46 0%, #c8523d 100%);
+  transition: width 0.5s ease;
+}
+.trip-status-card .ts-mail-mark {
+  position: absolute;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: #fff9ee;
+  border: 2px solid #b84431;
+  box-shadow: 0 1px 3px rgba(52, 22, 10, 0.28);
+}
+.trip-status-card .ts-mail-mark.sent {
+  background: #b84431;
+}
+.trip-status-card .ts-sub {
+  margin-top: 5px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #7c563a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .gugu-rush-pill {
   position: absolute;
   left: 50%;

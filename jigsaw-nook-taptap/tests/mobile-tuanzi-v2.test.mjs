@@ -133,3 +133,34 @@ test('Developed Tuanzi postcards unlock exclusively in owner gallery, allow free
  f.restart();
  assert.deepEqual(f.ok('/api/mobile/gallery').tuanziImageIds,['tuanzi-cn-hangzhou']);
 });
+
+test('Tuanzi 2.0 endpoints emit authoritative serverNow and reject future clock jumps or clock rollbacks',t=>{
+ const f=fixture(t);
+ const stateRes=f.ok('/api/mobile/tuanzi-v2/state');
+ const serverNow=stateRes.serverNow;
+ assert.equal(typeof serverNow,'number');
+ assert.equal(stateRes.clockMode,'server');
+
+ // Normal sync at authoritative server time succeeds and returns serverNow
+ const okSync=f.ok('/api/mobile/tuanzi-v2/sync',{state:{version:4,now:serverNow,status:'home',postcards:[]}});
+ assert.equal(okSync.serverNow,serverNow);
+
+ // Jumping client clock +30 days into the future is rejected with 409 TUANZI_CLOCK_SKEW + serverNow
+ const futureRes=f.call('/api/mobile/tuanzi-v2/sync',{state:{version:4,now:serverNow+30*86400000,status:'home',postcards:[]}});
+ assert.equal(futureRes.status,409);
+ assert.equal(futureRes.data.code,'TUANZI_CLOCK_SKEW');
+ assert.equal(futureRes.data.serverNow,serverNow);
+
+ // Advancing server clock by 2 hours allows syncing up to the new authoritative time
+ f.advance(2*3600*1000);
+ const advancedNow=f.ok('/api/mobile/tuanzi-v2/state').serverNow;
+ assert.equal(advancedNow,serverNow+2*3600*1000);
+ const okSync2=f.ok('/api/mobile/tuanzi-v2/sync',{state:{version:4,now:advancedNow,status:'home',postcards:[]}});
+ assert.equal(okSync2.serverNow,advancedNow);
+
+ // Rolling client clock backwards by 1 hour is rejected with 409 TUANZI_CLOCK_ROLLBACK + serverNow
+ const rollbackRes=f.call('/api/mobile/tuanzi-v2/sync',{state:{version:4,now:advancedNow-3600*1000,status:'home',postcards:[]}});
+ assert.equal(rollbackRes.status,409);
+ assert.equal(rollbackRes.data.code,'TUANZI_CLOCK_ROLLBACK');
+ assert.equal(rollbackRes.data.serverNow,advancedNow);
+});

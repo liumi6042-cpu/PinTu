@@ -5,6 +5,8 @@ import { MOBILE_COLLECTION_CATALOG, createMobileCollection } from '../../server/
 import { CHINA_POSTCARD_IDS, DAY, HOUR, NPCS, POSTCARD_POOL, ROOM_SCENES, getCalendarInfo, matchSynergy } from './catalog.js';
 import {
   DEFAULT_START_TS,
+  advanceRealClock,
+  beijingDayKey,
   buyItem,
   claimAdChinaWish,
   claimAdGachaTicket,
@@ -18,9 +20,12 @@ import {
   createInitialState,
   equipDecor,
   feedSnack,
+  formatCountdownCn,
   getAdRemaining,
   getChinaCollectionStats,
   getDerivedView,
+  getNextSillMs,
+  getTripCountdown,
   packBag,
   replyLetter,
   sendOffNow,
@@ -305,4 +310,51 @@ test('24-piece postcard completion unlocks 48-piece & main-game gallery, and all
   const sillDbl = claimAdSillDouble(rushed.state);
   assert.equal(sillDbl.ok, true);
   assert.equal(sillDbl.gained, 4);
+});
+
+test('real-time clock initialization, monotonic advanceRealClock, trip countdown & Beijing day reset', () => {
+  const realStart = Date.parse('2026-11-29T17:10:00+08:00');
+  let s = createInitialState(realStart);
+  assert.equal(s.now, realStart);
+  assert.equal(s.adClaims.dayKey, '2026-11-29');
+  assert.equal(beijingDayKey(realStart), '2026-11-29');
+  assert.equal(s.postcards[0].cnDate, '十一月廿九');
+
+  // Clock never goes backwards
+  const back = advanceRealClock(s, realStart - 30 * 60 * 1000);
+  assert.equal(back.changed, false);
+  assert.equal(back.state.now, realStart);
+
+  // Send Tuanzi out -> countdown reports live ETA & progress without spoiling exact city before postcard arrives
+  s = packBag(s, { food: 'onigiri', tool: null, wish: null });
+  const sent = sendOffNow(s);
+  assert.equal(sent.departed, true);
+  const cd0 = getTripCountdown(sent.state, realStart + 10 * 60 * 1000);
+  assert.ok(cd0);
+  assert.equal(cd0.cardSent, false);
+  assert.ok(cd0.remainingReturnMs > 2 * HOUR);
+  assert.match(cd0.etaLabel, /小时|分/);
+  assert.equal(formatCountdownCn(75 * 1000), '1 分 15 秒');
+
+  // Advance past postcardAt -> postcardArrived flag fires while Tuanzi is still on return leg
+  const midRes = advanceRealClock(sent.state, sent.state.trip.postcardAt + 1000);
+  assert.equal(midRes.changed, true);
+  assert.equal(midRes.postcardArrived, true);
+  assert.equal(midRes.returned, false);
+  assert.equal(midRes.state.status, 'away');
+  const cdMid = getTripCountdown(midRes.state, midRes.state.now);
+  assert.equal(cdMid.cardSent, true);
+  assert.match(cdMid.headline, /已寄回/);
+
+  // Advance past returnAt -> returned flag fires & Tuanzi arrives home
+  const homeRes = advanceRealClock(midRes.state, midRes.state.trip.returnAt + 1000);
+  assert.equal(homeRes.changed, true);
+  assert.equal(homeRes.returned, true);
+  assert.equal(homeRes.state.status, 'home');
+  assert.equal(getTripCountdown(homeRes.state), null);
+
+  // Sill timer reports ms until next dried fish once claimed
+  const claimed = claimSill(homeRes.state).state;
+  const nextMs = getNextSillMs(claimed, claimed.now + 30 * 60 * 1000);
+  assert.equal(nextMs, 2.5 * HOUR);
 });

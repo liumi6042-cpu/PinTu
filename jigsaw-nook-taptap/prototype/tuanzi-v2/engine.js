@@ -16,10 +16,16 @@ export function seeded(seed) {
   };
 }
 
-/** 初始起点：设定在一个温暖的初秋午后（10月18日 15:20），方便直观体验 +30 天跨入初冬雪夜 */
+/** 初始起点：设定在一个温暖的初秋午后（10月18日 15:20），用于确定性测试与演示；正式游戏会传入服务器实时 serverNow */
 export const DEFAULT_START_TS = Date.parse('2026-10-18T15:20:00+08:00');
 
+/** 北京时间自然日（YYYY-MM-DD），与主游戏保持统一 */
+export function beijingDayKey(ts) {
+  return new Date((Number(ts) || DEFAULT_START_TS) + 8 * HOUR).toISOString().slice(0, 10);
+}
+
 export function createInitialState(startTs = DEFAULT_START_TS) {
+  const initCal = getCalendarInfo(startTs);
   return {
     version: 4,
     startedAt: startTs,
@@ -74,8 +80,8 @@ export function createInitialState(startTs = DEFAULT_START_TS) {
         uid: 'pc-init-cn-hz',
         templateId: 'cn-hangzhou',
         arrivedAt: startTs - 1 * HOUR,
-        seasonLabel: '初秋',
-        cnDate: '十月十八',
+        seasonLabel: initCal.seasonLabel,
+        cnDate: initCal.cnDate,
         read: false,
         developed: false,
       },
@@ -83,8 +89,8 @@ export function createInitialState(startTs = DEFAULT_START_TS) {
         uid: 'pc-init-1',
         templateId: 'grandma-shop',
         arrivedAt: startTs - 3 * HOUR,
-        seasonLabel: '初秋',
-        cnDate: '十月十八',
+        seasonLabel: initCal.seasonLabel,
+        cnDate: initCal.cnDate,
         read: true,
         developed: true,
       },
@@ -95,19 +101,19 @@ export function createInitialState(startTs = DEFAULT_START_TS) {
       {
         id: 'mem-start',
         at: startTs,
-        cnDate: '十月十八',
+        cnDate: initCal.cnDate,
         title: '团子搬进奶奶小店',
-        summary: '初秋的午后，小禾把绿花坐垫铺在窗下，团子蜷成一团睡着了。',
+        summary: `${initCal.seasonLabel}的${initCal.period}，小禾把绿花坐垫铺在窗下，团子蜷成一团睡着了。`,
       },
     ],
     reunion: null, // { awayDays, pages: [...], giftId, seen: false, claimed: false }
-    logs: ['十月十八 初秋午后 · 团子搬进了奶奶的小店。'],
+    logs: [`${initCal.cnDate} ${initCal.seasonLabel}${initCal.period} · 团子搬进了奶奶的小店。`],
     weatherOverride: null, // null = 随真实公历自动，或 'snow' | 'rain' | 'autumn' | 'sakura' | 'firefly'
     sceneOverride: null, // null = 随公历与气候自动切换，或 6 套 ROOM_SCENES id 之一
     nextGuaranteedCardId: null, // 激励广告「顺风定向签」锁定的下一趟中国目的地
     unlockedMainGallery: ['grandma-shop'], // 24 片显影后已同步解锁到主游戏大厅高片数图集的明信片 ID
     cleared48Postcards: [], // 已在团子独立拼图台完成 48 片进阶挑战的明信片 ID
-    adClaims: { dayKey: '2026-10-18', counts: {} }, // 各激励视频点位每日已领次数
+    adClaims: { dayKey: beijingDayKey(startTs), counts: {} }, // 各激励视频点位每日已领次数（北京时间）
   };
 }
 
@@ -481,6 +487,105 @@ export function simulateTo(prevState, targetNow) {
   return { state, summary: events };
 }
 
+/**
+ * 按服务器权威实时时间推进离线/在途世界（只前进不倒退）
+ */
+export function advanceRealClock(prevState, serverNow) {
+  const targetNow = Math.floor(Number(serverNow) || 0);
+  if (!Number.isFinite(targetNow) || targetNow <= (prevState?.now || 0)) {
+    return { state: prevState, changed: false, returned: false, postcardArrived: false, reunionTriggered: false, summary: [] };
+  }
+  const wasAway = prevState.status === 'away';
+  const prevCardSent = Boolean(prevState.trip?.cardSent);
+  const prevPostcards = (prevState.postcards || []).length;
+  const hadReunion = Boolean(prevState.reunion && !prevState.reunion.claimed);
+  const res = simulateTo(prevState, targetNow);
+  const returned = wasAway && res.state.status === 'home';
+  const postcardArrived = (res.state.postcards || []).length > prevPostcards || (!prevCardSent && Boolean(res.state.trip?.cardSent));
+  const reunionTriggered = !hadReunion && Boolean(res.state.reunion && !res.state.reunion.claimed);
+  return {
+    state: res.state,
+    changed: true,
+    returned,
+    postcardArrived,
+    reunionTriggered,
+    summary: res.summary,
+  };
+}
+
+/** 将毫秒剩余时长格式化为自然中文倒计时 */
+export function formatCountdownCn(ms, { includeSeconds = true } = {}) {
+  const secTotal = Math.max(0, Math.ceil((Number(ms) || 0) / 1000));
+  if (secTotal <= 0) return '即将到家';
+  const hours = Math.floor(secTotal / 3600);
+  const mins = Math.floor((secTotal % 3600) / 60);
+  const secs = secTotal % 60;
+  if (hours >= 24) {
+    const days = Math.floor(hours / 24);
+    const remH = hours % 24;
+    return remH > 0 ? `${days} 天 ${remH} 小时` : `${days} 天`;
+  }
+  if (hours >= 1) {
+    return mins > 0
+      ? (includeSeconds ? `${hours} 小时 ${String(mins).padStart(2, '0')} 分` : `${hours} 小时 ${mins} 分`)
+      : `${hours} 小时整`;
+  }
+  if (mins >= 1) {
+    return includeSeconds ? `${mins} 分 ${String(secs).padStart(2, '0')} 秒` : `${mins} 分钟`;
+  }
+  return `${secs} 秒`;
+}
+
+/** 计算在途旅行实时倒计时与进度条数据（寄出前只提示片区方向，保留明信片惊喜感） */
+export function getTripCountdown(state, nowMs = state?.now) {
+  if (!state || state.status !== 'away' || !state.trip) return null;
+  const trip = state.trip;
+  const current = Math.max(trip.departedAt || 0, Number(nowMs) || state.now || 0);
+  const totalMs = Math.max(1, (trip.returnAt || current) - (trip.departedAt || 0));
+  const elapsedMs = Math.max(0, current - (trip.departedAt || 0));
+  const progress = Math.max(0, Math.min(1, elapsedMs / totalMs));
+  const remainingReturnMs = Math.max(0, (trip.returnAt || current) - current);
+  const remainingPostcardMs = Math.max(0, (trip.postcardAt || current) - current);
+  const cardSent = Boolean(trip.cardSent) || remainingPostcardMs <= 0;
+  const postcardMarkPct = Math.round(
+    Math.max(0.15, Math.min(0.85, ((trip.postcardAt || trip.departedAt) - (trip.departedAt || 0)) / totalMs)) * 100,
+  );
+  const tpl = POSTCARD_POOL[trip.cardId];
+  const regionHint = tpl?.regionLabel ? tpl.regionLabel.split('·')[0].trim() : '拾光远方';
+  const foodName = ITEMS[trip.food]?.name || '行囊';
+  const headline = cardSent ? '明信片已寄回 · 正在归途' : `正前往「${regionHint}」方向`;
+  const etaLabel = remainingReturnMs > 0
+    ? `预计 ${formatCountdownCn(remainingReturnMs)} 后归来`
+    : '团子马上推门回家啦！';
+  const subline = cardSent
+    ? '快去信箱拆开刚寄到的明信片吧'
+    : `预计 ${formatCountdownCn(remainingPostcardMs, { includeSeconds: false })} 后寄回明信片 · 带着${foodName}`;
+  return {
+    regionHint,
+    foodName,
+    cardSent,
+    progress,
+    progressPct: Math.round(progress * 100),
+    postcardMarkPct,
+    remainingReturnMs,
+    remainingPostcardMs,
+    headline,
+    etaLabel,
+    subline,
+    returnAt: trip.returnAt,
+    postcardAt: trip.postcardAt,
+  };
+}
+
+/** 窗台下一条小鱼干还需晒多久（已满 3 条时返回 0） */
+export function getNextSillMs(state, nowMs = state?.now) {
+  const current = Number(nowMs) || state?.now || 0;
+  const elapsed = Math.max(0, current - (state?.sill?.lastClaimedAt || 0));
+  const portions = Math.min(3, Math.floor(elapsed / (3 * HOUR)));
+  if (portions >= 3) return 0;
+  return Math.max(0, (portions + 1) * 3 * HOUR - elapsed);
+}
+
 /** 玩家行为：装入/卸下旧布包 */
 export function packBag(prevState, nextPack) {
   const state = structuredClone(prevState);
@@ -670,8 +775,7 @@ export function completePostcard(prevState, uid, pieceCount = 24) {
    激励视频广告经济结算（纯函数，日上限追踪，零强制插屏）
    ========================================================= */
 function adDayKey(state) {
-  const d = new Date(state.now);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return beijingDayKey(state.now);
 }
 
 function ensureAdClaims(state) {

@@ -94,6 +94,21 @@
             </button>
           </div>
 
+          <!-- 团子旅行中专属：实时旅途倒计时与进度牌 -->
+          <div class="trip-status-card" id="trip-status-card" style="display:none;" aria-live="polite">
+            <div class="ts-top">
+              <span class="ts-dot"></span>
+              <span class="ts-head" id="trip-status-head">正前往远方方向</span>
+              <span class="ts-pct" id="trip-status-pct">0%</span>
+            </div>
+            <div class="ts-eta" id="trip-status-eta">预计 3 小时 00 分后归来</div>
+            <div class="ts-rail">
+              <div class="ts-fill" id="trip-status-fill" style="width:0%;"></div>
+              <span class="ts-mail-mark" id="trip-status-mark" style="left:52%;" title="明信片寄回节点"></span>
+            </div>
+            <div class="ts-sub" id="trip-status-sub">旅途实时推进中</div>
+          </div>
+
           <!-- 团子旅行中专属：咕咕加急飞鸽传书（激励广告 P1） -->
           <button class="craft-btn gugu-rush-pill" id="btn-trip-rush" style="display:none;" title="请咕咕加急飞鸽立刻带回明信片">
             <img src="./assets/uikit/portrait-gugu.webp" alt="咕咕局长" />
@@ -396,6 +411,10 @@
           <span>离线时光快进（确定性惰性演进）</span>
           <span id="dbg-days" style="color:#a94737;">相伴第 1 天</span>
         </div>
+        <div style="margin:-2px 0 8px; font-size:11px; color:#5c7a57; display:flex; justify-content:space-between; align-items:center;">
+          <span id="dbg-clock-mode">实时时钟 · 与服务器同步</span>
+          <button class="d-link-btn" id="btn-sync-realtime" style="color:#a94737; display:none;">回到现实时间</button>
+        </div>
         <div class="d-btn-grid">
           <button class="d-btn" data-skip-hours="4">+4 小时</button>
           <button class="d-btn" data-skip-days="1">+1 天</button>
@@ -472,6 +491,6 @@
     </aside>
   </main>
 
-  <script type="module" src="./app.js?v=20261128j"></script>
+  <script type="module" src="./app.js?v=20261129a"></script>
 </body>
 </html>

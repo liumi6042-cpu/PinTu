@@ -56,6 +56,7 @@ const TUANZI_V2_POSTCARD_LIST=Object.freeze(tuanziV2Postcards.map(card=>Object.f
 const TUANZI_V2_BY_ID=new Map(TUANZI_V2_POSTCARD_LIST.map(card=>[card.id,card]));
 const TUANZI_V2_BY_CARD=new Map(TUANZI_V2_POSTCARD_LIST.map(card=>[card.cardId,card]));
 const TUANZI_POSTCARD_LOCKED_TEXT='这张图需通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁';
+const TUANZI_CLOCK_SKEW_MS=2*60*1000;
 
 /** All state changes execute without await inside one SQLite IMMEDIATE transaction.
  * The gateway passes its verified opaque identity directly; clients cannot select it.
@@ -845,7 +846,7 @@ export function createMobileService(options={}){
   const dropReceipt={store:roomActionReceipt,restore:stored=>({...snapshotView(room,now,since,p.id),profile:profileView(p,now),...(stored.mobileContribution?{mobileContribution:stored.mobileContribution}:{})})};
   return input.type==='drop'&&requestKey(input.requestId)&&(!request[diagnosticTransport]||room.diagnostic!==true)?replay(p,'room-action:'+room.id,input,now,act,dropReceipt):act();
  }
- /** 团子去旅行 2.0: shared main-game coin wallet + cloud state persistence across all 50 China postcards & decor. */
+ /** 团子去旅行 2.0: shared main-game coin wallet + cloud state persistence + authoritative server clock guard. */
  function tuanziV2Route(request,p,input,path,now){
   const method=request.method;
   if(path==='/api/mobile/tuanzi-v2/state'&&method==='GET'){
@@ -853,16 +854,26 @@ export function createMobileService(options={}){
    let state=null;
    if(row?.data){try{state=JSON.parse(row.data);}catch{state=null;}}
    if(state)syncTuanziUnlocked(p.id,state,row?.updated_at??now);
-   return {ok:true,state,updatedAt:row?.updated_at??null,coins:collection.coinsOf(p.id),unlockedImageIds:tuanziUnlockedCards(p.id).map(c=>c.id),playerName:p.name,adEligible:adsEnabled,profile:profileView(p,now)};
+   return {ok:true,state,updatedAt:row?.updated_at??null,serverNow:now,clockMode:'server',coins:collection.coinsOf(p.id),unlockedImageIds:tuanziUnlockedCards(p.id).map(c=>c.id),playerName:p.name,adEligible:adsEnabled,profile:profileView(p,now)};
   }
   if(method!=='POST')fail(405,'METHOD_NOT_ALLOWED','请求方式无效');
   if(path==='/api/mobile/tuanzi-v2/sync'){
    if(!input||typeof input.state!=='object'||!input.state||Array.isArray(input.state))fail(400,'TUANZI_V2_STATE_INVALID','存档数据无效');
+   const clientNow=typeof input.state.now==='number'&&Number.isFinite(input.state.now)?input.state.now:null;
+   if(clientNow!==null){
+    if(clientNow>now+TUANZI_CLOCK_SKEW_MS)fail(409,'TUANZI_CLOCK_SKEW','系统时间超前，已按服务器权威时间校准',{serverNow:now});
+    const prevRow=db.prepare('SELECT data FROM mobile_tuanzi_v2_state WHERE owner=?').get(p.id);
+    if(prevRow?.data){
+     let prevNow=null;
+     try{const parsed=JSON.parse(prevRow.data);if(typeof parsed?.now==='number'&&Number.isFinite(parsed.now))prevNow=parsed.now;}catch{}
+     if(prevNow!==null&&clientNow<prevNow-TUANZI_CLOCK_SKEW_MS)fail(409,'TUANZI_CLOCK_ROLLBACK','检测到时间回拨，已按服务器权威时间校准',{serverNow:now});
+    }
+   }
    const encoded=JSON.stringify(input.state);
    if(encoded.length>262144)fail(413,'TUANZI_V2_STATE_TOO_LARGE','存档体积过大');
    db.prepare('INSERT INTO mobile_tuanzi_v2_state(owner,data,updated_at) VALUES(?,?,?) ON CONFLICT(owner) DO UPDATE SET data=excluded.data,updated_at=excluded.updated_at').run(p.id,encoded,now);
    syncTuanziUnlocked(p.id,input.state,now);
-   return {ok:true,coins:collection.coinsOf(p.id),unlockedImageIds:tuanziUnlockedCards(p.id).map(c=>c.id),updatedAt:now,profile:profileView(p,now)};
+   return {ok:true,coins:collection.coinsOf(p.id),unlockedImageIds:tuanziUnlockedCards(p.id).map(c=>c.id),updatedAt:now,serverNow:now,profile:profileView(p,now)};
   }
   if(path==='/api/mobile/tuanzi-v2/wallet'){
    const rawSource=typeof input?.source==='string'?input.source.trim():'';
@@ -962,7 +973,7 @@ export function createMobileService(options={}){
     const actionResult=transport?(transport.disconnect?diagnosticActions.disconnect(transport.context,transport.connectionId,execute):diagnosticActions.write(transport.context,transport.input,transport.connectionId,execute)):null;
     const data=actionResult?actionResult.data:route(request,p,input,url,now);if(data?.room?.puzzle)requireArtworkClient(data.room,request);saveProfile(p);db.exec('COMMIT');commitEpoch++;if(requestEnergyEmpty)events.record(...requestEnergyEmpty);for(const [roomId,kind]of requestRoomChanges){if(kind.room)roomVersions.set(roomId,(roomVersions.get(roomId)??0)+1);for(const listener of roomListeners)listener(roomId,kind);}if(data?.diagnostic===true||transport){if(transport?.context.room.diagnostic===true)data.diagnostic=true;data.diagnosticTiming={serverMs:Math.max(0,performance.now()-handlingAt)};}return {status:actionResult?.status??(request.method==='POST'&&url.pathname==='/api/rooms'?201:200),data};}
    catch(error){db.exec('ROLLBACK');dropReadCaches();if(requestEnergyEmpty)events.record(...requestEnergyEmpty);for(const [roomId,state]of requestCursorUndo)cursorRooms.set(roomId,state);throw error;}
-  }catch(error){return {status:error.status??500,data:{error:error.status?error.message:'独立拼图服务暂时不可用',code:error.code??(error.status?'ROOM_ERROR':'INTERNAL_ERROR'),...(error.profile?{profile:error.profile}:{}),...(error.freeRemaining?{freeRemaining:error.freeRemaining}:{}),...(error.ownedRooms?{ownedRooms:error.ownedRooms}:{}),...(error.requiredLevel?{requiredLevel:error.requiredLevel}:{}),...(error.phrases?{phrases:error.phrases}:{})}};}
+  }catch(error){return {status:error.status??500,data:{error:error.status?error.message:'独立拼图服务暂时不可用',code:error.code??(error.status?'ROOM_ERROR':'INTERNAL_ERROR'),...(error.profile?{profile:error.profile}:{}),...(error.freeRemaining?{freeRemaining:error.freeRemaining}:{}),...(error.ownedRooms?{ownedRooms:error.ownedRooms}:{}),...(error.requiredLevel?{requiredLevel:error.requiredLevel}:{}),...(error.phrases?{phrases:error.phrases}:{}),...(typeof error.serverNow==='number'?{serverNow:error.serverNow}:{})}};}
   finally{requestRelease=undefined;requestEnergyEmpty=null;requestProfileData=null;requestRoomChanges=null;requestCursorUndo=null;requestInviteBonuses=null;}
  }
  return {handle,bindTapTap,realtime,capabilities,contentStatus(){const selected=managedContent?.read()??null;return {contentReleaseId:selected?.releaseId??null};},startDaily(){dailyContent?.start();},pruneRequests,close(){clearTimeout(requestPruneStart);clearInterval(requestPruneTimer);clearTimeout(requestPruneStep);clearInterval(cursorTimer);clearInterval(cheerTimer);cheerRooms.clear();cheerRates.clear();flushCursors();tapPreview.clear();roomListeners.clear();dailyContent?.close();db.close();},mode:'mobile-v3-isolated'};

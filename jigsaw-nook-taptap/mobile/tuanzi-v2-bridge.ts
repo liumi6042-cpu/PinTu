@@ -7,6 +7,8 @@ export type TuanziV2Summary={
  developed:number;
  unread:number;
  isAway:boolean;
+ returnAt?:number|null;
+ postcardAt?:number|null;
  loaded:boolean;
 };
 
@@ -25,8 +27,8 @@ export type TuanziGalleryPhotoRequest={
 };
 
 interface HostBridgeGlobal{
- loadState:()=>Promise<{ok?:boolean;state?:unknown;coins?:number;playerName?:string;owner?:string}>;
- saveState:(state:unknown)=>Promise<{ok?:boolean;coins?:number;unlockedImageIds?:string[]}>;
+ loadState:()=>Promise<{ok?:boolean;state?:unknown;coins?:number;serverNow?:number;playerName?:string;owner?:string}>;
+ saveState:(state:unknown)=>Promise<{ok?:boolean;coins?:number;serverNow?:number;unlockedImageIds?:string[]}>;
  wallet:{
   read:()=>Promise<{ok?:boolean;coins?:number;owner?:string}>;
   apply:(source:string,delta:number)=>Promise<{ok?:boolean;coins?:number;delta?:number}>;
@@ -67,8 +69,9 @@ export class TuanziV2Controller{
  summary:TuanziV2Summary={collected:0,total:50,developed:0,unread:0,isAway:false,loaded:false};
  private overlay:HTMLDivElement|null=null;
  private releaseBack:(()=>void)|null=null;
- private loadingSummary=false;
+ private summaryPromise:Promise<void>|null=null;
  private loadedOwner='';
+ private serverClockOffset=0;
 
  constructor(
   private readonly platform:Platform,
@@ -93,6 +96,10 @@ export class TuanziV2Controller{
   return this.overlay!==null;
  }
 
+ clockNow():number{
+  return Date.now()+this.serverClockOffset;
+ }
+
  resolveAssetUrl(relPath:string):string{
   if(!relPath)return '';
   if(/^https?:\/\//i.test(relPath))return relPath;
@@ -109,36 +116,49 @@ export class TuanziV2Controller{
  }
 
  async refreshSummary(ownerKey:string,force=false):Promise<void>{
-  if(!this.available||this.loadingSummary)return;
-  if(!force&&this.summary.loaded&&this.loadedOwner===ownerKey)return;
-  this.loadingSummary=true;
-  try{
-   const data=await this.client.json<{ok?:boolean;state?:any;coins?:number}>('/api/mobile/tuanzi-v2/state');
-   this.loadedOwner=ownerKey;
-   if(data&&data.state&&Array.isArray(data.state.postcards)){
-    const cards=data.state.postcards as Array<{templateId?:string;read?:boolean;developed?:boolean}>;
-    const chinaSet=new Set<string>();
-    const devSet=new Set<string>();
-    let unread=0;
-    for(const c of cards){
-     if(c&&!c.read)unread++;
-     if(c&&typeof c.templateId==='string'&&c.templateId.indexOf('cn-')===0){
-      chinaSet.add(c.templateId);
-      if(c.developed)devSet.add(c.templateId);
-     }
-    }
-    const letters=Array.isArray(data.state.letters)?data.state.letters as Array<{read?:boolean}>:[];
-    for(const l of letters)if(l&&!l.read)unread++;
-    this.summary={collected:chinaSet.size,total:50,developed:devSet.size,unread,isAway:Boolean(data.state.trip),loaded:true};
-   }else{
-    this.summary={collected:0,total:50,developed:0,unread:0,isAway:false,loaded:true};
-   }
-   this.hooks.onChange();
-  }catch{
-   // Silently keep default summary if server hasn't upgraded yet.
-  }finally{
-   this.loadingSummary=false;
+  if(!this.available)return;
+  if(this.summaryPromise){
+   await this.summaryPromise;
+   if(!force)return;
   }
+  if(!force&&this.summary.loaded&&this.loadedOwner===ownerKey)return;
+  const run=(async()=>{
+   try{
+    const data=await this.client.json<{ok?:boolean;state?:any;coins?:number;serverNow?:number}>('/api/mobile/tuanzi-v2/state');
+    if(typeof data?.serverNow==='number'&&Number.isFinite(data.serverNow))this.serverClockOffset=data.serverNow-Date.now();
+    this.loadedOwner=ownerKey;
+    if(data&&data.state&&Array.isArray(data.state.postcards)){
+     const cards=data.state.postcards as Array<{templateId?:string;read?:boolean;developed?:boolean}>;
+     const chinaSet=new Set<string>();
+     const devSet=new Set<string>();
+     let unread=0;
+     for(const c of cards){
+      if(c&&!c.read)unread++;
+      if(c&&typeof c.templateId==='string'&&c.templateId.indexOf('cn-')===0){
+       chinaSet.add(c.templateId);
+       if(c.developed)devSet.add(c.templateId);
+      }
+     }
+     const letters=Array.isArray(data.state.letters)?data.state.letters as Array<{read?:boolean}>:[];
+     for(const l of letters)if(l&&!l.read)unread++;
+     const trip=data.state.status==='away'&&data.state.trip?data.state.trip:null;
+     const serverNow=typeof data.serverNow==='number'?data.serverNow:Date.now();
+     const arrivedPending=Boolean(trip&&typeof trip.postcardAt==='number'&&serverNow>=trip.postcardAt&&!trip.cardSent);
+     const returnAt=trip&&typeof trip.returnAt==='number'?trip.returnAt:null;
+     const postcardAt=trip&&typeof trip.postcardAt==='number'?trip.postcardAt:null;
+     this.summary={collected:chinaSet.size,total:50,developed:devSet.size,unread:unread+(arrivedPending?1:0),isAway:Boolean(trip),returnAt,postcardAt,loaded:true};
+    }else{
+     this.summary={collected:0,total:50,developed:0,unread:0,isAway:false,returnAt:null,postcardAt:null,loaded:true};
+    }
+    this.hooks.onChange();
+   }catch{
+    // Silently keep default summary if server hasn't upgraded yet.
+   }finally{
+    if(this.summaryPromise===run)this.summaryPromise=null;
+   }
+  })();
+  this.summaryPromise=run;
+  await run;
  }
 
  open(screen?:string):boolean{
@@ -146,11 +166,11 @@ export class TuanziV2Controller{
   const hostWindow=window as unknown as {__JIGSAW_TUANZI_BRIDGE__?:HostBridgeGlobal};
   hostWindow.__JIGSAW_TUANZI_BRIDGE__={
    loadState:async()=>{
-    const data=await this.client.json<{ok?:boolean;state?:unknown;coins?:number;playerName?:string}>('/api/mobile/tuanzi-v2/state');
+    const data=await this.client.json<{ok?:boolean;state?:unknown;coins?:number;serverNow?:number;playerName?:string}>('/api/mobile/tuanzi-v2/state');
     return {...data,owner:this.client.profile?.code||'player'};
    },
    saveState:async(state:unknown)=>{
-    return await this.client.post<{ok?:boolean;coins?:number}>('/api/mobile/tuanzi-v2/sync',{state});
+    return await this.client.post<{ok?:boolean;coins?:number;serverNow?:number;unlockedImageIds?:string[]}>('/api/mobile/tuanzi-v2/sync',{state});
    },
    wallet:{
     read:async()=>{

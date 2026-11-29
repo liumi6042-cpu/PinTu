@@ -4,10 +4,11 @@ import {
   ITEMS, NPCS, PET_WHISPERS, POSTCARD_POOL, ROOM_SCENES, ROOM_SCENE_MAP, SOUVENIRS,
 } from './catalog.js';
 import {
-  buyItem, claimAdChinaWish, claimAdGachaTicket, claimAdPuzzleDouble, claimAdPuzzleHint, claimAdSillDouble,
-  claimAdTripRush, claimReunionGift, claimSill, clearDust, completePostcard, createInitialState, equipDecor,
-  feedSnack, getAdRemaining, getChinaCollectionStats, getDerivedView, packBag, replyLetter, sendOffNow,
-  setSceneOverride, setTreatDish, simulateTo, spinGacha, syncWalletCoins, togglePantrySlot,
+  advanceRealClock, buyItem, claimAdChinaWish, claimAdGachaTicket, claimAdPuzzleDouble, claimAdPuzzleHint,
+  claimAdSillDouble, claimAdTripRush, claimReunionGift, claimSill, clearDust, completePostcard, createInitialState,
+  equipDecor, feedSnack, getAdRemaining, getChinaCollectionStats, getDerivedView, getNextSillMs, getTripCountdown,
+  packBag, replyLetter, sendOffNow, setSceneOverride, setTreatDish, simulateTo, spinGacha, syncWalletCoins,
+  togglePantrySlot,
 } from './engine.js';
 import { NookAtmosphere } from './particles.js';
 import { sound } from './audio.js';
@@ -33,17 +34,54 @@ if (isEmbedMode) {
 }
 
 let cloudSyncTimer = 0;
+let serverClockOffset = 0; // serverNow - Date.now()
+let clockAuthoritative = false;
+let debugTimeShiftMs = 0; // standalone prototype debug-dock manual offset only (always 0 in embed mode)
+let lastLiveTickAt = 0;
+let lastHostClockRefreshAt = 0;
+let handlingClockConflict = false;
+const hasUrlDemo = Boolean(urlParams.get('demo'));
+
+function calibrateServerClock(serverNow) {
+  if (typeof serverNow === 'number' && Number.isFinite(serverNow) && serverNow > 0) {
+    serverClockOffset = serverNow - Date.now();
+    clockAuthoritative = true;
+  }
+}
+
+function getLiveNow() {
+  const base = Date.now() + serverClockOffset;
+  return isEmbedMode ? base : base + debugTimeShiftMs;
+}
+
+function handleCloudSyncResult(res) {
+  if (typeof res?.serverNow === 'number') calibrateServerClock(res.serverNow);
+}
+
+function handleCloudSyncError(err) {
+  const code = err?.code;
+  if ((code === 'TUANZI_CLOCK_SKEW' || code === 'TUANZI_CLOCK_ROLLBACK') && !handlingClockConflict) {
+    handlingClockConflict = true;
+    if (typeof err?.serverNow === 'number') calibrateServerClock(err.serverNow);
+    showToast('已按服务器权威时间校准小窝时钟');
+    void hydrateFromHostCloud().finally(() => { handlingClockConflict = false; });
+  }
+}
+
 function reportHostSummary(nextState) {
   if (!hostBridge?.reportSummary || !nextState) return;
   try {
     const china = getChinaCollectionStats(nextState);
     const unread = (nextState.postcards || []).filter(c => !c.read).length + (nextState.letters || []).filter(l => !l.read).length;
+    const isAway = nextState.status === 'away' && Boolean(nextState.trip);
     hostBridge.reportSummary({
       collected: china.collected,
       total: china.total,
       developed: china.developed,
       unread,
-      isAway: Boolean(nextState.trip),
+      isAway,
+      returnAt: isAway ? (nextState.trip.returnAt || null) : null,
+      postcardAt: isAway ? (nextState.trip.postcardAt || null) : null,
       coins: nextState.coins,
     });
   } catch {}
@@ -54,7 +92,9 @@ function flushCloudStateNow(nextState) {
   clearTimeout(cloudSyncTimer);
   cloudSyncTimer = 0;
   try {
-    return Promise.resolve(hostBridge.saveState(nextState)).catch(() => {});
+    return Promise.resolve(hostBridge.saveState(nextState))
+      .then(handleCloudSyncResult)
+      .catch(handleCloudSyncError);
   } catch {
     return Promise.resolve();
   }
@@ -65,10 +105,22 @@ function loadState() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed?.version === 4) return parsed;
+      if (parsed?.version === 4) {
+        if (!isEmbedMode && !hasUrlDemo) {
+          if (parsed.debugManualClock) {
+            debugTimeShiftMs = (parsed.now || Date.now()) - Date.now();
+            return parsed;
+          }
+          const nowMs = Date.now();
+          if (parsed.now < nowMs && nowMs - parsed.now < 365 * DAY) {
+            return advanceRealClock(parsed, nowMs).state;
+          }
+        }
+        return parsed;
+      }
     }
   } catch {}
-  return createInitialState();
+  return createInitialState(hasUrlDemo ? undefined : Date.now());
 }
 
 function saveState(nextState) {
@@ -78,7 +130,9 @@ function saveState(nextState) {
     clearTimeout(cloudSyncTimer);
     cloudSyncTimer = setTimeout(() => {
       cloudSyncTimer = 0;
-      void hostBridge.saveState(nextState).catch(() => {});
+      void Promise.resolve(hostBridge.saveState(nextState))
+        .then(handleCloudSyncResult)
+        .catch(handleCloudSyncError);
     }, 700);
   }
 }
@@ -87,13 +141,57 @@ let state = loadState();
 let walletMeta = { linked: Boolean(hostBridge), owner: '', linkedMainProfile: Boolean(hostBridge) };
 let activeScreen = 'nook'; // 'nook' | 'bag' | 'gacha' | 'reunion' | 'mailbox' | 'shop' | 'scrapbook'
 
+function applyClockCatchupResult(res, { animate = true } = {}) {
+  if (!res?.changed) return false;
+  state = res.state;
+  saveState(state);
+  if (animate && activeScreen === 'nook' && !decorMode) {
+    if (res.reunionTriggered) {
+      reunionPageIdx = 0;
+      sound.windchime();
+      atmosphere.spawnBurst(195, 520, 'reunion');
+      showToast(`时光流转了 ${state.reunion.awayDays} 天，小窝已悄悄改变`);
+    } else if (res.returned) {
+      playReturnAnimation();
+    } else if (res.postcardArrived) {
+      sound.fishChime();
+      showToast('叮咚！团子从旅途中寄回了一张新明信片，快去信箱看看吧');
+    }
+  }
+  renderAll();
+  return true;
+}
+
 async function hydrateFromHostCloud() {
   if (!hostBridge?.loadState) return;
   try {
     const remote = await hostBridge.loadState();
+    lastHostClockRefreshAt = Date.now();
+    calibrateServerClock(remote?.serverNow);
+    const authNow = getLiveNow();
+    let needsSync = false;
+
     if (remote?.state && remote.state.version === 4) {
       state = remote.state;
+      // 防御历史演示存档落在未来时间（> authNow + 2min）：重置基准到服务器当前时间
+      if (typeof state.now === 'number' && state.now > authNow + 2 * 60 * 1000) {
+        state = { ...state, now: authNow, lastActiveAt: authNow, lastSimAt: authNow };
+        needsSync = true;
+      } else {
+        const catchup = advanceRealClock(state, authNow);
+        if (catchup.changed) {
+          state = catchup.state;
+          needsSync = true;
+          if (catchup.returned) setTimeout(() => playReturnAnimation(), 260);
+          else if (catchup.postcardArrived) setTimeout(() => { sound.fishChime(); showToast('团子在旅途中寄回了一张新明信片！'); }, 260);
+        }
+      }
+    } else {
+      // 新玩家在主游戏首次进入：直接按服务器真实日期与四季开启小窝
+      state = createInitialState(authNow);
+      needsSync = true;
     }
+
     if (typeof remote?.coins === 'number') {
       walletMeta = { linked: true, owner: remote.owner || 'host', linkedMainProfile: true };
       state = syncWalletCoins(state, remote.coins);
@@ -101,6 +199,7 @@ async function hydrateFromHostCloud() {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
     reportHostSummary(state);
     renderAll();
+    if (needsSync) void flushCloudStateNow(state);
   } catch {}
 }
 
@@ -109,6 +208,7 @@ async function refreshMainWallet() {
   try {
     if (window.jigsawWallet?.read) {
       const data = await window.jigsawWallet.read();
+      calibrateServerClock(data?.serverNow);
       if (typeof data?.coins === 'number') {
         walletMeta = { linked: true, owner: data.owner || 'host', linkedMainProfile: true };
         state = syncWalletCoins(state, data.coins);
@@ -120,6 +220,7 @@ async function refreshMainWallet() {
     const resp = await fetch('/api/mobile/wallet', { cache: 'no-store' });
     if (!resp.ok) return;
     const data = await resp.json();
+    calibrateServerClock(data?.serverNow);
     if (data?.ok && typeof data.coins === 'number') {
       walletMeta = { linked: true, owner: data.owner || '', linkedMainProfile: Boolean(data.linkedMainProfile) };
       state = syncWalletCoins(state, data.coins);
@@ -710,14 +811,16 @@ function renderNook() {
   } else {
     $('btn-feed-snack').style.display = 'none';
   }
-  // 团子在旅途中时，显示咕咕加急飞鸽传书（激励广告 P1）
+  // 团子在旅途中时，显示实时旅途倒计时牌 + 咕咕加急飞鸽传书（激励广告 P1）
   const rushRem = getAdRemaining(state, 'tripRush');
-  if (state.status === 'away' && state.trip && !view.hasPendingReunion && rushRem > 0) {
+  const showRush = state.status === 'away' && Boolean(state.trip) && !view.hasPendingReunion && rushRem > 0;
+  if (showRush) {
     $('btn-trip-rush').style.display = 'flex';
     $('trip-rush-sub').textContent = `▶ 看视频立刻带回明信片 (${rushRem}/2)`;
   } else {
     $('btn-trip-rush').style.display = 'none';
   }
+  updateLiveTripCountdown(showRush, view.hasPendingReunion);
 
   // 5. 门口红丝带信捆火漆（重逢雪夜房或有积压未读信件时显示）
   const showBundle = isSnowRoom && (view.hasPendingReunion || view.unreadTotal >= 2);
@@ -1986,9 +2089,95 @@ function bindBookCommon(el) {
 /* =========================================================
    RENDER: DEBUG PANEL
    ========================================================= */
+function updateLiveTripCountdown(showRush = null, hasPendingReunion = null) {
+  const card = $('trip-status-card');
+  if (!card) return;
+  const pendingReunion = hasPendingReunion === null ? Boolean(state.reunion && !state.reunion.claimed) : hasPendingReunion;
+  const cd = !pendingReunion ? getTripCountdown(state, getLiveNow()) : null;
+  if (!cd) {
+    card.style.display = 'none';
+    return;
+  }
+  const rushVisible = showRush === null ? ($('btn-trip-rush')?.style.display !== 'none') : showRush;
+  card.style.display = 'block';
+  card.classList.toggle('no-rush', !rushVisible);
+  $('trip-status-head').textContent = cd.headline;
+  $('trip-status-pct').textContent = `${cd.progressPct}%`;
+  $('trip-status-eta').textContent = cd.etaLabel;
+  $('trip-status-fill').style.width = `${cd.progressPct}%`;
+  const markEl = $('trip-status-mark');
+  if (markEl) {
+    markEl.style.left = `${cd.postcardMarkPct}%`;
+    markEl.classList.toggle('sent', cd.cardSent);
+  }
+  $('trip-status-sub').textContent = cd.subline;
+}
+
+function tickRealClock(force = false) {
+  if (hasUrlDemo) return;
+  const nowMs = getLiveNow();
+  if (!Number.isFinite(nowMs) || nowMs <= state.now) {
+    updateLiveTripCountdown();
+    return;
+  }
+  const tripDue = state.status === 'away' && state.trip && (
+    (!state.trip.cardSent && nowMs >= state.trip.postcardAt) ||
+    nowMs >= state.trip.returnAt
+  );
+  const sillDue = getNextSillMs(state, nowMs) === 0 && getNextSillMs(state, state.now) > 0;
+  const elapsed = nowMs - state.now;
+  if (force || tripDue || sillDue || elapsed >= 15000) {
+    lastLiveTickAt = Date.now();
+    const res = advanceRealClock(state, nowMs);
+    applyClockCatchupResult(res, { animate: true });
+    return;
+  }
+  updateLiveTripCountdown();
+}
+
+function startLiveClock() {
+  if (hasUrlDemo) return;
+  setInterval(() => {
+    if (document.hidden) return;
+    const nowMs = getLiveNow();
+    const tripDue = state.status === 'away' && state.trip && (
+      (!state.trip.cardSent && nowMs >= state.trip.postcardAt) ||
+      nowMs >= state.trip.returnAt
+    );
+    if (tripDue || Date.now() - lastLiveTickAt >= 15000) {
+      tickRealClock(tripDue);
+    } else if (activeScreen === 'nook' && !decorMode && state.status === 'away') {
+      updateLiveTripCountdown();
+    }
+  }, 1000);
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      if (hostBridge?.loadState && Date.now() - lastHostClockRefreshAt > 30000) {
+        void hydrateFromHostCloud();
+      } else {
+        tickRealClock(true);
+      }
+    }
+  });
+}
+
 function renderDebugDock() {
   const view = getDerivedView(state);
   $('dbg-days').textContent = `相伴第 ${view.daysTogether} 天 · ${view.cal.shortDate}`;
+  const clockEl = $('dbg-clock-mode');
+  const syncBtn = $('btn-sync-realtime');
+  if (clockEl) {
+    if (debugTimeShiftMs !== 0 || state.debugManualClock) {
+      clockEl.textContent = '调试快进时钟（实时走秒）';
+      clockEl.style.color = '#a94737';
+      if (syncBtn) syncBtn.style.display = 'inline';
+    } else {
+      clockEl.textContent = clockAuthoritative ? '真实时钟 · 服务器权威校准' : '真实时钟 · 实时推进中';
+      clockEl.style.color = '#5c7a57';
+      if (syncBtn) syncBtn.style.display = 'none';
+    }
+  }
   const sceneEl = $('dbg-scene');
   if (sceneEl) {
     sceneEl.textContent = state.sceneOverride ? `手动：${view.activeScene.name}` : `自动：${view.activeScene.name}`;
@@ -2080,6 +2269,10 @@ function skipTimeMs(deltaMs) {
   const wasAway = state.status === 'away';
   const res = simulateTo(state, target);
   state = res.state;
+  if (!isEmbedMode) {
+    state.debugManualClock = true;
+    debugTimeShiftMs = state.now - (Date.now() + serverClockOffset);
+  }
   saveState(state);
   setScreen('nook');
   if (state.reunion && !state.reunion.claimed) {
@@ -2297,6 +2490,10 @@ $('btn-send-off').addEventListener('click', () => {
   }
   if (state.status === 'away') return showToast('团子已经在旅途中啦');
   if (!state.pack.food) return showToast('请先往左边的口粮袋放一份吃的');
+  const liveNow = getLiveNow();
+  if (!hasUrlDemo && liveNow > state.now) {
+    state = advanceRealClock(state, liveNow).state;
+  }
   const res = sendOffNow(state);
   if (res.departed) {
     state = res.state;
@@ -2312,14 +2509,25 @@ document.querySelectorAll('[data-skip-hours]').forEach(btn => {
 document.querySelectorAll('[data-skip-days]').forEach(btn => {
   btn.addEventListener('click', () => skipTimeMs(Number(btn.dataset.skipDays) * DAY));
 });
-$('btn-reset-day1').addEventListener('click', () => {
+$('btn-sync-realtime')?.addEventListener('click', () => {
   const liveCoins = state.coins;
-  state = syncWalletCoins(createInitialState(), liveCoins);
+  debugTimeShiftMs = 0;
+  state = syncWalletCoins(createInitialState(Date.now() + serverClockOffset), liveCoins);
   saveState(state);
   animOverride = null;
   $('tuanzi-ribbon').classList.remove('show');
   setScreen('nook');
-  showToast('已回到 Day 1（保留主游戏共享金币余额）');
+  showToast('已切回当前现实时间与真实节气');
+});
+$('btn-reset-day1').addEventListener('click', () => {
+  const liveCoins = state.coins;
+  debugTimeShiftMs = 0;
+  state = syncWalletCoins(createInitialState(Date.now() + serverClockOffset), liveCoins);
+  saveState(state);
+  animOverride = null;
+  $('tuanzi-ribbon').classList.remove('show');
+  setScreen('nook');
+  showToast('已重置为今日初始小窝（保留主游戏共享金币余额）');
 });
 
 document.querySelectorAll('[data-scene]').forEach(btn => {
@@ -2532,7 +2740,14 @@ if (hostBridge?.loadState) {
 } else {
   void refreshMainWallet();
 }
-window.addEventListener('focus', () => { void refreshMainWallet(); });
+startLiveClock();
+window.addEventListener('focus', () => {
+  if (hostBridge?.loadState) void hydrateFromHostCloud();
+  else {
+    void refreshMainWallet();
+    tickRealClock(true);
+  }
+});
 requestAnimationFrame(() => {
   $('room-bg-day30').classList.add('smooth-fade');
   $('tuanzi-actor').classList.add('smooth-actor');
