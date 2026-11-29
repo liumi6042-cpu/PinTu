@@ -82,6 +82,7 @@ export const TEST_GROUPS = {
   server: [
     {file: 'tests/mobile-service.test.mjs', ts: false},
     {file: 'tests/mobile-read-caches.test.mjs', ts: false},
+    {file: 'tests/mobile-server-lag-perf.test.mjs', ts: false},
     {file: 'tests/mobile-request-prune.test.mjs', ts: false},
     {file: 'tests/mobile-room-action-receipts.test.mjs', ts: false},
     {file: 'tests/mobile-solo-batch.test.mjs', ts: false},
