@@ -36,11 +36,13 @@ type SnapFlash={anchor:number;ids:number[];local:boolean;color?:string;startedAt
 type TeamBurst={a:number;b:number;colors:[string,string];names:string;startedAt:number;until:number;reduced:boolean};
 const TEAM_BURST_MS=1500,TEAM_REDUCED_MS=600,SELF_HOLDER='\u0000self';
 type ImagePreparation=Readonly<{phase:'loading'|'preparing'|'ready';completed:number;total:number}>;
-type DragSurface={canvas:HTMLCanvasElement;key:string};
+type DragSurface={canvas:HTMLCanvasElement;key:string;baseKey:string;groupsHash:string;staticOwnersKey:string;excluded:Set<number>};
 type GestureSurface=GestureFrame&{canvas:HTMLCanvasElement;key:string;sx:number;sy:number};
 type PaperSurface={canvas:HTMLCanvasElement;key:string;bytes:number;image?:CanvasImageSource;close?:()=>void};
 type PlacedSurface={canvas:HTMLCanvasElement;serial:number;ids:Set<number>;scratch?:HTMLCanvasElement};
 const DRAG_SURFACE_BYTES=24*1024*1024;
+/** Max loose groups kept excluded on a reused static surface before compacting back into the cache. */
+const WARM_SURFACE_EXCLUDED_MAX=8;
 /** Piece atlas memory/texture ceilings: match native picture density without exceeding mobile GPU limits. */
 export const ATLAS_PIXEL_BUDGET=7_500_000,ATLAS_MAX_SIDE=4096,ATLAS_MAX_SCALE=4,ATLAS_MIN_TARGET_SCALE=1.5;
 /** Placed-layer memory/texture ceilings: keep assembled artwork at native resolution up to ~2K+. */
@@ -237,6 +239,7 @@ export class PuzzleBoard implements RoomTable {
  private dragSurface:DragSurface|null=null;
  private gestureSurface:GestureSurface|null=null;
  private idleSurface:DragSurface|null=null;
+ private warmSurface:DragSurface|null=null;
  private surfaceBuffer:HTMLCanvasElement|null=null;
  private surfaceBuilds=0;private surfaceAllocations=0;
  private paperSurface:PaperSurface|null=null;
@@ -750,7 +753,52 @@ export class PuzzleBoard implements RoomTable {
   else if(tray&&tray.id===drag?.id)moveGroup(this.state,tray.id,tray.ox,tray.oy);
   this.trayDrag=null;if(drag){this.mergeLog.release(drag.id,Date.now());this.pointers.delete(drag.pointer);this.touchStarts.delete(drag.pointer);this.pinch=null;}this.releaseDragSurface();this.releaseGestureSurface();if(!drag||this.pan?.pointer===drag.pointer)this.pan=null;this.clearDrag();++this.serial;if(reason)this.tell(reason);this.changed();return !!drag;}
  syncRemote(next:PuzzleState,owners:Record<string,Owner>,protectedIds:ReadonlySet<number>,showFeedback=true){
-  const before=cloneGroups(this.state.groups),previous=new Map(this.state.groups.map(g=>[g.id,g])),localDrag=this.drag?.local?this.drag.id:null;let keptChanged=false;
+  const localDrag=this.drag?.local?this.drag.id:null,prevOwners=this.owners;
+  const previous=new Map<number,Group>();
+  for(const g of this.state.groups)previous.set(g.id,g);
+  let sameTopology=next.groups.length===this.state.groups.length;
+  if(sameTopology){
+   for(const incoming of next.groups){
+    const old=previous.get(incoming.id);
+    if(!old||old.locked!==incoming.locked||old.pieces.length!==incoming.pieces.length){sameTopology=false;break;}
+    for(let i=0;i<incoming.pieces.length;i++)if(old.pieces[i]!==incoming.pieces[i]){sameTopology=false;break;}
+    if(!sameTopology)break;
+   }
+  }
+  if(sameTopology){
+   let keptChanged=false,moved=false;
+   const prevRemoteSize=this.remoteOffsets.size,nextRemote=new Map<number,{x:number;y:number}>();
+   for(const incoming of next.groups){
+    const old=previous.get(incoming.id)!,prevDx=old.dx,prevDy=old.dy;
+    const roomOff=this.roomOffsets.get(incoming.id);
+    if(roomOff){roomOff.dx=incoming.dx;roomOff.dy=incoming.dy;}else this.roomOffsets.set(incoming.id,{dx:incoming.dx,dy:incoming.dy});
+    if(!old.locked&&!(protectedIds.has(old.id)||old.id===localDrag)){
+     let nextDx=incoming.dx,nextDy=incoming.dy;
+     const keep=this.kept.get(old.id);
+     if(keep){if(old.pieces.length===1&&this.sameOffset(incoming,keep.bx,keep.by)){nextDx=keep.dx;nextDy=keep.dy;}else{this.kept.delete(old.id);keptChanged=true;}}
+     if(old.dx!==nextDx||old.dy!==nextDy){old.dx=nextDx;old.dy=nextDy;moved=true;}
+    }
+    if(owners[old.id]&&!old.locked&&!protectedIds.has(old.id)&&old.id!==localDrag){
+     if(this.feedbackHidden)nextRemote.set(old.id,{x:old.dx,y:old.dy});
+     else{
+      const prevSmooth=this.remoteOffsets.get(old.id),sx=prevSmooth?prevSmooth.x:prevDx,sy=prevSmooth?prevSmooth.y:prevDy;
+      nextRemote.set(old.id,Math.hypot(sx-old.dx,sy-old.dy)<=.08?{x:old.dx,y:old.dy}:{x:sx,y:sy});
+     }
+    }
+   }
+   for(const id of protectedIds)raiseGroup(this.state,id);
+   if(this.drag&&!this.drag.local)raiseGroup(this.state,this.drag.id);
+   if(localDrag!==null)raiseGroup(this.state,localDrag);
+   this.state.elapsed=next.elapsed;this.owners=owners;this.remoteOffsets=nextRemote;
+   if(keptChanged)this.saveWind();
+   this.pruneHints();
+   this.mergeLog.syncRemote(owners,Date.now(),SELF_HOLDER);
+   const ownersChanged=this.ownersDiffer(prevOwners,owners);
+   if(moved||ownersChanged||keptChanged||nextRemote.size>0||prevRemoteSize>0||this.flashes.length>0||this.teamBursts.length>0){this.changed();this.animateFeedback();}
+   if(!this.strandedTimer){const reach=snapTolerance(this.state);if(this.state.groups.some(g=>!g.locked&&!owners[g.id]&&Math.hypot(g.dx,g.dy)<=reach))this.queueStrandedCheck();}
+   return;
+  }
+  const before=cloneGroups(this.state.groups);let keptChanged=false;
   this.roomOffsets=new Map(next.groups.map(g=>[g.id,{dx:g.dx,dy:g.dy}]));
   this.state.groups=next.groups.map(incoming=>{const old=previous.get(incoming.id),group={...incoming,pieces:[...incoming.pieces]};if(old&&!group.locked&&(protectedIds.has(group.id)||group.id===localDrag)){group.dx=old.dx;group.dy=old.dy;}
    else{
@@ -758,8 +806,7 @@ export class PuzzleBoard implements RoomTable {
     // moves it (整理) or it is no longer a loose single piece, the room's state wins.
     const keep=this.kept.get(group.id);if(keep){if(!group.locked&&group.pieces.length===1&&this.sameOffset(group,keep.bx,keep.by)){group.dx=keep.dx;group.dy=keep.dy;}else{this.kept.delete(group.id);keptChanged=true;}}
    }return group;});
-  const prevOwners=this.owners;
-  for(const id of protectedIds)raiseGroup(this.state,id);if(localDrag!==null)raiseGroup(this.state,localDrag);this.state.elapsed=next.elapsed;this.owners=owners;
+  for(const id of protectedIds)raiseGroup(this.state,id);if(this.drag&&!this.drag.local)raiseGroup(this.state,this.drag.id);if(localDrag!==null)raiseGroup(this.state,localDrag);this.state.elapsed=next.elapsed;this.owners=owners;
   const nextRemote=new Map<number,{x:number;y:number}>();
   for(const group of this.state.groups){
    if(!owners[group.id]||group.locked||protectedIds.has(group.id)||group.id===localDrag)continue;
@@ -788,6 +835,11 @@ export class PuzzleBoard implements RoomTable {
   this.changed();this.animateFeedback();
   // A room state that arrives with a loose group on its spot (opened again, or redrawn after a lost drop) is checked too.
   const reach=snapTolerance(this.state);if(this.state.groups.some(g=>!g.locked&&Math.hypot(g.dx,g.dy)<=reach))this.queueStrandedCheck();
+ }
+ private ownersDiffer(a:Record<string,Owner>,b:Record<string,Owner>){
+  const keysA=Object.keys(a),keysB=Object.keys(b);if(keysA.length!==keysB.length)return true;
+  for(const k of keysA){const x=a[k],y=b[k];if(!y||x.playerId!==y.playerId||x.name!==y.name||x.color!==y.color||x.level!==y.level||x.decoration?.id!==y.decoration?.id)return true;}
+  return false;
  }
  /** Joined or placed pieces regain their colour (fade) or lose any tilt (wind); a finished room forgets its tilts. */
  private syncVariant(before:Group[],feedback:boolean,changed:boolean){
@@ -1293,7 +1345,7 @@ export class PuzzleBoard implements RoomTable {
   // Within each layer, preserve the existing raiseGroup / hit-testing order.
   const placedPicture=this.ready&&!!this.atlas&&paint!=='overlays'&&only===undefined;
   try{
-  for(const locked of [true,false]){const layer=locked&&placedPicture?this.placedLayer():null;if(layer)ctx.drawImage(layer,this.board.x,this.board.y,this.board.width,this.board.height);
+  for(const locked of only!==undefined?[false]:[true,false]){const layer=locked&&placedPicture?this.placedLayer():null;if(layer)ctx.drawImage(layer,this.board.x,this.board.y,this.board.width,this.board.height);
   if(locked&&layer&&!fadeActive&&(paint==='pieces'||this.focusedPiece===null))continue;
   for(const group of this.state.groups){if(skipped(group.id)||!included(group.id)||group.locked!==locked||!this.groupVisible(group))continue;const owner=this.owners[group.id],{dx,dy}=this.displayOffset(group);
    const lift=view===this&&this.drag?.id===group.id?this.dragLift(group):null;
@@ -1304,8 +1356,7 @@ export class PuzzleBoard implements RoomTable {
     ctx.fillStyle=colors.dragShadow;ctx.fill();ctx.restore();
    }
    const isDragged=this.drag?.id===group.id,isSelected=this.selected===group.id&&this.rotatable(group),single=group.pieces.length===1;
-   const liveMoving=isDragged||(!!owner&&!locked);
-   const crispGroup=crispEligible&&!locked&&(!liveMoving||group.pieces.length<=CRISP_LIVE_GROUP_MAX);
+   const crispGroup=crispEligible&&!locked&&!owner&&(!isDragged||group.pieces.length<=CRISP_LIVE_GROUP_MAX);
    for(const id of group.pieces){const p=this.pieces[id],x=this.board.x+p.col*w+dx,y=this.board.y+p.row*h+dy;if(x+w+pad<vx0||x-pad>vx1||y+h+pad<vy0||y-pad>vy1)continue;
     const hasOverlay=paint!=='pieces'&&(!!owner||isDragged||this.focusedPiece===id||isSelected);
     if(paint==='overlays'&&!hasOverlay)continue;
@@ -1494,22 +1545,24 @@ export class PuzzleBoard implements RoomTable {
  }
  private releaseGestureSurface(){this.gestureSurface=null;}
  private releaseIdleSurface(){this.idleSurface=null;}
- private releaseSurfaceBuffer(){this.dragSurface=null;this.gestureSurface=null;this.idleSurface=null;if(this.surfaceBuffer){this.surfaceBuffer.width=this.surfaceBuffer.height=1;this.surfaceBuffer=null;}}
+ private releaseSurfaceBuffer(){this.dragSurface=null;this.gestureSurface=null;this.idleSurface=null;this.warmSurface=null;if(this.surfaceBuffer){this.surfaceBuffer.width=this.surfaceBuffer.height=1;this.surfaceBuffer=null;}}
  private groupsKey(skip?:number|ReadonlySet<number>){
-  let h1=0x811c9dc5,h2=0x9e3779b9;
+  let h1=0x811c9dc5,h2=0x9e3779b9,count=0;
   const mix=(v:number)=>{h1=Math.imul(h1^v,0x01000193);h2=Math.imul(h2^(v+0x517cc1b7),0x85ebca6b);};
   const mixNum=(v:number)=>{hashF64[0]=v;mix(hashU32[0]);mix(hashU32[1]);};
   const skipped=(id:number)=>skip!==undefined&&(typeof skip==='number'?skip===id:skip.has(id));
   for(const g of this.state.groups){
-   mix(g.id);mix(g.locked?1:0);mix(g.pieces.length);
+   if(skipped(g.id))continue;
+   count++;mix(g.id);mix(g.locked?1:0);mix(g.pieces.length);
    for(let i=0;i<g.pieces.length;i++)mix(g.pieces[i]);
-   if(skipped(g.id))mix(0x55aa55aa);else{mixNum(g.dx);mixNum(g.dy);}
+   mixNum(g.dx);mixNum(g.dy);
   }
-  return this.state.groups.length+':'+(h1>>>0).toString(36)+':'+(h2>>>0).toString(36);
+  return count+':'+(h1>>>0).toString(36)+':'+(h2>>>0).toString(36);
  }
  /** One GPU backing store per room, reused across both kinds of gesture.
   * Invalidating its contents never reallocates or resizes the texture. */
  private prepareSurfaceBuffer(width:number,height:number){
+  this.warmSurface=null;
   if(!this.surfaceBuffer)this.surfaceBuffer=this.platform.createCanvas();
   const canvas=this.surfaceBuffer;
   if(canvas.width<width||canvas.height<height){
@@ -1523,6 +1576,49 @@ export class PuzzleBoard implements RoomTable {
   c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,canvas.width,canvas.height);
   c.globalAlpha=1;c.globalCompositeOperation='source-over';c.shadowBlur=0;c.shadowColor='rgba(0, 0, 0, 0)';if(c.filter!==undefined)c.filter='none';c.setLineDash?.([]);
   this.surfaceBuilds++;return{canvas,c};
+ }
+ private surfaceBaseKey(ctx:CanvasRenderingContext2D,now:number,transform:DOMMatrix,width:number,height:number){
+  const {rect:r,camera:cam}=this,dash=ctx.getLineDash?.()??[];
+  const hints=this.hintUntil>now&&this.hintIds.length?this.hintIds.join(','):'';
+  return `${this.imageSerial}|${r.x},${r.y},${r.w},${r.h}|${cam.x},${cam.y},${cam.z}|${width}x${height}|${transform.a},${transform.d},${transform.e},${transform.f}|${this.currentTheme}|${this.phoneLandscapeRoom?1:0}|${this.edges?1:0}|${this.underlay?1:0}|${this.focusedPiece??''}|${this.selected??''}|${hints}|${ctx.imageSmoothingEnabled?1:0},${ctx.imageSmoothingQuality??''},${ctx.lineCap},${ctx.lineJoin},${ctx.miterLimit},${ctx.lineDashOffset},${ctx.textAlign},${ctx.textBaseline},${ctx.direction??''},${(ctx as any).fontKerning??''},${(ctx as any).fontStretch??''},${(ctx as any).fontVariantCaps??''},${(ctx as any).letterSpacing??''},${(ctx as any).wordSpacing??''},${(ctx as any).textRendering??''}|${dash.join(',')}|${this.variantKey()}`;
+ }
+ private surfaceStaticOwnersKey(excluded:ReadonlySet<number>){
+  let key='';
+  for(const id in this.owners){
+   const num=Number(id);if(excluded.has(num))continue;
+   const o=this.owners[id];key+=`${id}:${o.playerId??''}:${o.name}:${o.color}:${o.level??''}:${o.decoration?.id??''}:${this.cursorShown(o)?1:0}|`;
+  }
+  return key;
+ }
+ private reuseWarmSurface(baseKey:string,required:ReadonlySet<number>):DragSurface|null{
+  const warm=this.warmSurface;
+  if(!warm||warm.canvas!==this.surfaceBuffer||warm.baseKey!==baseKey||warm.excluded.size>WARM_SURFACE_EXCLUDED_MAX)return null;
+  for(const id of required)if(!warm.excluded.has(id))return null;
+  if(warm.excluded.size){
+   let matched=0;
+   for(const g of this.state.groups){
+    if(!warm.excluded.has(g.id))continue;
+    if(g.locked||!this.groupVisible(g))return null;
+    matched++;
+   }
+   if(matched!==warm.excluded.size)return null;
+  }
+  if(this.surfaceStaticOwnersKey(warm.excluded)!==warm.staticOwnersKey)return null;
+  if(this.groupsKey(warm.excluded)!==warm.groupsHash)return null;
+  return warm;
+ }
+ private buildStaticSurface(ctx:CanvasRenderingContext2D,now:number,transform:DOMMatrix,width:number,height:number,baseKey:string,excluded:Set<number>):DragSurface|null{
+  const staticOwnersKey=this.surfaceStaticOwnersKey(excluded),groupsHash=this.groupsKey(excluded);
+  const excludedKey=[...excluded].sort((a,b)=>a-b).join(','),key=`${baseKey}#${groupsHash}#${staticOwnersKey}#${excludedKey}`;
+  const paint={imageSmoothingEnabled:ctx.imageSmoothingEnabled,imageSmoothingQuality:ctx.imageSmoothingQuality,lineCap:ctx.lineCap,lineJoin:ctx.lineJoin,miterLimit:ctx.miterLimit,lineDashOffset:ctx.lineDashOffset,textAlign:ctx.textAlign,textBaseline:ctx.textBaseline,direction:ctx.direction,fontKerning:ctx.fontKerning,fontStretch:ctx.fontStretch,fontVariantCaps:ctx.fontVariantCaps,letterSpacing:ctx.letterSpacing,wordSpacing:ctx.wordSpacing,textRendering:ctx.textRendering},dash=ctx.getLineDash?.()??[];
+  try{
+   const {canvas,c}=this.prepareSurfaceBuffer(width,height);
+   c.setTransform(transform.a,0,0,transform.d,transform.e,transform.f);
+   Object.assign(c,Object.fromEntries(Object.entries(paint).filter(([,value])=>value!==undefined)));c.setLineDash?.(dash);
+   c.save();this.drawSurface(c);this.drawPieceGroups(c,now,excluded.size?excluded:undefined,undefined,'all',this,Math.max(Math.abs(transform.a),Math.abs(transform.d)));c.restore();
+   const surface:DragSurface={canvas,key,baseKey,groupsHash,staticOwnersKey,excluded};
+   this.warmSurface=surface;return surface;
+  }catch{this.releaseSurfaceBuffer();return null;}
  }
  /** Cache just piece artwork while moving the camera. Screen-sized guides,
   * ownership, hints, cursors and feedback stay live. Overscan is rebased when
@@ -1558,22 +1654,15 @@ export class PuzzleBoard implements RoomTable {
   // therefore produce slightly different X/Y scales; both remain axis-aligned
   // and can be copied exactly into the cache without resampling.
   const transform=ctx.getTransform();if(!transform||transform.b!==0||transform.c!==0||!Number.isFinite(transform.a)||!Number.isFinite(transform.d)||transform.a<=0||transform.d<=0){this.releaseDragSurface();return null;}
-  const {rect:r,camera:cam}=this,width=ctx.canvas?.width??0,height=ctx.canvas?.height??0;
+  const width=ctx.canvas?.width??0,height=ctx.canvas?.height??0;
   if(!Number.isFinite(width*height)||width<1||height<1||width*height*4>DRAG_SURFACE_BYTES){this.releaseSurfaceBuffer();return null;}
   this.releaseIdleSurface();
-  const paint={imageSmoothingEnabled:ctx.imageSmoothingEnabled,imageSmoothingQuality:ctx.imageSmoothingQuality,lineCap:ctx.lineCap,lineJoin:ctx.lineJoin,miterLimit:ctx.miterLimit,lineDashOffset:ctx.lineDashOffset,textAlign:ctx.textAlign,textBaseline:ctx.textBaseline,direction:ctx.direction,fontKerning:ctx.fontKerning,fontStretch:ctx.fontStretch,fontVariantCaps:ctx.fontVariantCaps,letterSpacing:ctx.letterSpacing,wordSpacing:ctx.wordSpacing,textRendering:ctx.textRendering},dash=ctx.getLineDash?.()??[];
-  const remoteIds=this.remoteOwnedIds(drag.id),skipIds:number|ReadonlySet<number>=remoteIds.size?new Set<number>([drag.id,...remoteIds]):drag.id;
-  const staticOwners=remoteIds.size?Object.fromEntries(Object.entries(this.owners).filter(([id])=>!remoteIds.has(Number(id)))):this.owners;
-  const activeHints=this.hintUntil>now?this.hintIds:[],key=JSON.stringify([this.imageSerial,r,cam,width,height,transform.a,transform.d,transform.e,transform.f,this.currentTheme,this.phoneLandscapeRoom,this.edges,this.underlay,this.focusedPiece,activeHints,paint,dash,this.groupsKey(skipIds),staticOwners,Object.keys(staticOwners).filter(id=>this.cursorShown(staticOwners[id])),[...remoteIds],this.variantKey()]);
-  if(this.dragSurface?.key===key)return this.dragSurface;
-  let surface=this.dragSurface;
-  try{
-   const {canvas,c}=this.prepareSurfaceBuffer(width,height);surface={canvas,key:''};
-   c.setTransform(transform.a,0,0,transform.d,transform.e,transform.f);
-   Object.assign(c,Object.fromEntries(Object.entries(paint).filter(([,value])=>value!==undefined)));c.setLineDash?.(dash);
-   c.save();this.drawSurface(c);this.drawPieceGroups(c,now,skipIds,undefined,'all',this,Math.max(Math.abs(transform.a),Math.abs(transform.d)));c.restore();
-   surface.key=key;this.dragSurface=surface;return surface;
-  }catch{this.releaseSurfaceBuffer();return null;}
+  const baseKey=this.surfaceBaseKey(ctx,now,transform,width,height);
+  const required=this.remoteOwnedIds(drag.id);required.add(drag.id);
+  const reused=this.reuseWarmSurface(baseKey,required);
+  if(reused){this.dragSurface=reused;return reused;}
+  const surface=this.buildStaticSurface(ctx,now,transform,width,height,baseKey,required);
+  this.dragSurface=surface;return surface;
  }
  /** Cache stationary pieces while multiplayer cursors, teammate drags or feedback
   * animate at 60fps. Reuses the same pooled backing buffer so RAM stays bounded. */
@@ -1585,22 +1674,15 @@ export class PuzzleBoard implements RoomTable {
   if(loose<12){this.releaseIdleSurface();return null;}
   if(typeof ctx.getTransform!=='function'||typeof ctx.setTransform!=='function'||ctx.globalAlpha!==1||ctx.globalCompositeOperation!=='source-over'||ctx.shadowBlur!==0||ctx.shadowColor!=='rgba(0, 0, 0, 0)'||(ctx.filter!==undefined&&ctx.filter!=='none')){this.releaseIdleSurface();return null;}
   const transform=ctx.getTransform();if(!transform||transform.b!==0||transform.c!==0||!Number.isFinite(transform.a)||!Number.isFinite(transform.d)||transform.a<=0||transform.d<=0){this.releaseIdleSurface();return null;}
-  const {rect:r,camera:cam}=this,width=ctx.canvas?.width??0,height=ctx.canvas?.height??0;
+  const width=ctx.canvas?.width??0,height=ctx.canvas?.height??0;
   if(!Number.isFinite(width*height)||width<1||height<1||width*height*4>DRAG_SURFACE_BYTES){this.releaseIdleSurface();return null;}
   this.releaseDragSurface();this.releaseGestureSurface();
-  const paint={imageSmoothingEnabled:ctx.imageSmoothingEnabled,imageSmoothingQuality:ctx.imageSmoothingQuality,lineCap:ctx.lineCap,lineJoin:ctx.lineJoin,miterLimit:ctx.miterLimit,lineDashOffset:ctx.lineDashOffset,textAlign:ctx.textAlign,textBaseline:ctx.textBaseline,direction:ctx.direction,fontKerning:ctx.fontKerning,fontStretch:ctx.fontStretch,fontVariantCaps:ctx.fontVariantCaps,letterSpacing:ctx.letterSpacing,wordSpacing:ctx.wordSpacing,textRendering:ctx.textRendering},dash=ctx.getLineDash?.()??[];
-  const remoteIds=this.remoteOwnedIds(),skipIds=remoteIds.size?remoteIds:undefined;
-  const staticOwners=remoteIds.size?Object.fromEntries(Object.entries(this.owners).filter(([id])=>!remoteIds.has(Number(id)))):this.owners;
-  const activeHints=this.hintUntil>now?this.hintIds:[],key=JSON.stringify([this.imageSerial,r,cam,width,height,transform.a,transform.d,transform.e,transform.f,this.currentTheme,this.phoneLandscapeRoom,this.edges,this.underlay,this.focusedPiece,this.selected,activeHints,paint,dash,this.groupsKey(skipIds),staticOwners,Object.keys(staticOwners).filter(id=>this.cursorShown(staticOwners[id])),[...remoteIds],this.variantKey()]);
-  if(this.idleSurface?.key===key)return this.idleSurface;
-  let surface=this.idleSurface;
-  try{
-   const {canvas,c}=this.prepareSurfaceBuffer(width,height);surface={canvas,key:''};
-   c.setTransform(transform.a,0,0,transform.d,transform.e,transform.f);
-   Object.assign(c,Object.fromEntries(Object.entries(paint).filter(([,value])=>value!==undefined)));c.setLineDash?.(dash);
-   c.save();this.drawSurface(c);this.drawPieceGroups(c,now,skipIds,undefined,'all',this,Math.max(Math.abs(transform.a),Math.abs(transform.d)));c.restore();
-   surface.key=key;this.idleSurface=surface;return surface;
-  }catch{this.releaseSurfaceBuffer();return null;}
+  const baseKey=this.surfaceBaseKey(ctx,now,transform,width,height);
+  const required=this.remoteOwnedIds();
+  const reused=this.reuseWarmSurface(baseKey,required);
+  if(reused){this.idleSurface=reused;return reused;}
+  const surface=this.buildStaticSurface(ctx,now,transform,width,height,baseKey,required);
+  this.idleSurface=surface;return surface;
  }
  draw(ctx:CanvasRenderingContext2D){
   this.pruneHints();
@@ -1614,7 +1696,7 @@ export class PuzzleBoard implements RoomTable {
   const baked=surface??idle;
   if(baked){ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(baked.canvas,0,0);ctx.restore();}
   ctx.save();
-  if(baked){ctx.beginPath();ctx.rect(r.x,r.y,r.w,r.h);ctx.clip();ctx.translate(r.x+cam.x,r.y+cam.y);ctx.scale(cam.z,cam.z);const remoteIds=this.remoteOwnedIds(surface?this.drag!.id:undefined);if(remoteIds.size)this.drawPieceGroups(ctx,now,undefined,remoteIds,'all',this,density);if(surface)this.drawPieceGroups(ctx,now,undefined,this.drag!.id,'all',this,density);}
+  if(baked){ctx.beginPath();ctx.rect(r.x,r.y,r.w,r.h);ctx.clip();ctx.translate(r.x+cam.x,r.y+cam.y);ctx.scale(cam.z,cam.z);const dragId=surface?this.drag!.id:undefined,remoteIds=this.remoteOwnedIds(dragId);let stationary:Set<number>|undefined;for(const id of baked.excluded)if(id!==dragId&&!remoteIds.has(id)){(stationary??=new Set<number>()).add(id);}if(stationary)this.drawPieceGroups(ctx,now,undefined,stationary,'all',this,density);if(remoteIds.size)this.drawPieceGroups(ctx,now,undefined,remoteIds,'all',this,density);if(dragId!==undefined)this.drawPieceGroups(ctx,now,undefined,dragId,'all',this,density);}
   else{this.drawSurface(ctx);
    const sample=gesture&&gestureFrameSample(gesture,cam,r.w,r.h);
    if(gesture&&sample){

@@ -276,11 +276,20 @@ export class TapPreviewRealtime implements ManagedRoomRealtime{
    if(frame.a.includes(this.nonce))this.confirmed.set(frame.c,this.now());
    const peerConfirmed=this.now()-(this.confirmed.get(frame.c)??-Infinity)<3500;
    if(!this.previewReady||!peerConfirmed){this.refresh();return;}
-   if(frame.p)this.cursors.set(frame.c,enrichCursorFromMember({playerId:member.id,name:member.name,color:member.color,x:frame.p[0],y:frame.p[1],updatedAt:this.now()},member as CursorMemberMeta,true));else this.cursors.delete(frame.c);
+   let cursorsChanged=false,movesChanged=false;
+   if(frame.p){
+    const prev=this.cursors.get(frame.c),next=enrichCursorFromMember({playerId:member.id,name:member.name,color:member.color,x:frame.p[0],y:frame.p[1],updatedAt:this.now()},member as CursorMemberMeta,true);
+    this.cursors.set(frame.c,next);
+    if(!prev||prev.x!==next.x||prev.y!==next.y||prev.name!==next.name||prev.color!==next.color||prev.level!==next.level||prev.badge!==next.badge||prev.cursorStyle!==next.cursorStyle||!sameDecoration(prev.decoration,next.decoration))cursorsChanged=true;
+   }else if(this.cursors.delete(frame.c))cursorsChanged=true;
    if(frame.d){const [groupId,dx,dy,leaseId]=frame.d,lease=this.room.leases[groupId],group=this.room.puzzle.groups.find(g=>g.id===groupId);
-    if(lease?.playerId===member.id&&lease.expires>this.serverNow()&&lease.previewId===leaseId&&group&&!group.locked)this.moves.set(frame.c,{playerId:member.id,groupId,dx,dy,leaseId,receivedAt:this.now()});
-   }
-   this.refresh(true);
+    if(lease?.playerId===member.id&&lease.expires>this.serverNow()&&lease.previewId===leaseId&&group&&!group.locked){
+     const prev=this.moves.get(frame.c);
+     this.moves.set(frame.c,{playerId:member.id,groupId,dx,dy,leaseId,receivedAt:this.now()});
+     if(!prev||prev.groupId!==groupId||prev.dx!==dx||prev.dy!==dy||prev.leaseId!==leaseId)movesChanged=true;
+    }
+   }else if(this.moves.delete(frame.c))movesChanged=true;
+   this.refresh(movesChanged,cursorsChanged);
   }catch{this.counts.rejected++;this.ignored.frame++;}
  }
  private tick(){
@@ -306,29 +315,30 @@ export class TapPreviewRealtime implements ManagedRoomRealtime{
   const merged=[...[...this.cursors.values()].filter(c=>confirmedPlayerIds.has(c.playerId)),...(this.fullPreviewReady?[]:this.authorityCursors.filter(c=>!confirmedPlayerIds.has(c.playerId)))];
   for(const fn of this.cursorListeners)fn({cursors:merged,serverTime});
  }
- private refresh(force=false){
+ private refresh(forceMoves=false,forceCursors=false){
   for(const key of this.receivedSeq.keys())if(!this.meta?.peers.some(p=>p.clientId===key))this.receivedSeq.delete(key);
   for(const [key,value]of this.heard)if(this.now()-value.at>3500||!this.meta?.peers.some(p=>p.clientId===key)){this.heard.delete(key);this.confirmed.delete(key);}
   const ready=this.previewReady,full=this.fullPreviewReady,confirmedList=ready?this.confirmedPeers():[],confirmedClients=new Set(confirmedList.map(p=>p.clientId)),confirmedKey=[...confirmedClients].sort().join(',');
-  let changed=force;
-  for(const [key,move]of this.moves){const lease=this.room.leases[move.groupId];if(!confirmedClients.has(key)||this.now()-move.receivedAt>2500||lease?.playerId!==move.playerId||lease.expires<=this.serverNow()||lease.previewId!==move.leaseId){this.moves.delete(key);changed=true;}}
+  let movesChanged=forceMoves,cursorsChanged=forceCursors;
+  for(const [key,move]of this.moves){const lease=this.room.leases[move.groupId];if(!confirmedClients.has(key)||this.now()-move.receivedAt>2500||lease?.playerId!==move.playerId||lease.expires<=this.serverNow()||lease.previewId!==move.leaseId){this.moves.delete(key);movesChanged=true;}}
   for(const [key,cursor]of this.cursors){
-   if(!confirmedClients.has(key)||this.now()-cursor.updatedAt>2500){this.cursors.delete(key);changed=true;continue;}
+   if(!confirmedClients.has(key)||this.now()-cursor.updatedAt>2500){this.cursors.delete(key);cursorsChanged=true;continue;}
    const member=this.room.members.find(m=>m.id===cursor.playerId) as CursorMemberMeta|undefined;
    if(!member)continue;
    const next=enrichCursorFromMember(cursor,member,true);
    if(next.name!==cursor.name||next.color!==cursor.color||next.level!==cursor.level||next.badge!==cursor.badge||next.cursorStyle!==cursor.cursorStyle||!sameDecoration(next.decoration,cursor.decoration)){
-    this.cursors.set(key,next);changed=true;
+    this.cursors.set(key,next);cursorsChanged=true;
    }
   }
   if(ready!==this.lastReady||full!==this.lastFull||confirmedKey!==this.lastConfirmedKey){
    const droppedFull=this.lastFull&&!full,droppedReady=this.lastReady&&!ready;
-   this.lastReady=ready;this.lastFull=full;this.lastConfirmedKey=confirmedKey;changed=true;this.dirty=true;
+   this.lastReady=ready;this.lastFull=full;this.lastConfirmedKey=confirmedKey;movesChanged=true;cursorsChanged=true;this.dirty=true;
    if(!ready)this.drag=null;
    if((droppedReady||droppedFull)&&this.cursor)this.opts.authority.sendCursor(this.cursor);
    this.scheduleTick();
   }
-  if(changed){for(const fn of this.moveListeners)fn([...this.moves.values()]);this.emitCursors();}
+  if(movesChanged)for(const fn of this.moveListeners)fn([...this.moves.values()]);
+  if(cursorsChanged)this.emitCursors();
  }
  private deactivate(){this.lastReady=false;this.lastFull=false;this.lastConfirmedKey='';this.drag=null;this.moves.clear();this.cursors.clear();this.authorityCursors=[];for(const fn of this.moveListeners)fn([]);for(const fn of this.cursorListeners)fn({cursors:[],serverTime:this.now()});}
  private fail(code:string,info?:PreviewFailure){

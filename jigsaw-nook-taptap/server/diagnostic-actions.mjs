@@ -51,7 +51,7 @@ export function createDiagnosticActions({db,readRoom,saveRoom,authorize,view,now
   const prepared=prepare(context,input,connectionId);
   if(prepared.receipt)return {status:prepared.receipt.status,data:prepared.receipt.status<400?view(prepared.room,context):{...prepared.receipt.error,profile:view(prepared.room,context).profile}};
   const {room,member,action,store,fingerprint}=prepared;
-  const oldGesture=store.gestures[input.gestureId];let result;
+  const oldGesture=store.gestures[input.gestureId];let result,saveHint;
   db.exec('SAVEPOINT diagnostic_action');
   try{
    if(oldGesture&&(oldGesture.memberId!==undefined&&oldGesture.memberId!==member.id||oldGesture.clientId!==input.clientId||oldGesture.groupId!==action.groupId||oldGesture.connectionId!==connectionId))reject(409,'DIAGNOSTIC_GESTURE_CONFLICT','手势标识已用于其他拖动');
@@ -66,18 +66,23 @@ export function createDiagnosticActions({db,readRoom,saveRoom,authorize,view,now
     if(!leaseMatches(store,room,oldGesture,connectionId))reject(409,'DIAGNOSTIC_LEASE_CHANGED','拖动租约已变化，请重新拿起');
     if(['move','drop'].includes(action.type)&&action.seq<=room.leases[action.groupId].seq)reject(409,'DIAGNOSTIC_ACTION_SEQUENCE','拖动动作序号已过期');
    }
-   result={status:200,data:execute({...action,requestId:input.id},input.since)};
+   const executed=execute({...action,requestId:input.id},input.since,room);
+   if(executed&&typeof executed==='object'&&'__actionResult'in executed){result={status:200,data:executed.data};saveHint=executed.saveHint;}
+   else result={status:200,data:executed};
    db.exec('RELEASE diagnostic_action');
   }catch(error){
    db.exec('ROLLBACK TO diagnostic_action');db.exec('RELEASE diagnostic_action');
    if(!Number.isInteger(error.status)||error.status>=500)throw error;
    result={status:error.status,data:{error:error.message,code:error.code??'ROOM_ERROR',...(error.profile?{profile:error.profile}:{}),...(error.mobileProfile?{mobileProfile:error.mobileProfile}:{})}};
   }
-  const current=readRoom(context.roomId),next=state(current);
+  // Happy path reuses the already-parsed room mutated inside this savepoint instead of re-reading and double-writing SQLite.
+  // Error path re-reads from SQLite after ROLLBACK TO diagnostic_action so partial mutations never survive.
+  const current=result.status<400?room:readRoom(context.roomId),next=state(current);
+  let leaseReleased=false;
   if(result.status>=400&&oldGesture?.state==='active'&&oldGesture.clientId===input.clientId&&oldGesture.connectionId===connectionId&&oldGesture.groupId===action.groupId&&leaseMatches(next,current,oldGesture,connectionId)){
    // A rejected gesture can no longer send a release. Release only the exact
    // matching generation here; another connection's lease is never touched.
-   delete current.leases[oldGesture.groupId];delete next.leases[oldGesture.groupId];current.revision++;
+   delete current.leases[oldGesture.groupId];delete next.leases[oldGesture.groupId];current.revision++;leaseReleased=true;
   }
   next.streams[input.clientId]={ordinal:input.ordinal,connectionId,memberId:member.id};
   saveStream.run(current.id,input.clientId,member.id,connectionId,input.ordinal);
@@ -89,7 +94,9 @@ export function createDiagnosticActions({db,readRoom,saveRoom,authorize,view,now
   if(result.status<400&&action.type==='claim')next.leases[action.groupId]={connectionId,clientId:input.clientId,gestureId:input.gestureId,playerId:member.id};
   if(result.status<400&&['drop','release'].includes(action.type))delete next.leases[action.groupId];
   next.receipts[input.id]={fingerprint,status:result.status,...(result.status>=400?{error:result.data}:{})};
-  prune(next,current);saveRoom(current);if(result.status>=400)result.data.profile=view(current,context).profile;return result;
+  prune(next,current);
+  saveRoom(current,result.status<400?saveHint:{listChanged:false,markKind:leaseReleased?{room:true,cursors:false}:null});
+  if(result.status>=400)result.data.profile=view(current,context).profile;return result;
  }
  function disconnect(context,connectionId,execute){
   const room=readRoom(context.roomId);authorize(room,context);const store=state(room);

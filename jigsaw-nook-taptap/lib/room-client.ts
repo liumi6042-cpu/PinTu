@@ -278,7 +278,9 @@ export class RoomClient {
     };
     for(const cleanup of this.realtimeCleanups)cleanup();this.realtimeCleanups=[];
     if(this.deps.realtime?.preview)this.realtimeCleanups.push(this.deps.realtime.preview.subscribeMoves(moves=>{
-      if(this.stopped)return;this.previewMoves=moves;
+      if(this.stopped)return;
+      if(!moves.length&&!this.previewMoves.length)return;
+      this.previewMoves=moves;
       if(this.localMode)return;
       const protectedIds=new Set([...this.drags.values()].filter(t=>!t.canceled).map(t=>t.id));for(const id of this.diagnosticPipeline?.protectedIds()??[])protectedIds.add(id);
       this.table?.syncRemote(this.previewPuzzle(),this.pieceOwners,protectedIds,false);
