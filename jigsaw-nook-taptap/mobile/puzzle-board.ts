@@ -41,6 +41,12 @@ type GestureSurface=GestureFrame&{canvas:HTMLCanvasElement;key:string;sx:number;
 type PaperSurface={canvas:HTMLCanvasElement;key:string;bytes:number;image?:CanvasImageSource;close?:()=>void};
 type PlacedSurface={canvas:HTMLCanvasElement;serial:number;ids:Set<number>;scratch?:HTMLCanvasElement};
 const DRAG_SURFACE_BYTES=24*1024*1024;
+/** Piece atlas memory/texture ceilings: match native picture density without exceeding mobile GPU limits. */
+export const ATLAS_PIXEL_BUDGET=7_500_000,ATLAS_MAX_SIDE=4096,ATLAS_MAX_SCALE=4,ATLAS_MIN_TARGET_SCALE=1.5;
+/** Placed-layer memory/texture ceilings: keep assembled artwork at native resolution up to ~2K+. */
+export const PLACED_LAYER_MAX_PIXELS=5_000_000,PLACED_LAYER_MAX_SIDE=2560;
+/** High-zoom crisp piece rendering thresholds; cap live moving groups to preserve 60fps. */
+const CRISP_ZOOM_RATIO=1.1,CRISP_NATIVE_RATIO=1.05,CRISP_LIVE_GROUP_MAX=24;
 /** Screen distance a held finger travels before the piece follows it, so a press or a shifted grip never nudges a piece. */
 export const DRAG_SLOP=8;
 /** A second finger this soon after the first lands on a piece, before the piece moved, starts a pinch: the piece stays put. */
@@ -311,10 +317,15 @@ export class PuzzleBoard implements RoomTable {
  private async makeAtlas(picture:HTMLCanvasElement,checkCurrent:()=>void,yieldPreparation:()=>Promise<void>){
   // Match the original mobile paper finish: a soft contact shadow and fine
   // inner edge, without adding the heavy bevel that was removed from B2.
-  const w=this.board.width/this.state.cols,h=this.board.height/this.state.rows,unit=Math.min(w,h),edge=Math.max(.45,Math.min(1.25,unit*.012)),blur=Math.max(2,Math.min(5,unit*.055)),offsetX=Math.max(.35,Math.min(1,unit*.01)),offsetY=Math.max(1,Math.min(3,unit*.028));
-  const pad=unit*.26+1+Math.ceil(blur*3+offsetY+edge*2),scale=Math.min(1.5,Math.sqrt(7_500_000/(this.pieces.length*(w+2*pad)*(h+2*pad))));
-  const tileW=Math.ceil((w+2*pad)*scale),tileH=Math.ceil((h+2*pad)*scale),columns=Math.ceil(Math.sqrt(this.pieces.length));
-  const atlas=this.platform.createCanvas();atlas.width=tileW*columns;atlas.height=tileH*Math.ceil(this.pieces.length/columns);const c=atlas.getContext('2d')!;
+  const w=this.board.width/this.state.cols,h=this.board.height/this.state.rows,unit=Math.min(w,h),edge=Math.max(.45,Math.min(1.25,unit*.012)),blur=Math.max(2,Math.min(5,unit*.055)),offsetY=Math.max(1,Math.min(3,unit*.028));
+  const pad=unit*.26+1+Math.ceil(blur*3+offsetY+edge*2),columns=Math.ceil(Math.sqrt(this.pieces.length)),atlasRows=Math.ceil(this.pieces.length/columns);
+  const maxTileW=Math.max(1,Math.floor(ATLAS_MAX_SIDE/columns)),maxTileH=Math.max(1,Math.floor(ATLAS_MAX_SIDE/atlasRows));
+  const nativeScale=Math.max(picture.width/this.board.width,picture.height/this.board.height);
+  const budgetScale=Math.sqrt(ATLAS_PIXEL_BUDGET/(this.pieces.length*(w+2*pad)*(h+2*pad)));
+  const textureScale=Math.min(maxTileW/(w+2*pad),maxTileH/(h+2*pad))*(1-1e-9);
+  const scale=Math.min(ATLAS_MAX_SCALE,Math.max(ATLAS_MIN_TARGET_SCALE,nativeScale),budgetScale,textureScale);
+  const tileW=Math.min(maxTileW,Math.max(1,Math.ceil((w+2*pad)*scale))),tileH=Math.min(maxTileH,Math.max(1,Math.ceil((h+2*pad)*scale)));
+  const atlas=this.platform.createCanvas();atlas.width=tileW*columns;atlas.height=tileH*atlasRows;const c=atlas.getContext('2d')!;
   c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';
   try{let completed=0;
   while(completed<this.pieces.length){
@@ -329,14 +340,23 @@ export class PuzzleBoard implements RoomTable {
   checkCurrent();return{atlas,tile:{w:tileW,h:tileH,pad,columns,scale}};
   }catch(error){atlas.width=atlas.height=1;throw error;}
  }
+ /** Paints one piece's clipped picture and inner paper rim without the drop shadow.
+  * Used by paintPiece and by high-zoom crisp overpaint over the pre-baked atlas shadow. */
+ private paintPieceBody(c:CanvasRenderingContext2D,id:number,picture:HTMLCanvasElement,highQuality=false,trace=true){
+  const w=this.board.width/this.state.cols,h=this.board.height/this.state.rows,unit=Math.min(w,h),edge=Math.max(.45,Math.min(1.25,unit*.012));
+  if(trace)tracePuzzlePath(c,this.paths[id]);
+  c.save();c.clip();
+  if(highQuality){c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';}
+  drawPiecePicture(c,picture,this.pieces[id],this.state.cols,this.state.rows,this.board.width,this.board.height);c.lineJoin='round';c.strokeStyle='#855348bd';c.lineWidth=edge*2.4;c.stroke();
+  const light=c.createLinearGradient(0,-h*.2,w*.35,h*1.15);if(typeof light?.addColorStop==='function'){light.addColorStop(0,'#fffbe8e8');light.addColorStop(.3,'#fff8dec2');light.addColorStop(.58,'#fff8de32');light.addColorStop(1,'#77513f4d');c.strokeStyle=light;}else c.strokeStyle='#fff8dec2';c.lineWidth=edge*1.2;c.stroke();c.restore();
+ }
  /** Paints one piece with its paper finish (contact shadow, picture, inner edge) on a context already scaled by `scale`
   * and moved to the piece's corner. The atlas and the tray pictures share it. */
  private paintPiece(c:CanvasRenderingContext2D,id:number,picture:HTMLCanvasElement,scale:number){
-  const w=this.board.width/this.state.cols,h=this.board.height/this.state.rows,unit=Math.min(w,h),edge=Math.max(.45,Math.min(1.25,unit*.012)),blur=Math.max(2,Math.min(5,unit*.055)),offsetX=Math.max(.35,Math.min(1,unit*.01)),offsetY=Math.max(1,Math.min(3,unit*.028));
+  const w=this.board.width/this.state.cols,h=this.board.height/this.state.rows,unit=Math.min(w,h),blur=Math.max(2,Math.min(5,unit*.055)),offsetX=Math.max(.35,Math.min(1,unit*.01)),offsetY=Math.max(1,Math.min(3,unit*.028));
   tracePuzzlePath(c,this.paths[id]);
   c.save();c.fillStyle='#b89573';c.shadowColor='#5a321f80';c.shadowBlur=blur*scale;c.shadowOffsetX=offsetX*scale;c.shadowOffsetY=offsetY*scale;c.fill();c.restore();
-  c.save();c.clip();drawPiecePicture(c,picture,this.pieces[id],this.state.cols,this.state.rows,this.board.width,this.board.height);c.lineJoin='round';c.strokeStyle='#855348bd';c.lineWidth=edge*2.4;c.stroke();
-  const light=c.createLinearGradient(0,-h*.2,w*.35,h*1.15);if(typeof light?.addColorStop==='function'){light.addColorStop(0,'#fffbe8e8');light.addColorStop(.3,'#fff8dec2');light.addColorStop(.58,'#fff8de32');light.addColorStop(1,'#77513f4d');c.strokeStyle=light;}else c.strokeStyle='#fff8dec2';c.lineWidth=edge*1.2;c.stroke();c.restore();
+  this.paintPieceBody(c,id,picture,false,false);
  }
  /** A tray picture of one piece with its tabs, `width` device pixels wide, painted from the full picture. Atlas tiles of
   * big puzzles are small, and the tray enlarged them into a blur. Kept per size; the oldest are dropped first. */
@@ -1242,8 +1262,13 @@ export class PuzzleBoard implements RoomTable {
   // The frame alone extends beyond the image. Grid and snap coordinates stay exact.
   const bx=this.board.x-9,by=this.board.y-9,bw=this.board.width+18,bh=this.board.height+18,radius=8;
   ctx.fillStyle=colors.target;ctx.strokeStyle=colors.targetLine;ctx.lineWidth=1/cam.z;ctx.beginPath();ctx.moveTo(bx+radius,by);ctx.lineTo(bx+bw-radius,by);ctx.quadraticCurveTo(bx+bw,by,bx+bw,by+radius);ctx.lineTo(bx+bw,by+bh-radius);ctx.quadraticCurveTo(bx+bw,by+bh,bx+bw-radius,by+bh);ctx.lineTo(bx+radius,by+bh);ctx.quadraticCurveTo(bx,by+bh,bx,by+bh-radius);ctx.lineTo(bx,by+radius);ctx.quadraticCurveTo(bx,by,bx+radius,by);ctx.closePath();ctx.fill();ctx.stroke();
-  if(this.ready&&this.underlay){ctx.save();ctx.globalAlpha=.38;ctx.drawImage(this.picture,this.board.x,this.board.y,this.board.width,this.board.height);ctx.restore();}
+  if(this.ready&&this.underlay){ctx.save();ctx.globalAlpha=.38;ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='medium';ctx.drawImage(this.picture,this.board.x,this.board.y,this.board.width,this.board.height);ctx.restore();}
   this.drawPlacementGrid(ctx);
+ }
+ private canvasDensity(ctx:CanvasRenderingContext2D){
+  const transform=typeof ctx.getTransform==='function'?ctx.getTransform():null;
+  const raw=transform&&Number.isFinite(transform.a)?Math.max(Math.abs(transform.a),Number.isFinite(transform.d)?Math.abs(transform.d):Math.abs(transform.a)):1;
+  return Math.max(1,Math.min(4,raw||1));
  }
  private displayOffset(group:Group){
   const smooth=this.owners[group.id]&&!group.locked&&this.drag?.id!==group.id?this.remoteOffsets.get(group.id):undefined;
@@ -1254,15 +1279,20 @@ export class PuzzleBoard implements RoomTable {
   for(const group of this.state.groups)if(!group.locked&&group.id!==excludeId&&this.owners[group.id])ids.add(group.id);
   return ids;
  }
- private drawPieceGroups(ctx:CanvasRenderingContext2D,now:number,skip?:number|ReadonlySet<number>,only?:number|ReadonlySet<number>,paint:'all'|'pieces'|'overlays'='all',view:{rect:Rect;camera:{x:number;y:number;z:number}}=this){
+ private drawPieceGroups(ctx:CanvasRenderingContext2D,now:number,skip?:number|ReadonlySet<number>,only?:number|ReadonlySet<number>,paint:'all'|'pieces'|'overlays'='all',view:{rect:Rect;camera:{x:number;y:number;z:number}}=this,density=1){
   const {rect:r,camera:cam}=view,w=this.board.width/this.state.cols,h=this.board.height/this.state.rows,colors=boardThemeColors(this.currentTheme);
   const skipped=(id:number)=>skip!==undefined&&(typeof skip==='number'?skip===id:skip.has(id));
   const included=(id:number)=>only===undefined||(typeof only==='number'?only===id:only.has(id));
   const t=this.tile,pad=t.pad,tw=t.w/t.scale,th=t.h/t.scale,vx0=-cam.x/cam.z,vx1=(r.w-cam.x)/cam.z,vy0=-cam.y/cam.z,vy1=(r.h-cam.y)/cam.z;
   const fadeActive=this.variant?.kind==='fade'&&!!this.grayAtlas,windActive=this.variant?.kind==='wind';
+  const nativeScale=this.ready?Math.min(this.picture.width/this.board.width,this.picture.height/this.board.height):0;
+  const crispEligible=this.ready&&!!this.atlas&&paint!=='overlays'&&!(this.pan||this.pinch)&&nativeScale>t.scale*CRISP_NATIVE_RATIO&&cam.z*density>t.scale*CRISP_ZOOM_RATIO;
+  const prevSmoothing=ctx.imageSmoothingEnabled,prevQuality=ctx.imageSmoothingQuality;
+  if(paint!=='overlays'){ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='medium';}
   // Keep placed pieces below every loose group without reordering synced state.
   // Within each layer, preserve the existing raiseGroup / hit-testing order.
   const placedPicture=this.ready&&!!this.atlas&&paint!=='overlays'&&only===undefined;
+  try{
   for(const locked of [true,false]){const layer=locked&&placedPicture?this.placedLayer():null;if(layer)ctx.drawImage(layer,this.board.x,this.board.y,this.board.width,this.board.height);
   if(locked&&layer&&!fadeActive&&(paint==='pieces'||this.focusedPiece===null))continue;
   for(const group of this.state.groups){if(skipped(group.id)||!included(group.id)||group.locked!==locked||!this.groupVisible(group))continue;const owner=this.owners[group.id],{dx,dy}=this.displayOffset(group);
@@ -1274,6 +1304,8 @@ export class PuzzleBoard implements RoomTable {
     ctx.fillStyle=colors.dragShadow;ctx.fill();ctx.restore();
    }
    const isDragged=this.drag?.id===group.id,isSelected=this.selected===group.id&&this.rotatable(group),single=group.pieces.length===1;
+   const liveMoving=isDragged||(!!owner&&!locked);
+   const crispGroup=crispEligible&&!locked&&(!liveMoving||group.pieces.length<=CRISP_LIVE_GROUP_MAX);
    for(const id of group.pieces){const p=this.pieces[id],x=this.board.x+p.col*w+dx,y=this.board.y+p.row*h+dy;if(x+w+pad<vx0||x-pad>vx1||y+h+pad<vy0||y-pad>vy1)continue;
     const hasOverlay=paint!=='pieces'&&(!!owner||isDragged||this.focusedPiece===id||isSelected);
     if(paint==='overlays'&&!hasOverlay)continue;
@@ -1281,14 +1313,16 @@ export class PuzzleBoard implements RoomTable {
     if(locked&&layer&&fade===0&&!hasOverlay)continue;
     const angle=windActive&&single?this.angleOf(id,now):0;
     if(!lift&&!angle&&!hasOverlay&&this.atlas&&paint!=='overlays'&&fade===0&&!(locked&&layer)){
-     ctx.translate(x,y);ctx.drawImage(this.atlas,(id%t.columns)*t.w,Math.floor(id/t.columns)*t.h,t.w,t.h,-pad,-pad,tw,th);ctx.translate(-x,-y);
+     ctx.translate(x,y);ctx.drawImage(this.atlas,(id%t.columns)*t.w,Math.floor(id/t.columns)*t.h,t.w,t.h,-pad,-pad,tw,th);
+     if(crispGroup)this.paintPieceBody(ctx,id,this.picture,true,true);
+     ctx.translate(-x,-y);
      continue;
     }
     ctx.save();if(lift){ctx.translate(lift.x,lift.y);ctx.scale(lift.s,lift.s);ctx.translate(-lift.x,-lift.y);}ctx.translate(x,y);
     if(angle){ctx.translate(w/2,h/2);ctx.rotate(angle*Math.PI/180);ctx.translate(-w/2,-h/2);}
     if(paint!=='overlays'){
      // Faded: the grey tile instead of the colour one, or over it while the colour comes back.
-     if(!(locked&&layer)&&fade<1){if(this.atlas){ctx.drawImage(this.atlas,(id%t.columns)*t.w,Math.floor(id/t.columns)*t.h,t.w,t.h,-pad,-pad,tw,th);}else{tracePuzzlePath(ctx,this.paths[id]);ctx.fillStyle=colors.piecePlaceholder;ctx.fill();ctx.strokeStyle=colors.pieceLine;ctx.lineWidth=.8/cam.z;ctx.stroke();}}
+     if(!(locked&&layer)&&fade<1){if(this.atlas){ctx.drawImage(this.atlas,(id%t.columns)*t.w,Math.floor(id/t.columns)*t.h,t.w,t.h,-pad,-pad,tw,th);if(crispGroup&&fade===0)this.paintPieceBody(ctx,id,this.picture,true,true);}else{tracePuzzlePath(ctx,this.paths[id]);ctx.fillStyle=colors.piecePlaceholder;ctx.fill();ctx.strokeStyle=colors.pieceLine;ctx.lineWidth=.8/cam.z;ctx.stroke();}}
      if(fade>0&&this.grayAtlas){const alpha=ctx.globalAlpha;if(fade<1)ctx.globalAlpha=alpha*fade;ctx.drawImage(this.grayAtlas,(id%t.columns)*t.w,Math.floor(id/t.columns)*t.h,t.w,t.h,-pad,-pad,tw,th);ctx.globalAlpha=alpha;}
     }
     if(paint!=='pieces'){
@@ -1301,6 +1335,9 @@ export class PuzzleBoard implements RoomTable {
     if(this.phoneLandscapeRoom){this.drawPlayerArrow(ctx,owner.color);roomRoundPath(ctx,{x:19,y:-15,w:width,h:20},8);ctx.fillStyle=owner.color;ctx.fill();ctx.fillStyle='#ffffff';ctx.textBaseline='top';ctx.fillText(name,25,-11,width-12);}
     else{ctx.fillStyle=colors.label;ctx.fillRect(0,-15,width,19);ctx.fillStyle=colors.labelInk;ctx.textBaseline='top';ctx.fillText(name,5,-12,width-10);}ctx.restore();}
   }}
+  }finally{
+   if(paint!=='overlays'){ctx.imageSmoothingEnabled=prevSmoothing;if(prevQuality!==undefined)ctx.imageSmoothingQuality=prevQuality;}
+  }
  }
  /** A live world overlay shared by direct, gesture-cache and drag-cache drawing.
   * Nothing animated is baked into the cached piece artwork. */
@@ -1332,12 +1369,20 @@ export class PuzzleBoard implements RoomTable {
   for(const id of group.pieces){const piece=this.pieces[id],x=this.board.x+piece.col*w+group.dx,y=this.board.y+piece.row*h+group.dy;far=Math.max(far,Math.hypot(Math.max(Math.abs(x-anchor.x),Math.abs(x+w-anchor.x)),Math.max(Math.abs(y-anchor.y),Math.abs(y+h-anchor.y))));}
   return{x:anchor.x,y:anchor.y,s:1+Math.min(DRAG_LIFT_SCALE,DRAG_LIFT_PX/Math.max(1,far*this.camera.z))};
  }
- /** Placed pieces become the picture itself, kept in one board-sized layer at the atlas
-  * scale. A snap repaints only the new pieces with their placed neighbours. Canvas clips
-  * leave faint anti-aliased gaps along shared edges, so the mask is the outlines filled
-  * and stroked 2 layer pixels wide, then filled from the source image (source-in): no
-  * edge, seam or shadow is left between placed pieces, and a loose piece lying on top
-  * keeps the only outline and shadow in sight. A restart or new image repaints it all. */
+ /** Placed pieces become the picture itself, kept in one board-sized layer at up to
+  * the picture's native resolution (bounded by PLACED_LAYER_MAX_PIXELS/SIDE). A snap
+  * repaints only the new pieces with their placed neighbours. Canvas clips leave faint
+  * anti-aliased gaps along shared edges, so the mask is the outlines filled and stroked
+  * 2 layer pixels wide, then filled from the source image (source-in): no edge, seam or
+  * shadow is left between placed pieces, and a loose piece lying on top keeps the only
+  * outline and shadow in sight. A restart or new image repaints it all. */
+ private placedLayerSize(){
+  const b=this.board,nativeScale=Math.min(this.picture.width/b.width,this.picture.height/b.height);
+  const maxScale=Math.min(Math.sqrt(PLACED_LAYER_MAX_PIXELS/(b.width*b.height)),PLACED_LAYER_MAX_SIDE/Math.max(b.width,b.height));
+  const scale=Math.min(Math.max(this.tile.scale,nativeScale),maxScale);
+  const exact=scale>=nativeScale&&nativeScale>=this.tile.scale&&this.picture.width<=PLACED_LAYER_MAX_SIDE&&this.picture.height<=PLACED_LAYER_MAX_SIDE&&this.picture.width*this.picture.height<=PLACED_LAYER_MAX_PIXELS;
+  return {width:exact?this.picture.width:Math.max(1,Math.round(b.width*scale)),height:exact?this.picture.height:Math.max(1,Math.round(b.height*scale))};
+ }
  private placedLayer():HTMLCanvasElement|null{
   const ids:number[]=[];for(const group of this.state.groups)if(group.locked)ids.push(...group.pieces);
   if(!ids.length){this.releasePlacedSurface();return null;}
@@ -1346,7 +1391,7 @@ export class PuzzleBoard implements RoomTable {
   const b=this.board,cols=this.state.cols,w=b.width/cols,h=b.height/this.state.rows,tab=Math.min(w,h)*.26;
   try{
    const full=!surface;
-   if(!surface){const canvas=this.placedSurface?.canvas??this.platform.createCanvas();canvas.width=Math.max(1,Math.ceil(b.width*this.tile.scale));canvas.height=Math.max(1,Math.ceil(b.height*this.tile.scale));surface={canvas,serial:this.imageSerial,ids:new Set(),scratch:this.placedSurface?.scratch};this.placedSurface=surface;}
+   if(!surface){const canvas=this.placedSurface?.canvas??this.platform.createCanvas(),size=this.placedLayerSize();canvas.width=size.width;canvas.height=size.height;surface={canvas,serial:this.imageSerial,ids:new Set(),scratch:this.placedSurface?.scratch};this.placedSurface=surface;}
    const layer=surface.canvas,sx=layer.width/b.width,sy=layer.height/b.height;
    const placed=new Set(ids),paint=new Set(added);for(const id of added)for(const next of [id-cols,id+cols,...(id%cols?[id-1]:[]),...((id+1)%cols?[id+1]:[])])if(placed.has(next))paint.add(next);
    let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
@@ -1499,7 +1544,7 @@ export class PuzzleBoard implements RoomTable {
    const {canvas,c}=this.prepareSurfaceBuffer(width,height);
    const camera={x:cam.x+mx/sx,y:cam.y+my/sy,z:cam.z},rect={x:0,y:0,w:width/sx,h:height/sy};
    c.setTransform(sx,0,0,sy,0,0);c.imageSmoothingEnabled=ctx.imageSmoothingEnabled;c.imageSmoothingQuality=ctx.imageSmoothingQuality;
-   c.save();c.translate(camera.x,camera.y);c.scale(camera.z,camera.z);this.drawPieceGroups(c,now,remoteIds.size?remoteIds:undefined,undefined,'pieces',{camera,rect});c.restore();
+   c.save();c.translate(camera.x,camera.y);c.scale(camera.z,camera.z);this.drawPieceGroups(c,now,remoteIds.size?remoteIds:undefined,undefined,'pieces',{camera,rect},Math.max(sx,sy));c.restore();
    surface={canvas,key,camera,width:rect.w,height:rect.h,sx,sy};this.gestureSurface=surface;return surface;
   }catch{this.releaseSurfaceBuffer();return null;}
  }
@@ -1526,7 +1571,7 @@ export class PuzzleBoard implements RoomTable {
    const {canvas,c}=this.prepareSurfaceBuffer(width,height);surface={canvas,key:''};
    c.setTransform(transform.a,0,0,transform.d,transform.e,transform.f);
    Object.assign(c,Object.fromEntries(Object.entries(paint).filter(([,value])=>value!==undefined)));c.setLineDash?.(dash);
-   c.save();this.drawSurface(c);this.drawPieceGroups(c,now,skipIds);c.restore();
+   c.save();this.drawSurface(c);this.drawPieceGroups(c,now,skipIds,undefined,'all',this,Math.max(Math.abs(transform.a),Math.abs(transform.d)));c.restore();
    surface.key=key;this.dragSurface=surface;return surface;
   }catch{this.releaseSurfaceBuffer();return null;}
  }
@@ -1553,13 +1598,13 @@ export class PuzzleBoard implements RoomTable {
    const {canvas,c}=this.prepareSurfaceBuffer(width,height);surface={canvas,key:''};
    c.setTransform(transform.a,0,0,transform.d,transform.e,transform.f);
    Object.assign(c,Object.fromEntries(Object.entries(paint).filter(([,value])=>value!==undefined)));c.setLineDash?.(dash);
-   c.save();this.drawSurface(c);this.drawPieceGroups(c,now,skipIds);c.restore();
+   c.save();this.drawSurface(c);this.drawPieceGroups(c,now,skipIds,undefined,'all',this,Math.max(Math.abs(transform.a),Math.abs(transform.d)));c.restore();
    surface.key=key;this.idleSurface=surface;return surface;
   }catch{this.releaseSurfaceBuffer();return null;}
  }
  draw(ctx:CanvasRenderingContext2D){
   this.pruneHints();
-  if(this.destroyed||!this.rect.w)return;const {rect:r,camera:cam}=this,w=this.board.width/this.state.cols,h=this.board.height/this.state.rows,now=Date.now(),colors=boardThemeColors(this.currentTheme);
+  if(this.destroyed||!this.rect.w)return;const {rect:r,camera:cam}=this,w=this.board.width/this.state.cols,h=this.board.height/this.state.rows,now=Date.now(),colors=boardThemeColors(this.currentTheme),density=this.canvasDensity(ctx);
   const decorations:{value:RoomDecoration;rect:Rect}[]=[];let surface:DragSurface|null=null,idle:DragSurface|null=null;
   let gesture:GestureSurface|null=null;
   try{gesture=this.cachedGestureSurface(ctx,now);}catch{this.releaseGestureSurface();}
@@ -1569,7 +1614,7 @@ export class PuzzleBoard implements RoomTable {
   const baked=surface??idle;
   if(baked){ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(baked.canvas,0,0);ctx.restore();}
   ctx.save();
-  if(baked){ctx.beginPath();ctx.rect(r.x,r.y,r.w,r.h);ctx.clip();ctx.translate(r.x+cam.x,r.y+cam.y);ctx.scale(cam.z,cam.z);const remoteIds=this.remoteOwnedIds(surface?this.drag!.id:undefined);if(remoteIds.size)this.drawPieceGroups(ctx,now,undefined,remoteIds);if(surface)this.drawPieceGroups(ctx,now,undefined,this.drag!.id);}
+  if(baked){ctx.beginPath();ctx.rect(r.x,r.y,r.w,r.h);ctx.clip();ctx.translate(r.x+cam.x,r.y+cam.y);ctx.scale(cam.z,cam.z);const remoteIds=this.remoteOwnedIds(surface?this.drag!.id:undefined);if(remoteIds.size)this.drawPieceGroups(ctx,now,undefined,remoteIds,'all',this,density);if(surface)this.drawPieceGroups(ctx,now,undefined,this.drag!.id,'all',this,density);}
   else{this.drawSurface(ctx);
    const sample=gesture&&gestureFrameSample(gesture,cam,r.w,r.h);
    if(gesture&&sample){
@@ -1578,9 +1623,9 @@ export class PuzzleBoard implements RoomTable {
     ctx.save();ctx.translate(-cam.x/cam.z,-cam.y/cam.z);ctx.scale(1/cam.z,1/cam.z);
     const x=Math.max(0,sample.x),y=Math.max(0,sample.y),sw=Math.min(sample.width,gesture.width-x),sh=Math.min(sample.height,gesture.height-y);
     ctx.drawImage(gesture.canvas,x*gesture.sx,y*gesture.sy,sw*gesture.sx,sh*gesture.sy,0,0,r.w,r.h);ctx.restore();
-    const remoteIds=this.remoteOwnedIds();if(remoteIds.size)this.drawPieceGroups(ctx,now,undefined,remoteIds,'pieces');
-    this.drawPieceGroups(ctx,now,undefined,undefined,'overlays');
-   }else this.drawPieceGroups(ctx,now);
+    const remoteIds=this.remoteOwnedIds();if(remoteIds.size)this.drawPieceGroups(ctx,now,undefined,remoteIds,'pieces',this,density);
+    this.drawPieceGroups(ctx,now,undefined,undefined,'overlays',this,density);
+   }else this.drawPieceGroups(ctx,now,undefined,undefined,'all',this,density);
   }
   if(this.ready&&this.completionReveal>0){const b=this.board;ctx.save();ctx.globalAlpha=this.completionReveal;ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(this.picture,b.x,b.y,b.width,b.height);ctx.restore();
    if(this.completionSweep!==null){const slant=Math.tan(Math.PI/9),band=b.width*.35,travel=b.width+band+b.height*slant,x=b.x-band-b.height*slant+travel*this.completionSweep;ctx.save();ctx.beginPath();ctx.rect(b.x,b.y,b.width,b.height);ctx.clip();ctx.globalCompositeOperation='source-over';ctx.transform(1,0,slant,1,x,b.y);const light=ctx.createLinearGradient(0,0,band,0);light.addColorStop(0,'#fff8e000');light.addColorStop(.5,'rgba(255,248,224,.55)');light.addColorStop(1,'#fff8e000');ctx.fillStyle=light;ctx.fillRect(0,0,band,b.height);const core=b.width*.08,coreX=(band-core)/2,bright=ctx.createLinearGradient(coreX,0,coreX+core,0);bright.addColorStop(0,'#fffdf400');bright.addColorStop(.5,'rgba(255,253,244,.8)');bright.addColorStop(1,'#fffdf400');ctx.fillStyle=bright;ctx.fillRect(coreX,0,core,b.height);ctx.restore();}
@@ -1591,7 +1636,7 @@ export class PuzzleBoard implements RoomTable {
   ctx.restore();
   this.previewThumb=null;
   const thumb=this.preview&&this.ready&&!this.previewLarge?this.thumbLayout():null;
-  if(thumb){const maxW=thumb.w,height=thumb.h,top=thumb.top,right=thumb.right;ctx.save();ctx.fillStyle=colors.preview;ctx.fillRect(right-maxW-6,top,maxW+6,height+6);ctx.drawImage(this.picture,right-maxW-3,top+3,maxW,height);ctx.strokeStyle=colors.previewLine;ctx.lineWidth=1;ctx.strokeRect(right-maxW-6,top,maxW+6,height+6);
+  if(thumb){const maxW=thumb.w,height=thumb.h,top=thumb.top,right=thumb.right;ctx.save();ctx.fillStyle=colors.preview;ctx.fillRect(right-maxW-6,top,maxW+6,height+6);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='medium';ctx.drawImage(this.picture,right-maxW-3,top+3,maxW,height);ctx.strokeStyle=colors.previewLine;ctx.lineWidth=1;ctx.strokeRect(right-maxW-6,top,maxW+6,height+6);
    // A magnifier in the corner says the thumbnail opens a large, zoomable view.
    const mx=right-maxW-3+11,my=top+height-8;ctx.fillStyle='rgba(255,250,243,.92)';ctx.beginPath();ctx.arc(mx,my,9,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#5b4337';ctx.lineWidth=1.6;ctx.beginPath();ctx.arc(mx-1.5,my-1.5,4,0,Math.PI*2);ctx.moveTo(mx+1.5,my+1.5);ctx.lineTo(mx+5,my+5);ctx.stroke();
    ctx.restore();this.previewThumb={x:right-maxW-6,y:top,w:maxW+6,h:height+6};}

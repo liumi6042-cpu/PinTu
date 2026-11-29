@@ -21,6 +21,7 @@ export const TEST_GROUPS = {
   ],
   board: [
     {file: 'tests/mobile-board-mistouch.test.mjs', ts: true},
+    {file: 'tests/mobile-board-sharpness.test.mjs', ts: true},
     {file: 'tests/mobile-room-mistouch-app.test.mjs', ts: true},
     {file: 'tests/mobile-room-client.test.mjs', ts: true},
     {file: 'tests/mobile-drag-cancel.test.mjs', ts: true},
