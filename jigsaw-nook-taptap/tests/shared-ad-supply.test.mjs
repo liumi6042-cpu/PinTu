@@ -17,7 +17,7 @@ test('early-close and failure cancel the opportunity without a grant',async()=>{
  for(const outcome of ['cancelled','unavailable']){const {app,profile,events}=fixture(outcome);await assert.rejects(()=>app.claimSupply('energy'));assert.equal(profile.supply.energy,0);assert.ok(events.some(e=>e[0].endsWith('/cancel')));assert.ok(!events.some(e=>e[0].endsWith('/redeem')));}
 });
 test('inventory limit, disabled ads and missing profile still block before requesting a share',async()=>{
- for(const mode of ['full','disabled','missing']){const {app,profile,events}=fixture();if(mode==='full')profile.supply.energy=3;if(mode==='disabled')app.client.config.capabilities.shareRewards=false;if(mode==='missing')app.client.profile=null;await assert.rejects(()=>app.claimSupply('energy'));assert.equal(events.length,0);}
+ for(const mode of ['full','disabled','missing']){const {app,profile,events}=fixture();if(mode==='full')profile.supply.energy=5;if(mode==='disabled')app.client.config.capabilities.shareRewards=false;if(mode==='missing')app.client.profile=null;await assert.rejects(()=>app.claimSupply('energy'));assert.equal(events.length,0);}
 });
 
 test('TapTap energy uses ad 1054324, credits one pack and retries receipt without replaying video',async()=>{
@@ -30,13 +30,13 @@ test('TapTap cancelled/failed/unavailable ad never awards energy and cancels cha
 });
 test('TapTap paused ads use sharing; full inventory blocks either supply path before requesting',async()=>{
  const paused=fixture();paused.app.platform.config.id='taptap';paused.app.client.config.adRewardEnabled=false;paused.app.client.config.rewardedAdUnitId='1054324';await paused.app.claimSupply('energy');assert.equal(paused.profile.supply.energy,1);assert.ok(paused.events.some(e=>e[0]==='share'));
- for(const enabled of [false,true]){const {app,profile,events}=fixture();app.platform.config.id='taptap';app.client.config.adRewardEnabled=enabled;app.client.config.rewardedAdUnitId='1054324';profile.supply.energy=3;await assert.rejects(()=>app.claimSupply('energy'));assert.equal(events.length,0);}
+ for(const enabled of [false,true]){const {app,profile,events}=fixture();app.platform.config.id='taptap';app.client.config.adRewardEnabled=enabled;app.client.config.rewardedAdUnitId='1054324';profile.supply.energy=5;await assert.rejects(()=>app.claimSupply('energy'));assert.equal(events.length,0);}
  const {app,profile,events}=fixture();app.platform.config.id='taptap';await app.claimSupply('create');assert.equal(profile.supply.create,1);assert.ok(events.some(e=>e[0]==='share'));
 });
 
 test('TapTap share fallback works with ads disabled and never calls video; cancellation never grants',async()=>{
  for(const outcome of ['shared','cancelled']){const {app,profile,events}=fixture(outcome);app.platform.config.id='taptap';app.client.config.adRewardEnabled=false;if(outcome==='shared'){await app.claimSupply('energy','share');assert.equal(profile.supply.energy,1);assert.ok(events.some(e=>e[0]==='/api/mobile/share/redeem'));}else{await assert.rejects(()=>app.claimSupply('energy','share'));assert.equal(profile.supply.energy,0);assert.ok(!events.some(e=>e[0].endsWith('/redeem')));}assert.ok(events.some(e=>e[0]==='share'));}
- const {app,profile,events}=fixture();app.platform.config.id='taptap';profile.supply.energy=3;await assert.rejects(()=>app.claimSupply('energy','share'));assert.equal(events.length,0);
+ const {app,profile,events}=fixture();app.platform.config.id='taptap';profile.supply.energy=5;await assert.rejects(()=>app.claimSupply('energy','share'));assert.equal(events.length,0);
 });
 
 test('TapTap sharing remains independent when official ads are enabled, including after an ad failure',async()=>{
