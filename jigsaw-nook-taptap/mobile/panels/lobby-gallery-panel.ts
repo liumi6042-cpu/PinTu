@@ -4,6 +4,8 @@ import type {CollectionPack} from '../../h5/mobile-collection-api';
 import collectionCatalog from '../../lib/mobile-collection-catalog.json';
 import {inviteOrder} from '../friend-invite';
 import {streakBadge,streakHint} from '../retention';
+import {CUSTOM_UPLOAD_ID} from '../../lib/custom-image-policy';
+import type {PreparedCustomImage} from '../custom-image-picker';
 import {type AppHost,type RoomListing,type SharedPhoto,clamp,orientation,photoMap,seatLimit} from './shared';
 
 export function drawInviteBannerPanel(this:AppHost){
@@ -296,15 +298,62 @@ export function drawGalleryPanel(this:AppHost){
   y=this.drawChips(left,y,gridW,portrait||landscape?30:34,chips,true)+10;
   if(pack){s.icon('book',{x:left+2,y,w:23,h:25});s.text(pack.title,left+30,y+5,13,this.colors.ink,700,gridW-130);s.text('查看所有图片',left+gridW-90,y+6,12,this.colors.muted,600);s.hit({x:left+gridW-98,y,w:98,h:30},()=>this.changeListView(()=>{this.packId=null;this.selected=null;}));y+=34;}
   const photos=this.availableGallery().filter(photo=>(this.direction==='all'||orientation(photo.id)===this.direction)&&(this.category==='全部'||this.category===photo.category)&&photo.title.includes(this.search)&&(!pack||pack.imageIds.includes(photo.id))&&(this.source==='all'||this.source==='free'&&!!this.freeGalleryIds?.has(photo.id)||this.source==='owned'&&owned.has(photo.id))&&(!this.unplayedOnly||!completed.has(photo.id)));
-  const selected=this.selected?photoMap.get(this.selected)??null:null,sheetH=portrait&&selected?this.createPanelHeight(true):0,v=this.currentViewport(),bottom=s.h-v.bottom-12-(sheetH?sheetH+4:0);
+  const hasUploadCard=this.customUploadAvailable===true&&!pack&&!this.search&&this.source!=='owned';
+  const customDraft=(this.customDraft??null) as PreparedCustomImage|null;
+  const customSelected=this.selected===CUSTOM_UPLOAD_ID&&!!customDraft;
+  const selected=customSelected?null:(this.selected?photoMap.get(this.selected)??null:null),sheetH=portrait&&(selected||customSelected)?this.createPanelHeight(true):0,v=this.currentViewport(),bottom=s.h-v.bottom-12-(sheetH?sheetH+4:0);
   const columns=portrait?(gridW>=520?3:2):landscape?3:Math.max(2,Math.min(5,Math.floor(gridW/235))),gap=landscape?8:portrait?10:14,cw=(gridW-gap*(columns-1))/columns,imageHeight=(cw-12)/1.38,ch=imageHeight+(cw<170?56:60);
-  this.bodyTop=y;this.bodyBottom=bottom;this.listColumn={x:this.contentOrigin.x+left-6,w:gridW+12};this.extent=Math.ceil(photos.length/columns)*(ch+gap)+12;
+  const offset=hasUploadCard?1:0,totalCards=photos.length+offset;
+  this.bodyTop=y;this.bodyBottom=bottom;this.listColumn={x:this.contentOrigin.x+left-6,w:gridW+12};this.extent=Math.ceil(totalCards/columns)*(ch+gap)+12;
   this.scrolled(()=>{
-   photos.forEach((photo,index)=>{const x=left+(index%columns)*(cw+gap),cy=y+Math.floor(index/columns)*(ch+gap)-this.scroll;if(cy+ch<y||cy>bottom)return;this.drawPhotoCard(photo,{x,y:cy,w:cw,h:ch},imageHeight,owned,completed);});
-   if(!photos.length){const needPacks=this.source==='owned'&&!owned.size,message=needPacks?'收藏一个喜欢的图包':this.unplayedOnly?'这里的图片你都拼过啦':'换个条件试试';s.icon(needPacks?'book':'underlay',{x:left+gridW/2-26,y:y+20,w:52,h:52});s.text(message,left+(gridW-s.measure(message,17,800))/2,y+85,17,this.colors.ink,800);this.drawPictureButton({x:left+gridW/2-85,y:y+122,w:170,h:38},needPacks?'前往收藏':'查看全部图片',()=>{if(needPacks)this.navigate('collection');else view(()=>{this.direction='all';this.category='全部';this.search='';this.source='all';this.unplayedOnly=false;});},'cream','book',13,17);this.extent=190;}
+   if(hasUploadCard){const cy=y-this.scroll;if(cy+ch>=y&&cy<=bottom)drawCustomUploadCardPanel.call(this,{x:left,y:cy,w:cw,h:ch},imageHeight,customDraft);}
+   photos.forEach((photo,index)=>{const slot=index+offset,x=left+(slot%columns)*(cw+gap),cy=y+Math.floor(slot/columns)*(ch+gap)-this.scroll;if(cy+ch<y||cy>bottom)return;this.drawPhotoCard(photo,{x,y:cy,w:cw,h:ch},imageHeight,owned,completed);});
+   if(!photos.length){const emptyTop=hasUploadCard?y+ch+gap+10-this.scroll:y+20,needPacks=this.source==='owned'&&!owned.size,message=needPacks?'收藏一个喜欢的图包':this.unplayedOnly?'这里的图片你都拼过啦':'换个条件试试';s.icon(needPacks?'book':'underlay',{x:left+gridW/2-26,y:emptyTop,w:52,h:52});s.text(message,left+(gridW-s.measure(message,17,800))/2,emptyTop+65,17,this.colors.ink,800);this.drawPictureButton({x:left+gridW/2-85,y:emptyTop+102,w:170,h:38},needPacks?'前往收藏':'查看全部图片',()=>{if(needPacks)this.navigate('collection');else view(()=>{this.direction='all';this.category='全部';this.search='';this.source='all';this.unplayedOnly=false;});},'cream','book',13,17);this.extent=Math.max(this.extent,(hasUploadCard?ch+gap:0)+190);}
   },y,bottom);
   if(panelW){const top=this.bodyTop-(pack?34:0)-40;this.drawCreatePanel({x:left+width-panelW,y:Math.max(12,top),w:panelW,h:s.h-v.bottom-12-Math.max(12,top)},selected,owned,false);}
-  else if(selected)this.drawCreatePanel({x:left-2,y:s.h-v.bottom-sheetH-4,w:width+4,h:sheetH},selected,owned,true);
+  else if(selected||customSelected)this.drawCreatePanel({x:left-2,y:s.h-v.bottom-sheetH-4,w:width+4,h:sheetH},selected,owned,true);
+ }
+
+function drawCustomUploadGlyph(ctx:CanvasRenderingContext2D,cx:number,cy:number,ink:string,accent:string,line:string,gold:string,scale:number){
+  const w=Math.round(36*scale),h=Math.round(28*scale),x=Math.round(cx-w/2),y=Math.round(cy-h/2);
+  ctx.save();
+  ctx.strokeStyle=ink;ctx.lineWidth=Math.max(1.8,2*scale);ctx.strokeRect(x,y,w,h);
+  ctx.fillStyle=line;ctx.beginPath();ctx.moveTo(x+4*scale,y+h-4*scale);ctx.lineTo(x+14*scale,y+11*scale);ctx.lineTo(x+23*scale,y+h-4*scale);ctx.closePath();ctx.fill();
+  ctx.fillStyle=gold;ctx.beginPath();ctx.arc(x+25*scale,y+8*scale,3*scale,0,Math.PI*2);ctx.fill();
+  const pr=Math.round(9*scale),px=x+w-2*scale,py=y+h-2*scale;
+  ctx.fillStyle=accent;ctx.beginPath();ctx.arc(px,py,pr,0,Math.PI*2);ctx.fill();
+  ctx.strokeStyle='#fffaf0';ctx.lineWidth=Math.max(1.8,2*scale);
+  const arm=4*scale;ctx.beginPath();ctx.moveTo(px-arm,py);ctx.lineTo(px+arm,py);ctx.moveTo(px,py-arm);ctx.lineTo(px,py+arm);ctx.stroke();
+  ctx.restore();
+}
+
+export function drawCustomUploadCardPanel(this:AppHost,r:Rect,imageHeight:number,draft:PreparedCustomImage|null){
+  const s=this.stage,c=s.ctx,selected=this.selected===CUSTOM_UPLOAD_ID&&!!draft,art={x:r.x+6,y:r.y+6,w:r.w-12,h:imageHeight},small=r.w<170;
+  s.frame(r,selected?'panel-gold':'button-linen-normal');
+  c.fillStyle=selected?s.color('#fff3e7'):this.colors.cream;c.fillRect(r.x+6,r.y+6,r.w-12,r.h-12);
+  s.hit(r,()=>{
+   if(draft){this.selected=CUSTOM_UPLOAD_ID;this.invalidate();}
+   else this.openCustomUploadNotice();
+  });
+  if(draft){
+   s.image(draft.previewDataUrl,art);
+   if(selected){s.frame({x:art.x+5,y:art.y+5,w:27,h:27},'segment-berry-selected');s.icon('check',{x:art.x+10,y:art.y+10,w:17,h:17},'#fff9ed');}
+   const badge='换一张',bw=Math.ceil(s.measure(badge,10,800))+12,bh=20,bx=art.x+art.w-bw-5,by=art.y+5;
+   c.fillStyle='rgba(100,34,56,0.88)';c.fillRect(bx,by,bw,bh);s.text(badge,bx+6,by+4,10,'#fffaf0',800);
+   s.hit({x:bx-4,y:by-4,w:bw+8,h:bh+8},()=>this.openCustomUploadNotice());
+  }else{
+   c.fillStyle=this.colors.placeholder;c.fillRect(art.x,art.y,art.w,art.h);
+   c.save();c.strokeStyle=this.colors.berry;c.lineWidth=1.5;if(typeof c.setLineDash==='function')c.setLineDash([5,4]);
+   c.strokeRect(art.x+6,art.y+6,Math.max(4,art.w-12),Math.max(4,art.h-12));c.restore();
+   const scale=small?0.85:1.0;
+   drawCustomUploadGlyph(c,art.x+art.w/2,art.y+art.h/2-(small?9:12),this.colors.ink,this.colors.berry,this.colors.line,this.colors.gold,scale);
+   const hint='点此从相册选图',hSize=small?11:12;
+   s.text(hint,art.x+Math.max(4,(art.w-s.measure(hint,hSize,700))/2),art.y+art.h/2+(small?14:18),hSize,this.colors.muted,700,art.w-8);
+  }
+  const ty=art.y+art.h+7;
+  s.text(draft?'我的自定义图':'上传自己的图片',r.x+10,ty,small?14:15,this.colors.ink,800,r.w-20);
+  const tagY=ty+(small?21:23),tagLabel=small?'仅私人房':'仅私人房 · 1券',tw=s.measure(tagLabel,11,700)+12;
+  c.fillStyle=s.color('#925363');c.fillRect(r.x+10,tagY-1,tw,18);s.text(tagLabel,r.x+16,tagY+1,11,'#fff8ec',700);
  }
 
 export function drawPhotoCardPanel(this:AppHost,photo:SharedPhoto,r:Rect,imageHeight:number,owned:Set<string>,completed?:Set<string>){
@@ -324,8 +373,51 @@ export function drawPhotoCardPanel(this:AppHost,photo:SharedPhoto,r:Rect,imageHe
 export function drawCreatePanelView(this:AppHost,r:Rect,photo:SharedPhoto|null,owned:Set<string>,sheet:boolean){
   const s=this.stage,p=this.client.profile,ink=this.colors.ink,x=r.x+14,w=r.w-28,compact=r.w<300;
   s.frame(r,'panel-cream');s.hit(r,()=>{});let y=r.y+14;
+  const customDraft=this.selected===CUSTOM_UPLOAD_ID?(this.customDraft??null) as PreparedCustomImage|null:null;
+  const available=(p?.supply.create??0)>0,roomCount=this.ownedRoomCount,thumb=compact?52:64;
+  if(customDraft){
+   const supportedSet=new Set<number>(customDraft.supportedPieces);
+   const selectedPieces=supportedSet.has(this.pieces)?this.pieces:(customDraft.supportedPieces.at(-1)??48);
+   const createLabel=roomCount>=this.ownRoomLimit?'管理房间':available?'开一桌（私人房）':'观看 TapTap 广告';
+   const createAction=()=>{
+    if(!this.formalWeb&&roomCount>=this.ownRoomLimit){this.showModal('manage');return;}
+    if(!available){void this.claimSupply('create');return;}
+    void this.launchCustomRoom(selectedPieces);
+   };
+   const disabled=this.busy||!p||(!available&&!this.ticketClaimAvailable&&roomCount<this.ownRoomLimit);
+   s.frame({x,y,w:Math.round(thumb*1.3),h:thumb},'plus-cream-normal');
+   s.image(customDraft.previewDataUrl,{x:x+3,y:y+3,w:Math.round(thumb*1.3)-6,h:thumb-6});
+   const tx=x+thumb*1.3+10,tw=w-thumb*1.3-(sheet?44:10);
+   s.text('自定义拼图',tx,y+4,compact?15:17,ink,800,tw);
+   s.text(customDraft.clarityLabel,tx,y+(compact?25:28),11,this.colors.muted,600,tw);
+   const repick='重新选图 ›';
+   s.text(repick,tx,y+thumb-16,12,this.colors.berry,700);
+   s.hit({x:tx-4,y:y+thumb-22,w:s.measure(repick,12,700)+8,h:24},()=>this.openCustomUploadNotice());
+   if(sheet){s.button({x:r.x+r.w-46,y:r.y+10,w:34,h:34},'',()=>{this.selected=null;this.invalidate();});s.icon('close',{x:r.x+r.w-41,y:r.y+15,w:24,h:24},ink);}
+   y+=thumb+12;
+   const row=(label:string,draw:(rr:Rect)=>void)=>{if(sheet){const lw=56;s.text(label,x,y+8,13,this.colors.muted,700);draw({x:x+lw,y,w:w-lw,h:32});y+=40;}else{s.text(label,x,y,13,this.colors.muted,700);draw({x,y:y+20,w,h:34});y+=66;}};
+   const mutedPieces=this.pieceCounts.filter(n=>!!this.pieceLevel(n)||!supportedSet.has(n));
+   row('片数',rr=>s.segments(rr,this.pieceCounts.map(n=>[n,this.pieceLevel(n)?n+'·'+this.pieceLevel(n)+'级':String(n)] as const),selectedPieces,n=>{
+    if(this.pieceLevel(n)){this.note(this.pieceLevel(n)+'级解锁'+n+'片房间，你现在 Lv.'+(this.client.profile?.level??0));return;}
+    if(!supportedSet.has(n)){this.note('当前图片清晰度仅支持 '+customDraft.supportedPieces.join('/')+' 片，换更清晰的图可开更多片');return;}
+    this.pieces=n;this.invalidate();
+   },mutedPieces));
+   row('谁能加入',rr=>s.segments(rr,[['public','公开'],['private','私人']] as const,'private',v=>{
+    if(v==='public')this.note('自定义图片仅限私人房间，不会出现在公开大厅');
+   },['public']));
+   s.text('自定义图片仅限私人房，不会出现在公开大厅',x,y,11,this.colors.berry,700,w);y+=19;
+   if(this.usesCreationTickets){
+    s.text('需要 1 张建房券 · 纯娱乐无金币与图集奖励',x,y,12,this.colors.ink,600,w);y+=19;
+    const stock='建房券 '+(p?.supply.create??0)+'/3';s.text(stock,x,y,12,this.colors.muted,700);
+    if(this.ticketClaimAvailable){const lx=x+s.measure(stock,12,700)+8,label='· 观看 TapTap 广告';s.text(label,lx,y,12,this.colors.berry,700);s.hit({x:lx-4,y:y-6,w:s.measure(label,12,700)+8,h:26},()=>void this.claimSupply('create'));}
+    y+=23;
+   }
+   this.drawPictureButton({x,y,w,h:44},createLabel,createAction,'berrydark','players',15,19,disabled);y+=54;
+   if(!sheet)this.drawPictureButton({x,y,w,h:38},'随机开一桌（公开 · 免费）',()=>void this.launch({mode:'random',pieces:this.pieces,visibility:'public',direction:this.direction}),'cream','dice',compact?12:13,16,this.busy||!p);
+   return;
+  }
   // Creation rules are unchanged: owned public rooms are free, otherwise the first choice or a ticket.
-  const freeOwned=!!this.selected&&owned.has(this.selected)&&this.visibility==='public',freeFirst=!!p?.firstSelectionAvailable,available=(p?.supply.create??0)>0,roomCount=this.ownedRoomCount;
+  const freeOwned=!!this.selected&&owned.has(this.selected)&&this.visibility==='public',freeFirst=!!p?.firstSelectionAvailable;
   const lockedPack=!this.formalWeb&&photo&&this.photoTag(photo.id,owned).tone==='locked'?this.galleryPack(photo.id):null;
   const adLocked=!!lockedPack&&(lockedPack as CollectionPack).unlock==='ad';
   const adFullPack=adLocked&&photo?this.collection?.packs.find(item=>item.id===lockedPack.id):null;
@@ -335,7 +427,6 @@ export function drawCreatePanelView(this:AppHost,r:Rect,photo:SharedPhoto|null,o
   const adDailyBlocked=adLocked&&(adDailyUsed>=adDailyLimit||(adProg+1>=adReq&&adDailyUnlocked>=adDailyUnlockLimit));
   const createLabel=adLocked?(adDailyBlocked?'今日次数已用完 · 明天再来':adProg>0?'再看 '+(adReq-adProg)+' 次广告解锁（'+adProg+'/'+adReq+'）':'看广告解锁（0/'+adReq+'）'):lockedPack?'解锁图包':!this.usesCreationTickets?'开一桌':roomCount>=this.ownRoomLimit?'管理房间':freeOwned||freeFirst||available?'开一桌':'观看 TapTap 广告',createAction=()=>{if(adLocked&&photo){void this.unlockAdImage(photo.id);return;}if(lockedPack){const full=this.collection?.packs.find(item=>item.id===lockedPack.id);if(full)this.openPackPreview(full);else this.navigate('collection');return;}if(!this.formalWeb&&roomCount>=this.ownRoomLimit){this.showModal('manage');return;}if(!this.selected){this.note('先选择一张图片');return;}if(!this.usesCreationTickets||freeOwned||freeFirst||available)void this.launch({mode:'selected',pieces:this.pieces,visibility:this.visibility,imageId:this.selected});else void this.claimSupply('create');};
   const disabled=this.busy||!p||adDailyBlocked||(!lockedPack&&this.usesCreationTickets&&!freeOwned&&!freeFirst&&!available&&!this.ticketClaimAvailable&&roomCount<3);
-  const thumb=compact?52:64;
   if(photo){s.frame({x,y,w:Math.round(thumb*1.3),h:thumb},'plus-cream-normal');s.image(this.client.asset(photo.thumbSrc),{x:x+3,y:y+3,w:Math.round(thumb*1.3)-6,h:thumb-6});const tx=x+thumb*1.3+10,tw=w-thumb*1.3-(sheet?44:10);s.text(photo.title,tx,y+4,compact?15:17,ink,800,tw);s.text(photo.category,tx,y+(compact?26:30),12,this.colors.muted,600,tw);
    const tag=this.photoTag(photo.id,owned),pack=tag.tone==='locked'?this.galleryPack(photo.id):null;if(pack){const label=(pack as CollectionPack).unlock==='ad'?'看整本「'+pack.title+'」 ›':'解锁图包 ›';s.text(label,tx,y+thumb-16,12,this.colors.berry,700);s.hit({x:tx-4,y:y+thumb-22,w:s.measure(label,12,700)+8,h:24},()=>{const full=this.collection?.packs.find(item=>item.id===pack.id);if(full)this.openPackPreview(full);else this.navigate('collection');});}}
   else{s.icon('piece',{x,y:y+8,w:26,h:29});this.paragraph('点选一张喜欢的图片',x+34,y+10,w-34,13);}

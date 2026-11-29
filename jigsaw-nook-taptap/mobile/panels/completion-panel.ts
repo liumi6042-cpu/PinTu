@@ -52,7 +52,7 @@ export function drawCompletionSeatsPanel(this:AppHost,panel:Rect){
 
 export function drawCompletionPicturePanel(this:AppHost,r:Rect){
   const s=this.stage;this.completionPicture=r;s.frame(r,'panel-cream');const shown=this.board?.drawCompletedPicture(s.ctx,{x:r.x+6,y:r.y+6,w:r.w-12,h:r.h-12});
-  const level=this.chapterForLevel(this.room?.snapshot.levelId)?.levels.find(level=>level.id===this.room?.snapshot.levelId),src=level?this.levelPicture(level).src:'';
+  const level=this.chapterForLevel(this.room?.snapshot.levelId)?.levels.find(level=>level.id===this.room?.snapshot.levelId),src=level?this.levelPicture(level).src:(this.room?.snapshot.customImage?this.roomImage:'');
   if(!shown&&src)s.image(this.client.asset(src),{x:r.x+6,y:r.y+6,w:r.w-12,h:r.h-12},'contain');
   if(!shown&&!src){s.text(this.imageError?'图片加载失败':'正在加载成品…',r.x+12,r.y+r.h/2-20,13,this.colors.muted,500,r.w-24);if(this.imageError)this.button(r.x+12,r.y+r.h/2+4,r.w-24,'重新加载',()=>void this.run(async()=>{const board=this.board;if(!board)return;await board.setImage(this.roomImage);if(this.board===board){this.imageReady=true;this.imageError='';this.message='';}}),'cream',32);}
   s.ornaments(r,26);
@@ -94,9 +94,16 @@ export function drawCompletionContentPanel(this:AppHost,left:number,cy:number,wi
   else{if(meta){center(meta,cy,landscape?12:13,muted,600);cy+=levelLandscape?20:landscape?25:30;}
    if(story){center(storyHead,cy-6,landscape?12:13,ink,700);cy+=landscape?18:22;if(story.teaser){center(story.teaser,cy-6,12,muted,500);cy+=landscape?18:22;}}}
   if(this.cheersEnabled&&!landscape){this.drawCompletionBar({x:left,y:cy,w:width,h:this.layout==='phonePortrait'?58:46});cy+=this.layout==='phonePortrait'?72:60;}
-    const baseCoins=result?.coins??0,baseFragments=result?.fragments??0,doubled=result?.doubleClaimed===true,bonusCoins=doubled?(result?.doubleBonus?.coins??baseCoins):0,bonusFragments=doubled?(result?.doubleBonus?.fragments??baseFragments):0;
-    const doubleRoomId=result?.roomId||room?.ticket?.room?.id||'',canDouble=Boolean(result&&doubleRoomId&&!this.offlineRoom&&this.supplyAdAvailable&&!doubled&&(baseCoins>0||baseFragments>0));
-    if(result){
+    const isCustomEntertainment=result?.customEntertainment===true||Boolean((snap as {customImage?:unknown}|undefined)?.customImage);
+    const baseCoins=isCustomEntertainment?0:(result?.coins??0),baseFragments=isCustomEntertainment?0:(result?.fragments??0),doubled=!isCustomEntertainment&&result?.doubleClaimed===true,bonusCoins=doubled?(result?.doubleBonus?.coins??baseCoins):0,bonusFragments=doubled?(result?.doubleBonus?.fragments??baseFragments):0;
+    const doubleRoomId=result?.roomId||room?.ticket?.room?.id||'',canDouble=Boolean(!isCustomEntertainment&&result&&doubleRoomId&&!this.offlineRoom&&this.supplyAdAvailable&&!doubled&&(baseCoins>0||baseFragments>0));
+    if(isCustomEntertainment){
+     const boxH=landscape?44:50,box={x:left,y:cy,w:width,h:boxH};
+     s.frame(box,'button-linen-normal');
+     center('自定义私人拼图 · 纯娱乐模式',cy+(landscape?7:9),landscape?12:13,ink,700);
+     center('不产出金币、经验与图集收集，成品保留在历史拼图里',cy+(landscape?24:28),landscape?10:11,muted,500);
+     cy+=boxH+8;
+    }else if(result){
      const imageId=snap?.puzzle?.imageId,album=imageId?this.collection?.albums.find(item=>item.images.some(image=>image.id===imageId)):undefined;
      const tiles:{icon:string;label:string;gold?:boolean}[]=[{icon:'coin',label:'金币 +'+(baseCoins+bonusCoins),gold:doubled&&bonusCoins>0},{icon:'fragment',label:'碎片 +'+(baseFragments+bonusFragments),gold:doubled&&bonusFragments>0},...(this.energyEnabled&&result.energy?[{icon:'lightning',label:'体力 +'+result.energy}]:[]),...(levelClear?.firstClear&&this.energyEnabled&&levelClear.energy>0?[{icon:'lightning',label:'通关体力 +'+levelClear.energy}]:[]),...(album?[{icon:'book',label:'图集 '+album.collected+'/'+album.total}]:[]),...(landscape?[]:((result.catalog?.albumRewards??[]) as {title:string;coins?:number}[]).map(reward=>({icon:reward.coins?'coin':'leaf',label:reward.coins?'集满 +'+reward.coins:'得到装饰',gold:true})))];
      const gap=levelLandscape?6:8,columns=Math.min(tiles.length,landscape?levelClear?5:4:this.desktop||width>=420?5:4),tileH=levelLandscape?52:landscape?58:64,tw=(width-gap*(columns-1))/columns;
@@ -123,8 +130,8 @@ export function drawCompletionContentPanel(this:AppHost,left:number,cy:number,wi
     const primaryAction=()=>{if(primary.kind==='level'&&levelClear)this.continueLevel(levelClear);else if(primary.kind==='daily'){this.leaveRoom();this.launchDaily();}else{this.leaveRoom();this.openCollection('albums');if(pictureAlbum)this.openAlbum(pictureAlbum);}};
     if(primary.kind==='level')this.breathButton(primaryRect,primary.label,primaryAction);else s.button(primaryRect,primary.label,primaryAction,{tone:'berrydark',fontSize:16});cy+=landscape?46:56;
     const third=(width-16)/3,albumId=(snap?.puzzle?.imageId&&this.collection?.albums.find(item=>item.images.some(image=>image.id===snap.puzzle!.imageId))?.id)||'';
-    s.button({x:left,y:cy,w:third,h:landscape?34:40},'分享成品',()=>void this.run(async()=>{const outcome=await this.shareFromGame({title:'我们拼好了「'+(snap?.title||snap?.photo?.title||'一幅画')+'」，来'+this.platform.config.gameName+'一起拼',inviteCode:this.tasks?.invitation.code});this.note(outcome==='copied'?'链接已复制，可以发给朋友':outcome==='shared'||outcome==='opened'?'已分享':outcome==='cancelled'?'本次分享已取消':'暂时无法分享');}),{fontSize:13});
-    s.button({x:left+third+8,y:cy,w:third,h:landscape?34:40},'查看图集',()=>{this.leaveRoom();this.openCollection('albums');if(albumId)this.openAlbum(albumId);},{fontSize:13});
+    s.button({x:left,y:cy,w:third,h:landscape?34:40},'分享成品',()=>void this.run(async()=>{const shareTitle=isCustomEntertainment?'我们拼好了一幅私人自定义拼图，来'+this.platform.config.gameName+'一起拼':'我们拼好了「'+(snap?.title||snap?.photo?.title||'一幅画')+'」，来'+this.platform.config.gameName+'一起拼';const outcome=await this.shareFromGame({title:shareTitle,inviteCode:this.tasks?.invitation.code});this.note(outcome==='copied'?'链接已复制，可以发给朋友':outcome==='shared'||outcome==='opened'?'已分享':outcome==='cancelled'?'本次分享已取消':'暂时无法分享');}),{fontSize:13});
+    s.button({x:left+third+8,y:cy,w:third,h:landscape?34:40},isCustomEntertainment?'去图库':'查看图集',()=>{this.leaveRoom();if(isCustomEntertainment)this.navigate('gallery');else{this.openCollection('albums');if(albumId)this.openAlbum(albumId);}},{fontSize:13});
     s.button({x:left+(third+8)*2,y:cy,w:third,h:landscape?34:40},'回大厅',()=>{this.leaveRoom();this.navigate('lobby');},{fontSize:13});cy+=landscape?40:50;
     // Landscape panels are short: the line only shows when it fits above the cheers bar.
     if(!landscape||!panel||cy+14+(this.cheersEnabled?66:0)<=panel.y+panel.h-6){center(this.completionFooterText(),cy,12,muted,500);cy+=landscape?16:24;}

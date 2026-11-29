@@ -28,6 +28,7 @@ export function platformSocketUrl(url:string,config:Pick<PlatformConfig,'apiBase
 }
 /** singleLine uses the same in-game dialog as multiline, with an optional hint line under the title. */
 export type TextPromptOptions={multiline?:boolean;singleLine?:boolean;maxLength?:number;hint?:string;placeholder?:string;confirmLabel?:string};
+export type PickedImageSource={url:string;size?:number;mimeType?:string;name?:string;dispose?:()=>void};
 export type NativeSocialStatus={state:'idle'|'loading'|'ready'|'unavailable'|'failed';error?:{kind:'plugin-unavailable'|'plugin-load-failed'|'invalid-plugin'|'initialization-error'|'initialization-timeout'|'opening-error'|'opening-timeout';code?:number}};
 export type NativeSocialOpenResult='opened'|'unsupported'|'unavailable'|'failed';
 export type TapTapIdentity={code:string;nickname?:string;/** The host has no nickname API (TapTap PC): bind with the login code only. */nicknameUnavailable?:boolean};
@@ -103,6 +104,8 @@ export type Platform={
  watchAd(unit:string):Promise<'completed'|'closed'|'failed'|'unavailable'>;
  createTelemetry?:()=>TelemetryBridge;
  prompt(title:string,value?:string,options?:TextPromptOptions):Promise<string|null>;
+ /** Select a local picture from the device album / file picker; null when cancelled. */
+ pickImage?():Promise<PickedImageSource|null>;
  alert(message:string):void;
  /** Copy a short text (player ID, invitation code); false when the host cannot. */
  copyText?(text:string):Promise<boolean>;

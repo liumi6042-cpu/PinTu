@@ -17,6 +17,7 @@ import {createMobileRoomHistory} from './mobile-room-history.mjs';
 import {createDiagnosticActions} from './diagnostic-actions.mjs';
 import {createSoloBatch} from './mobile-solo-batch.mjs';
 import {createTapPreview} from './tap-preview.mjs';
+import {createMobileCustomImages} from './mobile-custom-images.mjs';
 import chatPhrases from '../config/social-phrases.json' with {type:'json'};
 import {randomBytes,randomInt as secureRandomInt,createHash} from 'node:crypto';
 import {mkdirSync,chmodSync} from 'node:fs';
@@ -101,11 +102,13 @@ export function createMobileService(options={}){
  const onDailyClock=content=>content&&dailyShift?{...content,...Object.fromEntries(['tick','select','albumEntries','managedImageIds','releasedImageIds','galleryPhotos'].filter(name=>typeof content[name]==='function').map(name=>[name,(now=clock(),...rest)=>content[name](dailyClock(now),...rest)]))}:content;
  const soloLocalPlay=!web&&(options.soloLocalPlay??process.env.MOBILE_SOLO_LOCAL_PLAY!=='false')===true;
  const offlineLevelClears=!web&&(options.offlineLevelClears??process.env.MOBILE_OFFLINE_LEVEL_CLEARS!=='false')===true;
+ const customUploadEnabled=!web&&(options.customUploadEnabled??process.env.MOBILE_CUSTOM_UPLOAD_ENABLED!=='false')===true;
+ const isCustomRoom=room=>Boolean(room&&(room.mobileMode==='custom'||room.customImage));
  // Only a trusted host option can re-enable free text. Local/development hosts
  // use the same safe mobile default as a public-test package.
  const customNames=options.publicTestPolicy?.customNames??web,privateMessages=options.publicTestPolicy?.privateMessages??web;
  if(typeof customNames!=='boolean'||typeof privateMessages!=='boolean')throw new TypeError('publicTestPolicy values must be booleans');
- const capabilities=Object.freeze({weeklyGift:retentionEnabled,dailyStreak:retentionEnabled,tuanziTravel:tuanziEnabled,energy:energyEnabled,ads:adsEnabled,shareRewards:!web&&shareRewards,tapMultiplayer:tapMultiplayerEnabled,soloLocalPlay,offlineLevelClears,albumTarget:web?'pc':options.albumTarget??'mobile-shared',createTickets:!web,customNames,cheers:true,privacyRequests:true,roomActionRevisionBody:!web,social:Object.freeze({friends:true,privateMessages,privateMessageHistory:true,roomInvites:true,reports:true,blocking:true,search:true,presence:true,codeFormat:'digits9'})});
+ const capabilities=Object.freeze({weeklyGift:retentionEnabled,dailyStreak:retentionEnabled,tuanziTravel:tuanziEnabled,energy:energyEnabled,ads:adsEnabled,shareRewards:!web&&shareRewards,tapMultiplayer:tapMultiplayerEnabled,soloLocalPlay,offlineLevelClears,customUpload:customUploadEnabled,albumTarget:web?'pc':options.albumTarget??'mobile-shared',createTickets:!web,customNames,cheers:true,privacyRequests:true,roomActionRevisionBody:!web,social:Object.freeze({friends:true,privateMessages,privateMessageHistory:true,roomInvites:true,reports:true,blocking:true,search:true,presence:true,codeFormat:'digits9'})});
  const managedContent=options.managedContent??(options.contentDirectory?createMobileManagedContent({directory:options.contentDirectory,photos:engine.RESTORABLE_PHOTOS,assetDir:options.assetDir}):null);
  let operationRelease=managedContent?.read()??null,requestRelease;
  const taskRewardConfiguration=options.taskRewardSettings??createTaskRewardSettings({configurationPath:options.taskRewardConfigurationPath});
@@ -158,6 +161,7 @@ export function createMobileService(options={}){
   }catch(error){db.exec('ROLLBACK');throw error;}
  }
  const events=createMobileEvents({db});
+ const customImages=createMobileCustomImages({db,engine,enabled:customUploadEnabled,imageDir:options.customImageDir??(filename!==':memory:'?resolve(dirname(resolve(filename)),'custom-images'):null),secret:options.customImageSecret??process.env.MOBILE_CUSTOM_IMAGE_SECRET,moderation:options.moderateCustomImage,now:clock});
  // Energy rejection must survive the action's rollback (including savepoints).
  let requestEnergyEmpty=null;
  // Only remember persisted bytes for this transaction. Every new request still
@@ -214,7 +218,7 @@ export function createMobileService(options={}){
   members:room.members.map(({id,name,guestId,accountId,lastSeen})=>({id,name,guestId,accountId,lastSeen})),
  });
  const applyRoomToPublicCache=(cache,room)=>{
-  if(room.visibility==='public'&&room.completedAt===null&&!room.closedAt){
+  if(room.visibility==='public'&&!isCustomRoom(room)&&room.completedAt===null&&!room.closedAt){
    const existed=cache.byId.has(room.id);
    cache.byId.set(room.id,roomListSummary(room));
    if(!existed)cache.list=null;
@@ -341,6 +345,7 @@ export function createMobileService(options={}){
      if(changes>0&&phase<prunePhases.length){requestPruneStep=setTimeout(step,requestPruneYieldMs);requestPruneStep.unref?.();return;}
     }
    }catch(error){console.warn('mobile request prune stopped:',error.message);}
+   try{customImages.prune(clock());}catch(error){console.warn('mobile custom image prune stopped:',error.message);}
    requestPrune=null;finish(removed);
   };
   step();
@@ -381,9 +386,9 @@ export function createMobileService(options={}){
  const seatLimit=room=>{const pieces=room.mobilePieces??room.puzzle.cols*room.puzzle.rows;return web?8:pieces>=500?8:pieces>=300?6:4;};
  // TapTap players open 500-piece tables from level 10; anyone may still join one.
  const pieceLevels=web?{}:{500:10},pieceLevel=pieces=>pieceLevels[pieces]??0;
- const loadRoomFromDb=roomId=>{const row=db.prepare('SELECT data,closed_at FROM mobile_rooms WHERE id=?').get(roomId);if(!row||row.closed_at)fail(404,'ROOM_NOT_FOUND','房间不存在或已关闭');const room=JSON.parse(row.data);if(!web&&room.diagnostic!==true)room.persistent=true;room.playerLimit=seatLimit(room);return room;};
+ const loadRoomFromDb=roomId=>{const row=db.prepare('SELECT data,closed_at FROM mobile_rooms WHERE id=?').get(roomId);if(!row||row.closed_at)fail(404,'ROOM_NOT_FOUND','房间不存在或已关闭');const room=JSON.parse(row.data);if(!web&&room.diagnostic!==true&&!isCustomRoom(room))room.persistent=true;room.playerLimit=seatLimit(room);return room;};
  const persistVolatileEntry=entry=>{
-  const room=entry.room;if(!web&&room.diagnostic!==true)room.persistent=true;
+  const room=entry.room;if(!web&&room.diagnostic!==true&&!isCustomRoom(room))room.persistent=true;
   saveRoomStatement.run(room.id,room.ownerId,room.visibility,room.mobilePieces,room.createdAt,room.completedAt,room.closedAt??null,JSON.stringify(room));
   for(const [clientId,st]of entry.streams)diagnosticActions.syncStream(room.id,clientId,st.memberId,st.connectionId,st.ordinal);
   entry.dirty=false;entry.streams.clear();realtimeCounters.roomFlushes++;
@@ -430,7 +435,7 @@ export function createMobileService(options={}){
   const entry=getVolatileEntry(roomId);
   if(entry){
    if(db.isTransaction&&entry.dirty&&!requestFlushedVolatile?.has(roomId)){
-    const room=entry.room;if(!web&&room.diagnostic!==true)room.persistent=true;
+    const room=entry.room;if(!web&&room.diagnostic!==true&&!isCustomRoom(room))room.persistent=true;
     saveRoomStatement.run(room.id,room.ownerId,room.visibility,room.mobilePieces,room.createdAt,room.completedAt,room.closedAt??null,JSON.stringify(room));
     for(const [clientId,st]of entry.streams)diagnosticActions.syncStream(roomId,clientId,st.memberId,st.connectionId,st.ordinal);
     requestFlushedVolatile?.add(roomId);
@@ -440,7 +445,7 @@ export function createMobileService(options={}){
   return loadRoomFromDb(roomId);
  };
  const saveRoom=(room,{listChanged=true,markKind={room:true,cursors:true}}={})=>{
-  if(!web&&room.diagnostic!==true)room.persistent=true;
+  if(!web&&room.diagnostic!==true&&!isCustomRoom(room))room.persistent=true;
   const result=saveRoomStatement.run(room.id,room.ownerId,room.visibility,room.mobilePieces,room.createdAt,room.completedAt,room.closedAt??null,JSON.stringify(room));
   if(markKind)markRoom(room.id,markKind);
   if(requestSavedRooms){
@@ -479,7 +484,7 @@ export function createMobileService(options={}){
   if(!hit||hit.dataVersion!==dv){
    const byId=new Map();
    for(const row of db.prepare('SELECT data FROM mobile_rooms WHERE owner=? AND closed_at IS NULL AND json_extract(data,\'$.diagnostic\') IS NOT 1 AND NOT EXISTS(SELECT 1 FROM mobile_room_list_removals x WHERE x.owner=mobile_rooms.owner AND x.room_id=mobile_rooms.id) ORDER BY created_at DESC').all(owner)){
-    const room=JSON.parse(row.data);if(!web&&room.diagnostic!==true)room.persistent=true;room.playerLimit=seatLimit(room);
+    const room=JSON.parse(row.data);if(!web&&room.diagnostic!==true&&!isCustomRoom(room))room.persistent=true;room.playerLimit=seatLimit(room);
     byId.set(room.id,roomListSummary(room));
    }
    hit={dataVersion:dv,byId};
@@ -511,7 +516,7 @@ export function createMobileService(options={}){
   if(!openPublicCache||openPublicCache.dataVersion!==dv){
    const byId=new Map();
    for(const row of db.prepare("SELECT data FROM mobile_rooms WHERE visibility='public' AND completed_at IS NULL AND closed_at IS NULL ORDER BY created_at DESC").all()){
-    const room=JSON.parse(row.data);if(!web&&room.diagnostic!==true)room.persistent=true;room.playerLimit=seatLimit(room);
+    const room=JSON.parse(row.data);if(isCustomRoom(room))continue;if(!web&&room.diagnostic!==true)room.persistent=true;room.playerLimit=seatLimit(room);
     byId.set(room.id,roomListSummary(room));
    }
    openPublicCache={dataVersion:dv,byId,list:[...byId.values()]};
@@ -519,7 +524,7 @@ export function createMobileService(options={}){
   if(requestSavedRooms?.size){
    const map=new Map(openPublicCache.byId);let changed=false;
    for(const {room}of requestSavedRooms.values()){
-    if(room.visibility==='public'&&room.completedAt===null&&!room.closedAt){map.set(room.id,roomListSummary(room));changed=true;}
+    if(room.visibility==='public'&&!isCustomRoom(room)&&room.completedAt===null&&!room.closedAt){map.set(room.id,roomListSummary(room));changed=true;}
     else if(map.delete(room.id))changed=true;
    }
    if(changed)return [...map.values()].sort((a,b)=>b.createdAt-a.createdAt);
@@ -536,12 +541,12 @@ export function createMobileService(options={}){
   cards.set(member.id,value);return value;
  };
  const profileView=(p,now)=>{const energyAdCount=energyAdCountToday(p,now),energyUnlimited=unlimitedEnergyToday(p,now);return {capabilities,...(retention?{retention:retention.summary(p.id,now,engine.dailyPuzzleDate(dailyClock(now)))}:{}),code:social.person(p.id,now).code,collection:collection.summary(p.id,now),level:p.level,pieceLevels,xp:p.xp,totalXp:p.totalXp,xpToNext:xpForLevel(p.level+1,operationGameSettings),energy:p.energy,energyCap:playerEnergyCap(p),...(energyEnabled?{inviteCapBonus:readInviteCapBonus(p.id),energyAdToday:{count:energyAdCount,limit:ENERGY_AD_DAILY_LIMIT,unlimited:energyUnlimited},unlimitedEnergyToday:energyUnlimited}:{}),economy:{contributionCost:energyEnabled?operationGameSettings.energy.contributionCost:0,contributionXp:operationGameSettings.energy.contributionXp,firstRoomFree:operationGameSettings.energy.firstRoomFree,upgradeRefill:operationGameSettings.energy.upgradeRefill,upgradeEnergy:operationGameSettings.energy.upgradeEnergy,naturalRecoveryMinutes:operationGameSettings.energy.naturalRecoveryMinutes},giftProgress:p.giftProgress,giftCount:tasks.giftCount(p.id),...(energyEnabled?{autoEnergyGiftCount:tasks.energyGiftCount(p.id)}:{}),supply:p.supply,shareEnergyClaimedToday:p.shareEnergyDay===shareEnergyDay(now),autoSupply:p.autoSupply,adEligible:adsEnabled,name:p.name,newcomer:!p.firstRoomCompleted,firstRoomId:p.firstRoomId,starterSelectionAvailable:p.starterSelectionAvailable,firstSelectionAvailable:p.starterSelectionAvailable,lastReward:p.lastReward,taptap:taptapView(p.id),naturalRecoveryAt:energyEnabled&&!energyUnlimited&&operationGameSettings.energy.naturalRecoveryMinutes>0&&p.energy<playerEnergyCap(p)?p.energyAt+operationGameSettings.energy.naturalRecoveryMinutes*60000:null,serverTime:now,ownedRooms:ownedRoomCards(p.id,now)};};
- const photoOf=room=>engine.roomArtworkPhoto(room,engine.RESTORABLE_PHOTOS);
+ const photoOf=(room,now=clock())=>room.customImage?customImages.decorateRoomView(room,now)?.photo:engine.roomArtworkPhoto(room,engine.RESTORABLE_PHOTOS);
  const displayPhoto=(photo,request)=>photo&&request.artworkSnapshot===true?engine.activeArtworkPhoto(photo):photo;
  const creationArtwork=(photo,pieces,request)=>engine.currentRoomArtwork(engine.RESTORABLE_PHOTOS.find(item=>item.id===photo.id)??photo,pieces,request.artworkSnapshot!==true);
  function requireArtworkClient(room,request){if(engine.roomUsesUpgradedArtwork(room)&&request.artworkSnapshot!==true)fail(409,'ARTWORK_CLIENT_UPDATE_REQUIRED','这间拼图使用新版图片，请刷新页面或更新小游戏后重新进入');}
- function card(room,now){const photo=photoOf(room);return {id:room.id,title:room.title||photo?.title||'一起拼图',imageId:room.puzzle.imageId,pieces:room.mobilePieces,actualPieces:room.puzzle.cols*room.puzzle.rows,visibility:room.visibility,players:room.members.filter(m=>now-m.lastSeen<engine.ONLINE_MS).length,maxPlayers:seatLimit(room),placed:Number.isInteger(room.placed)?room.placed:engine.placedCount(room.puzzle),completed:room.completedAt!==null,acceptingNew:room.acceptingNew!==false,started:room.startedAt!==null,startedAt:room.startedAt,createdAt:room.createdAt,expiresAt:room.expiresAt,lastPlayedAt:room.lastPlayedAt,direction:photo?directionOf(photo):'landscape',artwork:engine.resolveRoomArtwork(room,engine.RESTORABLE_PHOTOS),photo,thumbSrc:photo?.thumbSrc};}
- function snapshotView(room,now,since=null,identity=null){const result=engine.roomUpdate(room,now,since);result.requestedPieces=room.mobilePieces;result.maxPlayers=seatLimit(room);if(room.mobileMode==='level')result.levelId=room.mobileLevelId;const preview=tapPreview.descriptor(room);if(preview)result.tapPreview=preview;if(room.diagnostic===true)result.diagnostic=true;result.artwork=engine.resolveRoomArtwork(room,engine.RESTORABLE_PHOTOS);result.photo=photoOf(room);if(identity===room.ownerId&&room.mobileInviteCode)result.inviteCode=room.mobileInviteCode;result.members=result.members.map(m=>{const member=room.members.find(p=>p.id===m.id),extra=member?memberCard(room,member,now):null;return {...m,contribution:extra?.contribution??0,code:extra?.code??null,level:extra?.level??0,decoration:extra?.decoration??null};});if(identity&&room.completedAt!==null&&room.diagnostic!==true){const award=db.prepare('SELECT energy,contribution FROM mobile_settlements WHERE room_id=? AND owner=?').get(room.id,identity);result.mobileResult={roomId:room.id,contribution:award?.contribution??0,xp:room.mobileContributionXp?.[identity]??award?.contribution??0,energy:award?.energy??0,...collection.completion(identity,room.id),ranking:Object.entries(room.achievements?.contributors??{}).filter(([,c])=>c.count>0).sort((x,y)=>y[1].count-x[1].count).slice(0,8).map(([owner,c])=>({name:readProfile(owner,now).name,code:social.person(owner,now).code,contribution:c.count,mine:owner===identity}))};if(room.mobileMode==='level'&&identity===room.ownerId){const progress=levels.progress(identity).find(row=>row.level_id===room.mobileLevelId),firstClear=progress?.room_id===room.id;result.mobileResult.levelClear={levelId:room.mobileLevelId,energy:firstClear?progress.energy:0,firstClear,...levels.destination(room.mobileLevelId)};}}return result;}
+ function card(room,now){const customView=room.customImage?customImages.decorateRoomView(room,now):null,photo=customView?.photo??engine.roomArtworkPhoto(room,engine.RESTORABLE_PHOTOS);return {id:room.id,title:room.title||photo?.title||'一起拼图',imageId:room.puzzle.imageId,pieces:room.mobilePieces,actualPieces:room.puzzle.cols*room.puzzle.rows,visibility:room.visibility,players:room.members.filter(m=>now-m.lastSeen<engine.ONLINE_MS).length,maxPlayers:seatLimit(room),placed:Number.isInteger(room.placed)?room.placed:engine.placedCount(room.puzzle),completed:room.completedAt!==null,acceptingNew:room.acceptingNew!==false,started:room.startedAt!==null,startedAt:room.startedAt,createdAt:room.createdAt,expiresAt:room.expiresAt,lastPlayedAt:room.lastPlayedAt,direction:photo?directionOf(photo):'landscape',artwork:engine.resolveRoomArtwork(room,engine.RESTORABLE_PHOTOS),...(customView?{customImage:customView.customImage}:room.customImage?{customImage:room.customImage}:{}),photo,thumbSrc:photo?.thumbSrc};}
+ function snapshotView(room,now,since=null,identity=null){const result=engine.roomUpdate(room,now,since);result.requestedPieces=room.mobilePieces;result.maxPlayers=seatLimit(room);if(room.mobileMode==='level')result.levelId=room.mobileLevelId;const preview=tapPreview.descriptor(room);if(preview)result.tapPreview=preview;if(room.diagnostic===true)result.diagnostic=true;result.artwork=engine.resolveRoomArtwork(room,engine.RESTORABLE_PHOTOS);const customView=room.customImage?customImages.decorateRoomView(room,now):null;if(customView){result.customImage=customView.customImage;result.photo=customView.photo;}else result.photo=engine.roomArtworkPhoto(room,engine.RESTORABLE_PHOTOS);if(identity===room.ownerId&&room.mobileInviteCode)result.inviteCode=room.mobileInviteCode;result.members=result.members.map(m=>{const member=room.members.find(p=>p.id===m.id),extra=member?memberCard(room,member,now):null;return {...m,contribution:extra?.contribution??0,code:extra?.code??null,level:extra?.level??0,decoration:extra?.decoration??null};});if(identity&&room.completedAt!==null&&room.diagnostic!==true){const ranking=Object.entries(room.achievements?.contributors??{}).filter(([,c])=>c.count>0).sort((x,y)=>y[1].count-x[1].count).slice(0,8).map(([owner,c])=>({name:readProfile(owner,now).name,code:social.person(owner,now).code,contribution:c.count,mine:owner===identity}));if(isCustomRoom(room)){result.mobileResult={roomId:room.id,customEntertainment:true,contribution:room.achievements?.contributors?.[identity]?.count??0,xp:0,energy:0,coins:0,fragments:0,ranking};}else{const award=db.prepare('SELECT energy,contribution FROM mobile_settlements WHERE room_id=? AND owner=?').get(room.id,identity);result.mobileResult={roomId:room.id,contribution:award?.contribution??0,xp:room.mobileContributionXp?.[identity]??award?.contribution??0,energy:award?.energy??0,...collection.completion(identity,room.id),ranking};if(room.mobileMode==='level'&&identity===room.ownerId){const progress=levels.progress(identity).find(row=>row.level_id===room.mobileLevelId),firstClear=progress?.room_id===room.id;result.mobileResult.levelClear={levelId:room.mobileLevelId,energy:firstClear?progress.energy:0,firstClear,...levels.destination(room.mobileLevelId)};}}}return result;}
  function authorize(room,request,now){
   request.identity=resolveIdentity(request.identity);
   if(room.diagnostic===true&&(room.ownerId!==request.identity||!diagnosticAllowed(request.identity)))fail(403,'DIAGNOSTIC_FORBIDDEN','该测试房间仅对指定账号开放');
@@ -599,7 +604,7 @@ export function createMobileService(options={}){
   authorize(room,context){const member=authorize(room,context,clock());if(member.lastSeen<=0)fail(409,'ROOM_ADMISSION_REQUIRED','请先重新连接房间');return member;},
   view(room,context){const now=clock(),p=readProfile(context.identity,now);return {...snapshotView(room,now,null,p.id),profile:profileView(p,now)};},
  });
- function bindFirstRoom(p,room){if(room.diagnostic!==true&&room.completedAt===null&&!p.firstRoomId&&!p.firstRoomCompleted)p.firstRoomId=room.id;}
+ function bindFirstRoom(p,room){if(room.diagnostic!==true&&!isCustomRoom(room)&&room.completedAt===null&&!p.firstRoomId&&!p.firstRoomCompleted)p.firstRoomId=room.id;}
  /** Distinct players who completed the current daily (its day starts at the turnover hour, matching the daily schedule). */
  function dailyFinishedCount(now){const day=engine.dailyPuzzleDate(dailyClock(now)),start=Date.parse(day+'T00:00:00+08:00')-dailyShift,key=day+':'+settlementGeneration+':'+dataVersionStatement.get().data_version;if(dailyFinishedMemo?.key===key)return dailyFinishedMemo.value;const value=Number(db.prepare("SELECT COUNT(DISTINCT s.owner) n FROM mobile_settlements s JOIN mobile_rooms r ON r.id=s.room_id WHERE r.completed_at>=? AND json_extract(r.data,'$.mobileMode')='daily' AND json_extract(r.data,'$.mobileDay')=?").get(start,day).n);dailyFinishedMemo={key,value};return value;}
  function join(room,p,input,now,request={}){
@@ -659,8 +664,12 @@ export function createMobileService(options={}){
    }
    return null;
   };
-  const reward=applyContribution(p,{protectedRoom:p.firstRoomId===room.id&&!p.firstRoomCompleted,freeRoom:room.mobileMode==='postcard',unlimitedEnergy:unlimitedEnergyToday(p,now),autoRefill,now,randomInt,taskRewards:operationTaskRewards,gameSettings:operationGameSettings,energyEnabled,inviteBonus:readInviteCapBonus(p.id).count});
+  const entertainment=isCustomRoom(room);
+  const reward=applyContribution(p,{protectedRoom:!entertainment&&p.firstRoomId===room.id&&!p.firstRoomCompleted,freeRoom:room.mobileMode==='postcard',noRewards:entertainment,unlimitedEnergy:unlimitedEnergyToday(p,now),autoRefill,now,randomInt,taskRewards:operationTaskRewards,gameSettings:operationGameSettings,energyEnabled,inviteBonus:readInviteCapBonus(p.id).count});
   if(!reward){requestEnergyEmpty=[p.id,'energy-empty',room.id,{progressPercent:Math.round(engine.placedCount({...room.puzzle,groups:beforeGroups})/(room.puzzle.cols*room.puzzle.rows)*100)},now];fail(402,'ENERGY_EMPTY','体力不足，请使用补给或稍后再来',{profile:profileView(p,now)});}
+  if(entertainment){
+   return {requestId,groupId,creditedXp:0,creditedCoins:0,...(reward.autoSupplyUsed?{autoSupplyUsed:reward.autoSupplyUsed}:{}),...(forgiving?{forgiving:true}:{})};
+  }
   room.mobileContributionXp[p.id]=(room.mobileContributionXp[p.id]??0)+reward.xp;
   p.lastReward.giftsAdded=tasks.record(p,room,requestId,reward.pendingGift,now,engine.ONLINE_MS);
   if(retention&&room.mobileMode==='daily')try{
@@ -670,7 +679,7 @@ export function createMobileService(options={}){
   return {requestId,groupId,creditedXp:reward.xp,creditedCoins:coins,...(reward.autoSupplyUsed?{autoSupplyUsed:reward.autoSupplyUsed}:{}),...(forgiving?{forgiving:true}:{})};
  }
  function settleLate(room,now,p){
-  if(room.diagnostic===true||!room.completedAt||!room.mobileSettled)return;
+  if(room.diagnostic===true||isCustomRoom(room)||!room.completedAt||!room.mobileSettled)return;
   const contrib=room.achievements?.contributors?.[p.id]?.count??0;
   if(contrib<=0)return;
   const existing=db.prepare('SELECT energy,contribution FROM mobile_settlements WHERE room_id=? AND owner=?').get(room.id,p.id);
@@ -747,6 +756,13 @@ export function createMobileService(options={}){
  }
  function settle(room,now,current){
   if(room.diagnostic===true||!room.completedAt||room.mobileSettled)return;
+  if(isCustomRoom(room)){
+   for(const [owner,v]of Object.entries(room.achievements?.contributors??{})){
+    if(v?.count>0)events.record(owner,'room-complete',room.id,{contribution:v.count,custom:true},now);
+   }
+   room.mobileSettled=true;
+   return;
+  }
   const counts=Object.fromEntries(Object.entries(room.achievements?.contributors??{}).map(([owner,v])=>[owner,v.count]));
   for(const configuredReward of completionDistribution(counts,room.mobilePieces,operationGameSettings)){
    const reward=energyEnabled&&room.mobileMode!=='postcard'?configuredReward:{...configuredReward,energy:0};
@@ -975,6 +991,7 @@ export function createMobileService(options={}){
   if(path==='/api/mobile/completion/double/challenge'&&method==='POST'){
    if(typeof input.roomId!=='string'||!requestKey(input.roomId))fail(400,'INVALID_ROOM','房间编号无效');
    const room=readRoom(input.roomId);if(room.diagnostic===true||!room.completedAt)fail(409,'COMPLETION_NOT_FOUND','该房间尚未完成');
+   if(isCustomRoom(room))fail(409,'COMPLETION_DOUBLE_UNAVAILABLE','自定义拼图为纯娱乐模式，无结算奖励');
    collection.assertCompletionDoubleAllowed(p.id,room.id);
    return challenge(p,{kind:'completion-double',requestId:input.requestId,context:'completion-double:'+room.id},now);
   }
@@ -982,6 +999,7 @@ export function createMobileService(options={}){
    if(!adsEnabled)fail(503,'ADS_UNAVAILABLE','当前平台未开放广告');
    if(typeof input.roomId!=='string'||!requestKey(input.roomId))fail(400,'INVALID_ROOM','房间编号无效');
    const room=readRoom(input.roomId);if(room.diagnostic===true||!room.completedAt)fail(409,'COMPLETION_NOT_FOUND','该房间尚未完成');
+   if(isCustomRoom(room))fail(409,'COMPLETION_DOUBLE_UNAVAILABLE','自定义拼图为纯娱乐模式，无结算奖励');
    collection.assertCompletionDoubleAllowed(p.id,room.id);
    consumeChallenge(p,{...input,kind:'completion-double'},'completion-double:'+room.id,'',now);
    const doubled=collection.claimCompletionDouble(p.id,room.id,now);
@@ -1099,6 +1117,26 @@ export function createMobileService(options={}){
   }
   if(path==='/api/rooms'&&method==='POST')return replay(p,'create-room',input,now,()=>{
    const mode=input.mode??'selected';let level;
+   if(mode==='custom'){
+    if(!customUploadEnabled)fail(503,'CUSTOM_UPLOAD_DISABLED','自定义传图功能暂未开放');
+    if(input.visibility!==undefined&&input.visibility!=='private')fail(400,'CUSTOM_IMAGE_PRIVATE_ONLY','自定义图片仅限创建私人房间，不会出现在公开大厅');
+    const pieces=input.pieces;
+    if(!MOBILE_COUNTS.includes(pieces))fail(400,'INVALID_ROOM_OPTIONS','请选择48、108、300或500片');
+    if(p.level<pieceLevel(pieces))fail(403,'PIECES_LEVEL_LOCKED',pieceLevel(pieces)+'级解锁'+pieces+'片房间，先拼小一点的吧',{requiredLevel:pieceLevel(pieces),level:p.level});
+    const imageId=typeof input.customImageId==='string'?input.customImageId:'';
+    const imageRow=customImages.findForOwner(imageId,p.id);
+    if(!imageRow)fail(404,'CUSTOM_IMAGE_NOT_FOUND','自定义图片不存在或已过期，请重新选择');
+    if(imageRow.moderation_status!=='approved')fail(403,'CONTENT_MODERATION_REJECTED','图片未通过内容安全检测');
+    if(imageRow.room_id)fail(409,'CUSTOM_IMAGE_ALREADY_USED','这张上传图片已创建过房间，请重新选择图片');
+    const grid=engine.customGridForDimensions(imageRow.width,imageRow.height,pieces);
+    if(!grid)fail(400,'UNSUPPORTED_RESOLUTION','当前图片清晰度暂不支持该片数，请选择较少片数或更清晰的图片');
+    const owned=db.prepare('SELECT COUNT(*) n FROM mobile_rooms WHERE owner=? AND completed_at IS NULL AND closed_at IS NULL AND COALESCE(json_extract(data,\'$.mobileMode\'),\'\') NOT IN (\'level\',\'postcard\') AND json_extract(data,\'$.diagnostic\') IS NOT 1 AND NOT EXISTS(SELECT 1 FROM mobile_room_list_removals x WHERE x.owner=mobile_rooms.owner AND x.room_id=mobile_rooms.id)').get(p.id).n;const ownLimit=web?3:5;if(owned>=ownLimit)fail(409,'ROOM_LIMIT','最多保留'+ownLimit+'个未完成的自创房间入口，请先从自己的房间列表删除一间',{ownedRooms:profileView(p,now).ownedRooms});
+    if(p.supply.create<1)fail(402,'CREATE_TICKET_REQUIRED','需要1张建房券');
+    const roomId=id();
+    const customImage=customImages.bindToRoom(imageRow.id,p.id,roomId,now);
+    const room={id:roomId,ownerId:p.id,visibility:'private',title:customImage.title,customImage,puzzle:engine.createFittedPuzzle(customImage.id,grid.cols,grid.rows),mobilePieces:pieces,mobileMode:'custom',mobileDay:null,mobileInviteCode:randomBytes(16).toString('hex'),revision:0,createdAt:now,expiresAt:now+30*86400000,completedAt:null,retentionVersion:2,lastPlayedAt:now,members:[],leases:{},startedAt:null,participants:{}};
+    p.supply.create--;requestCreatedRooms?.add(room.id);saveRoom(room);events.record(p.id,'room-create',room.id,{mode:'custom',pieces,visibility:'private'},now);return join(room,p,{},now,request);
+   }
    if(mode==='level'){
     level=levels.view(p.id,now).chapters.flatMap(chapter=>chapter.levels).find(item=>item.id===input.levelId);
     if(!level)fail(400,'INVALID_LEVEL','请选择有效关卡');
@@ -1476,5 +1514,21 @@ export function createMobileService(options={}){
   }catch(error){return {status:error.status??500,data:{error:error.status?error.message:'独立拼图服务暂时不可用',code:error.code??(error.status?'ROOM_ERROR':'INTERNAL_ERROR'),...(error.profile?{profile:error.profile}:{}),...(error.freeRemaining?{freeRemaining:error.freeRemaining}:{}),...(error.ownedRooms?{ownedRooms:error.ownedRooms}:{}),...(error.requiredLevel?{requiredLevel:error.requiredLevel}:{}),...(error.phrases?{phrases:error.phrases}:{})}};}
   finally{requestRelease=undefined;requestEnergyEmpty=null;requestProfileData=null;requestRoomChanges=null;requestCursorUndo=null;requestInviteBonuses=null;requestSavedRooms=null;requestCreatedRooms=null;requestRemovedOwned=null;requestFlushedVolatile=null;requestDeferredRoom=null;}
  }
- return {handle,bindTapTap,realtime,capabilities,contentStatus(){const selected=managedContent?.read()??null;return {contentReleaseId:selected?.releaseId??null};},startDaily(){dailyContent?.start();},pruneRequests,close(){clearTimeout(requestPruneStart);clearInterval(requestPruneTimer);clearTimeout(requestPruneStep);clearInterval(cursorTimer);clearInterval(roomFlushTimer);clearInterval(cheerTimer);cheerRooms.clear();cheerRates.clear();flushCursors();flushRooms();tapPreview.clear();roomListeners.clear();dailyContent?.close();db.close();},mode:'mobile-v3-isolated'};
+ async function uploadCustomImage(request){
+  const now=clock(),sessionIdentity=request.identity;
+  try{
+   if(typeof sessionIdentity!=='string'||!/^[a-f0-9]{64}$/.test(sessionIdentity))fail(401,'IDENTITY_REQUIRED','连接身份无效');
+   const owner=resolveIdentity(sessionIdentity);
+   let input=request.body??{};
+   if(Buffer.isBuffer(input)||typeof input==='string'){try{input=JSON.parse(String(input)||'{}');}catch{fail(400,'INVALID_JSON','请求格式无效');}}
+   const result=await customImages.upload({owner,input,now});
+   return {status:201,data:result};
+  }catch(error){
+   return {status:error.status??500,data:{error:error.status?error.message:'图片上传暂时失败，请稍后重试',code:error.code??(error.status?'CUSTOM_UPLOAD_ERROR':'INTERNAL_ERROR')}};
+  }
+ }
+ function readCustomImage(params){
+  return customImages.readSigned({...params,now:clock()});
+ }
+ return {handle,bindTapTap,uploadCustomImage,readCustomImage,realtime,capabilities,contentStatus(){const selected=managedContent?.read()??null;return {contentReleaseId:selected?.releaseId??null};},startDaily(){dailyContent?.start();},pruneRequests,close(){clearTimeout(requestPruneStart);clearInterval(requestPruneTimer);clearTimeout(requestPruneStep);clearInterval(cursorTimer);clearInterval(roomFlushTimer);clearInterval(cheerTimer);cheerRooms.clear();cheerRates.clear();flushCursors();flushRooms();tapPreview.clear();roomListeners.clear();dailyContent?.close();db.close();},mode:'mobile-v3-isolated'};
 }

@@ -274,3 +274,30 @@ export function drawOrientationPickerPanel(this:AppHost){
   });
   centered('之后也能点右上角的旋转按钮随时切换',cy+tileH+12,12,this.colors.muted);s.button({x:left,y:cy+tileH+42,w:width,h:42},'确认',()=>this.confirmOrientation(),{tone:'berry',fontSize:15,disabled:this.orientationSwitching});
  }
+
+export function drawCustomUploadNoticePanel(this:AppHost){
+  const s=this.stage,v=this.currentViewport(),w=Math.min(s.w-28,440),maxH=Math.max(240,s.h-v.top-v.bottom-28),h=Math.min(maxH,376);
+  const x=Math.round((s.w-w)/2),y=Math.round(v.top+Math.max(8,(s.h-v.top-v.bottom-h)/2)),left=x+20,width=w-40;
+  s.ctx.fillStyle=this.colors.overlay;s.ctx.fillRect(0,0,s.w,s.h);s.hit({x:0,y:0,w:s.w,h:s.h},()=>{});s.panel({x,y,w,h});
+  s.text('上传图片须知',x+20,y+18,19,this.colors.ink,800,w-64);
+  s.button({x:x+w-42,y:y+12,w:30,h:30},'',()=>this.showModal(null));s.icon('close',{x:x+w-39,y:y+15,w:24,h:24},this.colors.ink);
+  s.ctx.fillStyle=this.colors.line;s.ctx.fillRect(left,y+52,width,1);
+  const btnH=42,btnY=y+h-btnH-16,bodyTop=y+64,bodyH=Math.max(60,btnY-12-bodyTop);
+  this.modalStart=bodyTop;this.modalArea={x:x+10,y:bodyTop,w:w-20,h:bodyH};
+  let cy=bodyTop-this.modalScroll;
+  const bullets:[string,string][]=[
+   ['• 仅限当前私人房间自己或受邀好友游玩，不会出现在公开大厅。',this.colors.ink],
+   ['• 请勿上传涉黄、暴力、违禁、广告或侵犯他人权利的图片。',this.colors.berry],
+   ['• 支持 JPG / PNG / WebP（15MB 内），系统会自动压缩清晰度与体积，并清除拍摄定位等隐私信息。',this.colors.muted],
+   ['• 开房固定消耗 1 张建房券，不享新手首次免费；纯娱乐模式不产出金币、经验与图集奖励。',this.colors.muted],
+  ];
+  s.clip(this.modalArea,()=>{
+   for(const [text,color]of bullets){cy=this.paragraph(text,left,cy,width,13,color)+10;}
+  });
+  this.modalExtent=cy-(bodyTop-this.modalScroll)+8;
+  const clamped=Math.max(0,Math.min(this.modalScroll,Math.max(0,this.modalExtent-this.modalArea.h)));
+  if(clamped!==this.modalScroll){this.modalScroll=clamped;this.invalidate();}
+  const cancelW=Math.min(110,Math.floor((width-10)*.34)),okW=width-cancelW-10;
+  s.button({x:left,y:btnY,w:cancelW,h:btnH},'取消',()=>this.showModal(null),{fontSize:14,disabled:this.busy});
+  s.button({x:left+cancelW+10,y:btnY,w:okW,h:btnH},'我知道了，去选图',()=>this.startCustomImagePick(),{tone:'berrydark',fontSize:14,disabled:this.busy});
+ }

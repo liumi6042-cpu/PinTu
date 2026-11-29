@@ -5,7 +5,7 @@ import {createTapRewarded,type TapRewardedHost} from './tap-rewarded';
 import {tapAuthorizationLayout} from './tap-authorization-layout';
 import {isTapPcHost,setTapOrientation,type TapOrientationHost} from './tap-orientation';
 import {webFullscreen} from './web-fullscreen';
-import type {Platform,PlatformConfig,HttpInput,HttpReply,Input,Point,TextPromptOptions,UiSize,Viewport} from './ports';
+import type {Platform,PlatformConfig,HttpInput,HttpReply,Input,PickedImageSource,Point,TextPromptOptions,UiSize,Viewport} from './ports';
 import {platformSocketUrl} from './ports';
 import {themeColors} from './theme';
 import {AudioPlayback} from './audio-playback';
@@ -15,7 +15,7 @@ import {createTapTapTelemetry} from './telemetry';
 
 type RewardedVideo={load():Promise<unknown>;show():Promise<unknown>;onClose(fn:(result:{isEnded?:boolean})=>void):void;offClose?(fn:(result:{isEnded?:boolean})=>void):void;onError(fn:(error:unknown)=>void):void;offError?(fn:(error:unknown)=>void):void;destroy?():void};
 type TapBackHost={onBackPress?:(handler:()=>boolean)=>void;offBackPress?:(handler:()=>boolean)=>void};
-type TapHost=TapShareHost&TapOrientationHost&TapBackHost&{getMenuButtonBoundingClientRect?:()=>{left:number;top:number;width:number;height:number};getLaunchOptionsSync?:()=>any;getEnterOptionsSync?:()=>any;request?:(options:Record<string,unknown>)=>{abort?():void};createRewardedVideoAd?:(options:{adUnitId:string})=>RewardedVideo;openFriendList?:()=>void;login?:(options?:Record<string,unknown>)=>unknown;getUserInfo?:(options?:Record<string,unknown>)=>unknown};
+type TapHost=TapShareHost&TapOrientationHost&TapBackHost&{getMenuButtonBoundingClientRect?:()=>{left:number;top:number;width:number;height:number};getLaunchOptionsSync?:()=>any;getEnterOptionsSync?:()=>any;request?:(options:Record<string,unknown>)=>{abort?():void};createRewardedVideoAd?:(options:{adUnitId:string})=>RewardedVideo;openFriendList?:()=>void;login?:(options?:Record<string,unknown>)=>unknown;getUserInfo?:(options?:Record<string,unknown>)=>unknown;chooseMedia?:(options:Record<string,unknown>)=>void;chooseImage?:(options:Record<string,unknown>)=>void;getFileSystemManager?:()=>{readFile?:(options:{filePath:string;encoding?:string;success:(res:{data:string|ArrayBuffer})=>void;fail:(err?:unknown)=>void})=>void}};
 /** Use the original site's persistent identity, including on a first guest visit. */
 export async function webGuestSecret():Promise<string>{
  const valid=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
@@ -244,7 +244,7 @@ export function createWebPlatform(input:PlatformConfig,canvas:HTMLCanvasElement)
   setImageSource(image,src){
    const resolved=uiUrl(src);
    const bundled=isBundledArtworkFile(src,config);
-   let remoteArtwork=false;try{const url=new URL(resolved);remoteArtwork=!bundled&&url.origin!==location.origin&&/(?:^|\/)puzzles\//i.test(url.pathname);}catch{}
+   let remoteArtwork=false;try{const url=new URL(resolved);remoteArtwork=!bundled&&url.origin!==location.origin&&/(?:^|\/)(?:puzzles|api\/mobile\/custom-images)\//i.test(url.pathname);}catch{}
    // The uploaded sprite sheets are package-local and may be served by a
    // wrapper without CORS headers. Keep anonymous CORS for remote artwork,
    // but remove it before loading local UI art.
@@ -358,6 +358,78 @@ export function createWebPlatform(input:PlatformConfig,canvas:HTMLCanvasElement)
   },
   createTelemetry:()=>createTapTapTelemetry({config,storage:platform.storage,onAdPlaying:playing=>audioPlayback.setAdPlaying(playing)}),
   async prompt(title,value='',options){return options?.multiline||options?.singleLine?textPrompt(title,value,options.maxLength??2000,options):window.prompt(title,value);},alert:message=>window.alert(message),
+  pickImage(){
+   const readNativeFile=(host:TapHost,filePath:string,size?:number):Promise<PickedImageSource>=>{
+    if(/^(?:https?:|blob:|data:)/i.test(filePath))return Promise.resolve({url:filePath,size});
+    const fs=host.getFileSystemManager?.();
+    if(typeof fs?.readFile!=='function')return Promise.resolve({url:filePath,size});
+    return new Promise<PickedImageSource>(resolve=>{
+     const ext=/\.png(?:$|\?)/i.test(filePath)?'image/png':/\.webp(?:$|\?)/i.test(filePath)?'image/webp':'image/jpeg';
+     try{
+      fs.readFile!({filePath,encoding:'base64',
+       success:res=>resolve(typeof res?.data==='string'&&res.data?{url:'data:'+ext+';base64,'+res.data,size,mimeType:ext}:{url:filePath,size}),
+       fail:()=>resolve({url:filePath,size}),
+      });
+     }catch{resolve({url:filePath,size});}
+    });
+   };
+   const pickWithFileInput=():Promise<PickedImageSource|null>=>{
+    if(typeof document==='undefined'||typeof document.createElement!=='function')return Promise.reject(Error('当前环境不支持选择本地图片'));
+    return new Promise<PickedImageSource|null>((resolve,reject)=>{
+     const input=document.createElement('input');
+     input.type='file';
+     input.accept='image/jpeg,image/png,image/webp';
+     input.style.cssText='position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none';
+     let settled=false,focusTimer:ReturnType<typeof setTimeout>|undefined;
+     const cleanup=()=>{clearTimeout(focusTimer);window.removeEventListener('focus',onFocus);input.remove();};
+     const finish=(value:PickedImageSource|null)=>{if(settled)return;settled=true;cleanup();resolve(value);};
+     const onFocus=()=>{clearTimeout(focusTimer);focusTimer=setTimeout(()=>{if(!settled&&!(input.files&&input.files.length))finish(null);},400);};
+     input.addEventListener('change',()=>{
+      const file=input.files?.[0];
+      if(!file){finish(null);return;}
+      const url=URL.createObjectURL(file);
+      finish({url,size:file.size,mimeType:file.type||undefined,name:file.name||undefined,dispose:()=>{try{URL.revokeObjectURL(url);}catch{}}});
+     },{once:true});
+     input.addEventListener('cancel',()=>finish(null),{once:true});
+     window.addEventListener('focus',onFocus,{once:true});
+     try{
+      document.body.appendChild(input);
+      input.click();
+     }catch{
+      cleanup();
+      reject(Error('当前环境无法打开相册，请检查应用权限后重试'));
+     }
+    });
+   };
+   const host=tap();
+   if(config.id==='taptap'&&host&&(typeof host.chooseMedia==='function'||typeof host.chooseImage==='function')){
+    return new Promise<PickedImageSource|null>((resolve,reject)=>{
+     let settled=false;
+     const finish=(fn:()=>void)=>{if(settled)return;settled=true;fn();};
+     const isCancel=(err:unknown)=>/cancel/i.test(String((err as {errMsg?:unknown;message?:unknown})?.errMsg??(err as {message?:unknown})?.message??err??''));
+     const onSuccess=(res:{tempFiles?:Array<{tempFilePath?:string;path?:string;size?:number}>;tempFilePaths?:string[]})=>{
+      const first=res?.tempFiles?.[0];
+      const filePath=first?.tempFilePath||first?.path||res?.tempFilePaths?.[0];
+      if(!filePath){finish(()=>resolve(null));return;}
+      finish(()=>{void readNativeFile(host,filePath,typeof first?.size==='number'?first.size:undefined).then(resolve,reject);});
+     };
+     const onFail=(err:unknown)=>{
+      if(isCancel(err)){finish(()=>resolve(null));return;}
+      finish(()=>{void pickWithFileInput().then(resolve,reject);});
+     };
+     try{
+      if(typeof host.chooseMedia==='function'){
+       host.chooseMedia({count:1,mediaType:['image'],sourceType:['album'],sizeType:['original'],success:onSuccess,fail:onFail});
+      }else{
+       host.chooseImage!({count:1,sourceType:['album'],sizeType:['original'],success:onSuccess,fail:onFail});
+      }
+     }catch(error){
+      onFail(error);
+     }
+    });
+   }
+   return pickWithFileInput();
+  },
   async copyText(text){
    // TapTap first (tt.setClipboardData), then the async clipboard, then a selected textarea.
    const host=(globalThis as unknown as {tt?:{setClipboardData?:(options:{data:string;success:()=>void;fail:()=>void})=>void}}).tt;

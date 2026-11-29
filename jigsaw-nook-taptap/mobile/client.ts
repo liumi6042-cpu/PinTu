@@ -7,7 +7,7 @@ import {TapPreviewRealtime} from './tap-preview';
 import type {TapPreviewDescriptor} from '../lib/room-preview';
 import {bundledArtworkPath} from './bundled-artwork';
 
-export type GameCapabilities={energy:boolean;ads:boolean;shareRewards?:boolean;tapMultiplayer?:boolean;albumTarget:'pc'|'mobile-shared';createTickets?:boolean;customNames?:boolean;cheers?:boolean;privacyRequests?:boolean;roomActionRevisionBody?:boolean;soloLocalPlay?:boolean;offlineLevelClears?:boolean;supportedPieces?:number[];social?:{friends?:boolean;privateMessages?:boolean;privateMessageHistory?:boolean;roomInvites?:boolean;reports?:boolean;blocking?:boolean;search?:boolean;presence?:boolean;codeFormat?:'hex12'|'digits9'}};
+export type GameCapabilities={energy:boolean;ads:boolean;shareRewards?:boolean;tapMultiplayer?:boolean;albumTarget:'pc'|'mobile-shared';createTickets?:boolean;customNames?:boolean;customUpload?:boolean;cheers?:boolean;privacyRequests?:boolean;roomActionRevisionBody?:boolean;soloLocalPlay?:boolean;offlineLevelClears?:boolean;supportedPieces?:number[];social?:{friends?:boolean;privateMessages?:boolean;privateMessageHistory?:boolean;roomInvites?:boolean;reports?:boolean;blocking?:boolean;search?:boolean;presence?:boolean;codeFormat?:'hex12'|'digits9'}};
 export type GameConfig={mobileMode?:string|null;adRewardEnabled:boolean;rewardedAdUnitId:string;rewardedAdUnitIdPortrait?:string;rewardedAdUnitIdLandscape?:string;rewardedAdUnitIdWechat?:string;identityMode:'guest-device'|'web-cookie';wechatLoginConfigured:false;capabilities:GameCapabilities;compatUrls?:WebLinks;realtime?:{version:number};[key:string]:unknown};
 export type FetchLikeInit={method?:string;headers?:HeadersInit;body?:BodyInit|null;signal?:AbortSignal|null;cache?:string;timeout?:number};
 export type FetchLikeReply={status:number;ok:boolean;headers:{get(name:string):string|null};json():Promise<any>};
@@ -78,6 +78,7 @@ export class GameClient{
     roomActionRevisionBody:!this.cookieIdentity&&reply.data.capabilities?.roomActionRevisionBody===true,
     soloLocalPlay:reply.data.capabilities?.soloLocalPlay===true,
     offlineLevelClears:!this.cookieIdentity&&reply.data.capabilities?.offlineLevelClears===true,
+    customUpload:taptap&&reply.data.capabilities?.customUpload===true,
     social:this.cookieIdentity?reply.data.capabilities?.social??{friends:false,privateMessages:false,reports:false,blocking:false,search:false,codeFormat:'hex12'}:{friends:true,privateMessageHistory:true,roomInvites:true,reports:true,blocking:true,search:true,presence:true,codeFormat:'digits9',...reply.data.capabilities?.social,privateMessages:!wechat&&reply.data.capabilities?.social?.privateMessages===true,...(wechat?{privateMessageHistory:false}:{})},
     ...(this.cookieIdentity?{supportedPieces:reply.data.capabilities?.supportedPieces??[108,300,500]}:{})};
    this.config={...reply.data,rewardedAdUnitId:unit,rewardedAdUnitIdPortrait:portraitUnit||undefined,rewardedAdUnitIdLandscape:landscapeUnit||undefined,adRewardEnabled:capabilities.ads,identityMode:this.platform.config.id==='taptap'?'taptap':this.cookieIdentity?'web-cookie':'guest-device',wechatLoginConfigured:false,capabilities};
@@ -151,7 +152,7 @@ export class GameClient{
  }
  asset(path:string){
   const bundled=bundledArtworkPath(path,this.platform.config);if(bundled)return bundled;
-  if(!path)return '';if(/^https?:\/\//i.test(path))return path;if(path.startsWith('//'))throw Error('素材地址无效');
+  if(!path)return '';if(/^(?:https?:|data:|blob:)/i.test(path))return path;if(path.startsWith('//'))throw Error('素材地址无效');
   const relative=path.replace(/^\/+/,''),apiBase=this.platform.config.apiBase.replace(/\/$/,'');
   // The CDN contains public catalog pictures only; authenticated/private routes
   // and other origin resources must not accidentally move to public storage.
@@ -164,6 +165,9 @@ export class GameClient{
  private saveTicket(ticket:RoomTicket){if(!roomPattern.test(ticket?.room?.id)||!roomPattern.test(ticket?.token)||!ticket?.playerId)throw Error('房间凭证无效');this.ticket=ticket;this.ticketOwner=this.ownerIdentity();const saved=JSON.stringify({token:ticket.token,playerId:ticket.playerId,...(this.cookieIdentity?{ownerIdentity:this.ticketOwner}:{})});this.platform.storage.set(this.ticketKey(ticket.room.id),saved);if(this.cookieIdentity){const legacy='together-puzzle:room:'+ticket.room.id;this.platform.storage.setSession?.(legacy,saved);if(this.account)this.platform.storage.set(legacy+':account',saved);}this.onChange?.();return ticket;}
  adoptCachedTicket(ticket:RoomTicket){if(!roomPattern.test(ticket?.room?.id)||!roomPattern.test(ticket?.token)||!ticket?.playerId)return ticket;this.ticket=ticket;this.ticketOwner=this.ownerIdentity();this.onChange?.();return ticket;}
  async createRoom(input:MobileRoomInput){if(this.cookieIdentity)await this.refresh();const raw=await this.post<RoomTicket|SeedRoomTicket>('/api/rooms',{...input,requestId:input.requestId||this.platform.randomId()});const ticket=expandCreatedTicket(raw);return this.saveTicket({...ticket,...('inviteCode'in raw?{inviteCode:raw.inviteCode}:{})});}
+ async uploadCustomImage(input:{imageBase64:string;thumbBase64:string;requestId?:string}){
+  return this.post<{image:{id:string;width:number;height:number;contentType:string;bytes:number;supportedPieces:number[];createdAt:number};moderation:{status:string;provider:string}}>('/api/mobile/custom-images',{...input,requestId:input.requestId||this.platform.randomId()},30000);
+ }
  async createDiagnosticRoom(){
   const allowed=this.platform.config.id==='taptap'&&this.profile?.taptap?.diagnostics===true||this.platform.config.id==='web'&&this.cookieIdentity&&this.profile?.diagnostics===true;
   if(!allowed)throw Error('该测试入口仅对指定账号开放');
