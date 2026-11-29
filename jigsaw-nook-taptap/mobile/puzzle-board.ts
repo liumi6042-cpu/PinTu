@@ -181,6 +181,8 @@ export class PuzzleBoard implements RoomTable {
  minimapEnabled=false;
  /** Room kept under the corner map when an open tray limits its height (the landscape gift button sits there). */
  minimapBelowReserve=0;
+ /** Points kept free below an open tray for bottom room controls (任务, 锁定, ⊞, 缩放); null falls back to compact vs portrait. */
+ trayBottomInset:number|null=null;
  selfDecoration:RoomDecoration|null=null;drawDecoration:((value:RoomDecoration,rect:Rect)=>void)|null=null;
  onCursor:((point:CursorPoint|null)=>void)|null=null;
  private pieces;private paths:Command[][];private polygons:{x:number;y:number}[][]|null=null;private hit:CanvasRenderingContext2D;
@@ -207,8 +209,10 @@ export class PuzzleBoard implements RoomTable {
  private drag:Drag|null=null;private dragIdleTimer:ReturnType<typeof setTimeout>|null=null;private pan:Pan|null=null;private pinch:Pinch|null=null;private serial=0;
  /** Where and when each board finger landed, and whether it has travelled DRAG_SLOP; gripping fingers are left out of gestures until they lift. */
  private touchStarts=new Map<number,{x:number;y:number;at:number;moved:boolean}>();private gripping=new Set<number>();
- /** A finger on the 原图 thumbnail opens the large view only when it lifts without moving; a drag hands it to the table. */
- private thumbTouch:{id:number;x:number;y:number}|null=null;private thumbHandoff=false;
+ /** A finger on the 原图 thumbnail opens the large view on tap and drags the thumbnail inside the room on move. */
+ private thumbTouch:{id:number;x:number;y:number;ox:number;oy:number;moved:boolean}|null=null;
+ /** Player-dragged top-left of the 原图 thumbnail relative to this.rect; null keeps the default corner. */
+ private previewPos:{x:number;y:number}|null=null;
  /** When locked, one finger on empty table no longer moves the view; a second finger still pans and zooms. */
  viewLocked=false;
  private lockedTouch:{id:number;x:number;y:number}|null=null;private lockTold=false;
@@ -561,7 +565,7 @@ export class PuzzleBoard implements RoomTable {
   if(this.destroyed||!this.rect.w)return false;
   if(input.type==='key'){
    if(input.key==='Escape'&&input.keyDown&&this.previewLarge){this.closePreviewZoom();return true;}
-   if(input.key==='Escape'&&input.keyDown&&(this.pointers.size||this.trayTouch)){this.cancelInput(true);return true;}
+   if(input.key==='Escape'&&input.keyDown&&(this.pointers.size||this.trayTouch||this.thumbTouch)){this.cancelInput(true);return true;}
    // Space turns the selected piece (R is already 整理).
    if(input.key===' '&&input.keyDown&&this.variant?.kind==='wind'&&this.selected!==null&&!this.previewLarge){if(!input.repeat)this.rotateSelected();return true;}
    return false;
@@ -872,14 +876,14 @@ export class PuzzleBoard implements RoomTable {
  /** The tray and its controls (close/prev/next are relative to r). A landscape tray is compact: its page arrows sit in the
   * header row and it has no footer. full=true ignores the strip a drag-out shrinks it to, so what sits above it stays put. */
  private trayLayout(full=false){
-  const rect=this.rect,compact=rect.w>rect.h,w=Math.max(1,rect.w-10),inner=Math.max(1,w-16),top=compact?TRAY_HEAD_LANDSCAPE:TRAY_HEAD_PX,chrome=top+(compact?TRAY_FOOT_LANDSCAPE:TRAY_FOOT_PX);
-  const limit=Math.min(Math.max(1,rect.h-76),Math.max(compact?80:100,rect.h*(compact?TRAY_HEIGHT_LANDSCAPE:TRAY_HEIGHT_PORTRAIT))),room=Math.max(1,limit-chrome);
+  const rect=this.rect,compact=rect.w>rect.h,bottom=this.trayBottomInset??(compact?TRAY_LANDSCAPE_BOTTOM:75),w=Math.max(1,rect.w-10),inner=Math.max(1,w-16),top=compact?TRAY_HEAD_LANDSCAPE:TRAY_HEAD_PX,chrome=top+(compact?TRAY_FOOT_LANDSCAPE:TRAY_FOOT_PX);
+  const limit=Math.min(Math.max(1,rect.h-Math.max(76,bottom+1)),Math.max(compact?80:100,rect.h*(compact?TRAY_HEIGHT_LANDSCAPE:TRAY_HEIGHT_PORTRAIT))),room=Math.max(1,limit-chrome);
   // Landscape: 2 rows; a piece the sharpness cap keeps small gets a narrower, shorter cell, so a page holds more of them.
   const capped=compact?this.trayCappedExtent():Infinity,target=Math.min(TRAY_CELL_LANDSCAPE,Math.max(TRAY_CELL_MIN_W,capped+TRAY_CELL_GAP));
   const columns=compact?Math.max(1,Math.min(24,Math.floor(inner/target))):Math.max(TRAY_COLUMNS_PORTRAIT,Math.floor(inner/80)),cellW=inner/columns;
   const rows=compact?Math.max(1,Math.min(2,Math.floor(room/TRAY_ROW_MIN))):Math.max(1,Math.min(TRAY_ROWS_PORTRAIT,Math.floor(room/TRAY_ROW_MIN)));
   const cellH=Math.max(1,compact?Math.min(room/rows,Math.max(TRAY_ROW_MIN,capped+TRAY_CELL_GAP-2*TRAY_ROW_POKE)):Math.min(cellW,room/rows)),tall=chrome+rows*cellH,height=this.trayDrag&&!full?Math.min(tall,TRAY_STRIP_PX):tall;
-  const r={x:rect.x+5,y:rect.y+rect.h-height-(compact?TRAY_LANDSCAPE_BOTTOM:75),w,h:height},prev={x:4,y:0,w:48,h:top},next={x:92,y:0,w:48,h:top},close={x:w-38,y:0,w:38,h:top};
+  const r={x:rect.x+5,y:rect.y+rect.h-height-bottom,w,h:height},prev={x:4,y:0,w:48,h:top},next={x:92,y:0,w:48,h:top},close={x:w-38,y:0,w:38,h:top};
   const pageSize=Math.max(1,columns*rows),groups=this.trayGroups(),start=this.trayStart(groups,pageSize),page=Math.ceil(start/pageSize),pages=Math.max(1,page+Math.ceil((groups.length-start)/pageSize));
   // The pager arrows answer above the tray too, so with the slim landscape row they are still 44 pt tall.
   return{r,top,reach:Math.max(TRAY_PAGER_REACH,44-top),columns,rows,pageSize,groups,start,page,pages,cellW,cellH,compact,close,prev,next};
@@ -925,10 +929,32 @@ export class PuzzleBoard implements RoomTable {
  private gripFinger(id:number,now:number){const s=this.touchStarts.get(id),r=this.rect;if(!s||s.moved)return false;return now-s.at>=GRIP_MS||s.x-r.x<=GRIP_EDGE_PX||r.x+r.w-s.x<=GRIP_EDGE_PX||r.y+r.h-s.y<=GRIP_EDGE_PX;}
  /** A locked table forgives a near miss: the touch picks up a loose piece within a fingertip of it. */
  private groupNear(p:Point){for(const r of [6,12,18])for(let i=0;i<8;i++){const a=i*Math.PI/4,group=this.groupAt({id:p.id,x:p.x+Math.cos(a)*r,y:p.y+Math.sin(a)*r});if(group)return group;}return null;}
- /** The 原图 thumbnail in the top-right corner: its picture size, top and right edge. Above an open tray it shrinks to fit;
-  * when it would start below the corner tool toggle and not fit there, it moves up beside the toggle instead. Null: no room. */
+ private thumbBounds(boxW:number,boxH:number){
+  const r=this.rect,pad=6,minX=r.x+pad,maxX=Math.max(minX,r.x+r.w-boxW-pad);
+  const minY=r.y+Math.max(pad,this.previewTopInset),maxY=Math.max(minY,r.y+r.h-boxH-pad);
+  return{minX,maxX,minY,maxY};
+ }
+ private setPreviewPos(screenX:number,screenY:number){
+  const r=this.rect;this.previewPos={x:screenX-r.x,y:screenY-r.y};
+  const thumb=this.thumbLayout();if(!thumb)return;
+  const left=thumb.right-thumb.w-6,top=thumb.top;
+  this.previewPos={x:left-r.x,y:top-r.y};this.previewThumb={x:left,y:top,w:thumb.w+6,h:thumb.h+6};
+ }
+ /** The 原图 thumbnail: defaults to the top-right corner (shrinking above an open tray or moving beside the corner tool toggle),
+  * and stays wherever the player drags it inside the room area, clamped on resize. Null: no room. */
  private thumbLayout(){
-  const r=this.rect,ratio=this.board.height/this.board.width;let w=Math.min(r.w*.35,150),h=w*ratio,inset=this.previewThumbInset??this.previewTopInset,shift=0;
+  const r=this.rect,ratio=this.board.height/this.board.width;let w=Math.min(r.w*.35,150),h=w*ratio;
+  if(this.previewPos){
+   const topMin=Math.max(6,this.previewTopInset),availW=Math.max(24,r.w-18),availH=Math.max(24,r.h-topMin-12);
+   if(w>availW){w=availW;h=w*ratio;}
+   if(h>availH){h=availH;w=h/ratio;}
+   if(w<24||h<24)return null;
+   const boxW=w+6,boxH=h+6,b=this.thumbBounds(boxW,boxH);
+   const left=Math.min(b.maxX,Math.max(b.minX,r.x+this.previewPos.x));
+   const top=Math.min(b.maxY,Math.max(b.minY,r.y+this.previewPos.y));
+   return{w,h,top,right:left+boxW};
+  }
+  let inset=this.previewThumbInset??this.previewTopInset,shift=0;
   if(this.tray){
    const bottom=this.viewBottom()-r.y-8;if(this.previewThumbInset!==null&&Math.max(6,inset)+Math.min(h,48)+6>bottom){inset=this.previewTopInset;shift=THUMB_TOGGLE_PX;}
    const room=bottom-Math.max(6,inset)-6;if(h>room){h=Math.max(0,room);w=h/ratio;}if(h<30)return null;
@@ -948,21 +974,27 @@ export class PuzzleBoard implements RoomTable {
  private previewInput(input:Input){
   if(input.type==='key')return false;
   if(!this.previewLarge){
-   // A tap on the corner thumbnail opens the large reference when the finger lifts. A finger that moves
-   // first was reaching for the table underneath: replay its landing there and let the move continue.
+   // A tap on the 原图 thumbnail opens the large reference when lifted; dragging moves the thumbnail freely inside the room.
    const t=this.thumbTouch;
    if(t){
-    if(input.type==='cancel'){this.thumbTouch=null;return false;}
+    if(input.type==='wheel'||input.type==='down')return true;
+    if(input.type==='cancel'){const moved=t.moved;this.thumbTouch=null;if(moved)this.changed();return true;}
     const p=input.changed.find(q=>q.id===t.id)??input.points.find(q=>q.id===t.id);
-    if(input.type==='up'&&input.changed.some(q=>q.id===t.id)){this.thumbTouch=null;if(p&&!this.pointers.size&&this.previewThumb&&inside(p,this.previewThumb))this.openPreviewZoom();return !this.pointers.size;}
-    if(input.type==='move'&&p&&Math.hypot(p.x-t.x,p.y-t.y)>=DRAG_SLOP){
-     this.thumbTouch=null;const origin={id:t.id,x:t.x,y:t.y};this.thumbHandoff=true;
-     try{this.input({type:'down',points:[origin],changed:[origin]});}finally{this.thumbHandoff=false;}return false;
+    if(input.type==='up'&&(input.changed.some(q=>q.id===t.id)||!input.points.some(q=>q.id===t.id))){
+     this.thumbTouch=null;
+     if(!t.moved){if(p&&!this.pointers.size&&this.previewThumb&&inside(p,this.previewThumb))this.openPreviewZoom();}
+     else this.changed();
+     return true;
     }
-    return input.type==='move'&&!this.pointers.size;
+    if(input.type==='move'&&p){
+     if(!t.moved&&Math.hypot(p.x-t.x,p.y-t.y)>=DRAG_SLOP)t.moved=true;
+     if(t.moved){this.setPreviewPos(t.ox+p.x-t.x,t.oy+p.y-t.y);this.changed();}
+    }
+    return true;
    }
-   if(this.thumbHandoff||input.type!=='down'||this.pointers.size||this.trayTouch||!this.preview||!this.previewThumb)return false;
-   const p=input.changed[0];if(!p||!inside(p,this.previewThumb))return false;this.thumbTouch={id:p.id,x:p.x,y:p.y};return true;
+   if(input.type!=='down'||input.pan||this.pointers.size||this.trayTouch||this.minimapTouch!==null||this.rotateTouch!==null||!this.preview||!this.previewThumb)return false;
+   const p=input.changed[0];if(!p||!inside(p,this.previewThumb))return false;
+   this.thumbTouch={id:p.id,x:p.x,y:p.y,ox:this.previewThumb.x,oy:this.previewThumb.y,moved:false};return true;
   }
   if(input.type==='wheel'){const p=input.changed[0],delta=input.deltaY??0;if(!p||!Number.isFinite(delta)||delta===0)return true;this.previewView=this.zoomPreviewAt(this.previewView,p,p,this.previewView.z*Math.exp(-Math.max(-1000,Math.min(1000,delta))*.0018));this.changed();return true;}
   if(input.type==='cancel'){this.previewTouch=null;return true;}
@@ -1634,18 +1666,18 @@ export class PuzzleBoard implements RoomTable {
   this.drawSnapFeedback(ctx,now);this.drawFadeSparkles(ctx,now);this.drawTeamBursts(ctx,now);this.drawLocateGlow(ctx,now);
   this.drawHintFeedback(ctx,now);
   ctx.restore();
-  this.previewThumb=null;
-  const thumb=this.preview&&this.ready&&!this.previewLarge?this.thumbLayout():null;
-  if(thumb){const maxW=thumb.w,height=thumb.h,top=thumb.top,right=thumb.right;ctx.save();ctx.fillStyle=colors.preview;ctx.fillRect(right-maxW-6,top,maxW+6,height+6);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='medium';ctx.drawImage(this.picture,right-maxW-3,top+3,maxW,height);ctx.strokeStyle=colors.previewLine;ctx.lineWidth=1;ctx.strokeRect(right-maxW-6,top,maxW+6,height+6);
-   // A magnifier in the corner says the thumbnail opens a large, zoomable view.
-   const mx=right-maxW-3+11,my=top+height-8;ctx.fillStyle='rgba(255,250,243,.92)';ctx.beginPath();ctx.arc(mx,my,9,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#5b4337';ctx.lineWidth=1.6;ctx.beginPath();ctx.arc(mx-1.5,my-1.5,4,0,Math.PI*2);ctx.moveTo(mx+1.5,my+1.5);ctx.lineTo(mx+5,my+5);ctx.stroke();
-   ctx.restore();this.previewThumb={x:right-maxW-6,y:top,w:maxW+6,h:height+6};}
   ctx.save();ctx.beginPath();ctx.rect(r.x,r.y,r.w,r.h);ctx.clip();for(const cursor of this.cursors.values()){const p=this.worldToScreen(cursor),value=cursor.value;if(p.x<r.x||p.y<r.y||p.x>r.x+r.w||p.y>r.y+r.h)continue;ctx.save();ctx.translate(p.x,p.y);ctx.beginPath();ctx.moveTo(1,1);ctx.lineTo(1,19);ctx.lineTo(6,14);ctx.lineTo(10,23);ctx.lineTo(14,21);ctx.lineTo(10,13);ctx.lineTo(18,13);ctx.closePath();ctx.fillStyle=value.color;ctx.fill();ctx.strokeStyle=colors.cursorLine;ctx.lineWidth=1;ctx.stroke();ctx.font='bold 11px sans-serif';const label=`${value.name} · Lv.${value.level??0}`,width=Math.min(190,ctx.measureText(label).width+12);if(this.phoneLandscapeRoom){roomRoundPath(ctx,{x:19,y:12,w:width,h:21},8);ctx.fillStyle=value.color;ctx.fill();}else{ctx.fillStyle=colors.cursorLabel;ctx.fillRect(19,12,width,21);}ctx.fillStyle=this.phoneLandscapeRoom?'#ffffff':colors.labelInk;ctx.textBaseline='top';ctx.fillText(label,25,17,width-12);ctx.restore();if(value.decoration)decorations.push({value:value.decoration,rect:{x:p.x-12.5,y:p.y-12.5,w:25,h:25}});}ctx.restore();
   if(this.selfDecoration&&this.ownPoint){const p=this.worldToScreen(this.ownPoint);decorations.push({value:this.selfDecoration,rect:{x:p.x-12.5,y:p.y-12.5,w:25,h:25}});}
   if(this.drawDecoration&&decorations.length){ctx.save();ctx.beginPath();ctx.rect(r.x,r.y,r.w,r.h);ctx.clip();for(const d of decorations)this.drawDecoration(d.value,d.rect);ctx.restore();}
   this.drawRotateButton(ctx);
   this.drawMinimap(ctx,now);
   if(this.tray)this.drawTray(ctx);
+  this.previewThumb=null;
+  const thumb=this.preview&&this.ready&&!this.previewLarge?this.thumbLayout():null;
+  if(thumb){const maxW=thumb.w,height=thumb.h,top=thumb.top,left=thumb.right-maxW-6,boxW=maxW+6,boxH=height+6,dragging=!!this.thumbTouch?.moved;ctx.save();if(dragging){ctx.fillStyle='rgba(60,40,34,.18)';ctx.fillRect(left+2,top+3,boxW,boxH);}ctx.fillStyle=colors.preview;ctx.fillRect(left,top,boxW,boxH);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='medium';ctx.drawImage(this.picture,left+3,top+3,maxW,height);ctx.strokeStyle=dragging?'#8c3b4f':colors.previewLine;ctx.lineWidth=dragging?2:1;ctx.strokeRect(left,top,boxW,boxH);
+   // A magnifier in the corner says the thumbnail opens a large, zoomable view.
+   const mx=left+3+11,my=top+height-8;ctx.fillStyle='rgba(255,250,243,.92)';ctx.beginPath();ctx.arc(mx,my,9,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#5b4337';ctx.lineWidth=1.6;ctx.beginPath();ctx.arc(mx-1.5,my-1.5,4,0,Math.PI*2);ctx.moveTo(mx+1.5,my+1.5);ctx.lineTo(mx+5,my+5);ctx.stroke();
+   ctx.restore();this.previewThumb={x:left,y:top,w:boxW,h:boxH};}
   if(this.previewLarge&&this.ready)this.drawPreviewZoom(ctx);
  }
  destroy(){if(this.destroyed)return;if(this.drag)this.drag.live=false;this.cancelInput(true);this.clearSettles();this.releaseGrayAtlas();this.releaseTrayTiles();if(this.strandedTimer)clearTimeout(this.strandedTimer);this.strandedTimer=null;if(this.minimapTimer)clearTimeout(this.minimapTimer);this.minimapTimer=null;if(this.minimapCache)this.minimapCache.canvas.width=this.minimapCache.canvas.height=1;this.minimapCache=null;this.releaseSurfaceBuffer();this.releasePaperSurface();this.releasePlacedSurface();this.ownPoint=null;this.onCursor?.(null);this.destroyed=true;this.onCursor=null;this.cursors.clear();this.remoteOffsets.clear();this.cancelImage?.();this.removeHide();this.removeShow();this.flashes=[];this.teamBursts=[];this.mergeLog.clear();this.pendingDrops.clear();this.pendingDropAt.clear();this.contributions.clear();if(this.frame)this.platform.cancelFrame(this.frame);if(this.timer)clearTimeout(this.timer);this.imageSerial++;if(this.atlas)this.atlas.width=this.atlas.height=1;this.atlas=null;this.picture.width=1;this.picture.height=1;}

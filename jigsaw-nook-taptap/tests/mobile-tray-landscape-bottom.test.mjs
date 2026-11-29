@@ -69,3 +69,51 @@ test('portrait keeps its tray 75 pt above the bottom bar',async()=>{
  const p=boardPlatform(),board=new PuzzleBoard(p,createFittedPuzzle('test',10,10,123),()=>{});board.setRect({x:0,y:77,w:360,h:702});await board.setImage('t.png');board.trayOpen=true;
  const r=board.trayFrame;assert.ok(Math.abs(r.y+r.h-(77+702-75))<.01);board.destroy();
 });
+
+for(const [w,h]of [[1024,768],[1180,820],[900,600]])test(`tablet landscape ${w}x${h}: tray sits 75 pt above bottom bar, completely clear of 任务, 锁定 and ⊞`,async()=>{
+ const storage=new Map([['jigsaw:room-guide:v1','done']]),viewport={width:w,height:h,top:0,bottom:0,dpr:1},ctx=proxy();
+ const platform={config:{id:'taptap',apiBase:'/api'},createImage:()=>({}),createCanvas:()=>({width:1,height:1,getContext:()=>ctx}),canvas:{style:{},getContext:()=>ctx},viewport:()=>viewport,storage:{get:key=>storage.get(key)??null,set:(key,value)=>storage.set(key,value)}};
+ const stage=new Stage(platform,value=>value),game=new GameApp(platform,{config:{capabilities:{}},profile:{collection:{},giftProgress:0,giftCount:1},asset:value=>value},stage);
+ globalThis.matchMedia=()=>({matches:false});
+ assert.equal(game.layout,'phonePortrait','touch tablet in landscape uses the full-height layout');
+ const headerBottom=game.roomHeaderTop()+76,area={x:0,y:headerBottom+1,w,h:h-headerBottom-1};
+ const bp=boardPlatform(),board=new PuzzleBoard(bp,createFittedPuzzle('test',20,15,123),()=>{});
+ Object.assign(game,{board,room:{snapshot:{completedAt:null,members:[]}},imageReady:true,lockButtonEnabled:true,roomArea:area,ready:true,route:'room',roomViewPending:false});
+ board.networkReady=true;board.network={canAcquire:()=>true,acquire:async()=>true,move(){},drop:async()=>{},release(){}};
+ board.setRect(area);await board.setImage('t.png');board.trayOpen=true;
+ const hits=[],hit=stage.hit.bind(stage);stage.hit=(r,f)=>{hits.push({...r});return hit(r,f);};
+ stage.begin?.();game.placeBoard(board,6,()=>{});
+ hits.length=0;game.drawRoomGift(10,h-62,true);const gift=hits[0];
+ hits.length=0;const slot=game.portraitQuickSlot(w,h);game.drawBoardQuickTools(slot.x,slot.bottom);const lock=hits.find(r=>r.w===46&&r.h===46);
+ const tools={x:w-63,y:h-65,w:50,h:50};
+ const tray=board.trayFrame,v=board.trayLayout();
+ assert.equal(v.compact,true,'keeps the wide 2-row compact tray');
+ assert.ok(Math.abs(tray.y+tray.h-(h-75))<.01,'sits 75 pt above the bottom bar');
+ assert.equal(overlap(tray,gift),false,'tray clear of 任务 gift');
+ assert.equal(overlap(tray,lock),false,'tray clear of 锁定');
+ assert.equal(overlap(tray,tools),false,'tray clear of ⊞ tools toggle');
+ // Drag-out strip keeps the same bottom clearance above the bar.
+ const cell={id:1,x:tray.x+8+v.cellW/2,y:tray.y+v.top+v.cellH/2};board.input({type:'down',points:[cell],changed:[cell]});const out={...cell,y:cell.y-60};board.input({type:'move',points:[out],changed:[out]});
+ const strip=board.trayFrame;assert.equal(strip.h,28);assert.equal(overlap(strip,gift),false);assert.equal(overlap(strip,tools),false);
+ board.input({type:'up',points:[],changed:[out]});board.destroy();
+});
+
+test('desktop and Web landscape keep open tray clear of bottom 任务 gift and zoom controls',async()=>{
+ for(const spec of [
+  {name:'desktop 1280x800',id:'taptap',w:1280,h:800,fine:true,area:{x:0,y:60,w:980,h:740},giftY:800-62,expectedBottom:75},
+  {name:'web phoneLandscape 844x390',id:'web',w:844,h:390,fine:false,area:{x:0,y:0,w:782,h:390},giftY:390-50,expectedBottom:58},
+ ]){
+  const storage=new Map([['jigsaw:room-guide:v1','done']]),viewport={width:spec.w,height:spec.h,top:0,bottom:0,dpr:1},ctx=proxy();
+  const platform={config:{id:spec.id,apiBase:'/api'},createImage:()=>({}),createCanvas:()=>({width:1,height:1,getContext:()=>ctx}),canvas:{style:{},getContext:()=>ctx},viewport:()=>viewport,storage:{get:key=>storage.get(key)??null,set:(key,value)=>storage.set(key,value)}};
+  const stage=new Stage(platform,value=>value),game=new GameApp(platform,{config:{capabilities:{}},profile:{collection:{},giftProgress:0,giftCount:0},asset:value=>value},stage);
+  globalThis.matchMedia=()=>({matches:spec.fine});
+  const bp=boardPlatform(),board=new PuzzleBoard(bp,createFittedPuzzle('test',12,9,123),()=>{});
+  Object.assign(game,{board,room:{snapshot:{completedAt:null,members:[]}},imageReady:true,roomArea:spec.area,ready:true,route:'room',roomViewPending:false});
+  board.setRect(spec.area);await board.setImage('t.png');board.trayOpen=true;
+  game.placeBoard(board,spec.id==='web'?58:0,()=>{});
+  const tray=board.trayFrame;
+  assert.ok(Math.abs(tray.y+tray.h-(spec.area.y+spec.area.h-spec.expectedBottom))<.01,spec.name+': tray bottom clearance');
+  assert.ok(tray.y+tray.h<=spec.giftY,spec.name+': tray clears bottom gift');
+  board.destroy();
+ }
+});
