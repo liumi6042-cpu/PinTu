@@ -18,7 +18,7 @@ import {createGameSettings} from '../server/game-settings.mjs';
 import {restoreEnergy,inviteCapBonus,effectiveEnergyCap} from '../server/mobile-economy.mjs';
 
 /** Mirrors the supply inventory limit in mobile-service (库存已满 at 3). */
-const SUPPLY_STOCK_MAXIMUM=3;
+const SUPPLY_STOCK_MAXIMUM=5;
 
 function parse(argv){
  const options={yes:false,fillRefills:false};

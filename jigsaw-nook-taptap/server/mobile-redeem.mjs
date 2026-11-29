@@ -1,10 +1,11 @@
 import {readFileSync} from 'node:fs';
 import {randomInt} from 'node:crypto';
+import {ENERGY_SUPPLY_MAX} from './mobile-economy.mjs';
 import defaults from '../config/redeem-codes.json' with {type:'json'};
 
 // Generated codes skip 0 O 1 I L so a code read aloud or copied from a chat screenshot is never ambiguous.
 export const REDEEM_CODE_ALPHABET='23456789ABCDEFGHJKMNPQRSTUVWXYZ';
-export const REDEEM_SUPPLY_MAXIMUM=3;
+export const REDEEM_SUPPLY_MAXIMUM=ENERGY_SUPPLY_MAX;
 export const REDEEM_FAILURE_LIMIT=Object.freeze({count:10,windowMs:3600000});
 const CODE_PATTERN=/^[A-Z0-9]{4,24}$/;
 const LIMITS=Object.freeze({coins:100000,fragments:100000,energy:1000,energyPacks:REDEEM_SUPPLY_MAXIMUM});

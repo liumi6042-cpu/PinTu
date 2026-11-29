@@ -48,7 +48,7 @@ export function MobileSettings({onClose}:{onClose:()=>void}) {
    <DisplayControls/>
    <button type="button" className="mobile-setting-link" onClick={()=>setShowHelp(showHelp==='help'?null:'help')}><span>玩法帮助</span><ChevronRight size={17}/></button>
    <button type="button" className="mobile-setting-link" onClick={()=>setShowHelp(showHelp==='privacy'?null:'privacy')}><span>隐私说明</span><ChevronRight size={17}/></button>
-   {showHelp==='help'&&<div className="mobile-policy"><p>拖动拼块，靠近正确位置松开即可拼合。双指缩放和平移，一键“适配”找回完整桌面。</p><p>{contributionCopy(profile)}</p><p>任务入口可查看伙伴任务与礼包。礼包可积累，定额礼包开启后增加体力和经验；补满体力包在体力不足时单份使用，体力已满会保留。任务礼包不占广告补给库存。</p><p>分享邀请可获得奖励，具体数值和每日次数可在任务入口查看。好友首次接受邀请并完成3次有效拼合，邀请者获得补满体力包，每天最多奖励3位。与通过邀请关联的好友同房实际拼合，还可完成好友协作任务。</p><p>随机公开房免费创建，已购图包也可免费创建公开房；其他指定图片或私人房使用1张建房券。同时最多保留3个未结束的自建房间。</p><p>广告由你主动选择，完整观看后获得所选奖励。体力包与建房券各可保存3份，不会自动播放下一条。</p></div>}
+   {showHelp==='help'&&<div className="mobile-policy"><p>拖动拼块，靠近正确位置松开即可拼合。双指缩放和平移，一键“适配”找回完整桌面。</p><p>{contributionCopy(profile)}</p><p>任务入口可查看伙伴任务与礼包。礼包可积累，定额礼包开启后增加体力和经验；补满体力包在体力不足时单份使用，体力已满会保留。任务礼包不占广告补给库存。</p><p>分享邀请可获得奖励，具体数值和每日次数可在任务入口查看。好友首次接受邀请并完成3次有效拼合，邀请者获得补满体力包，每天最多奖励3位。与通过邀请关联的好友同房实际拼合，还可完成好友协作任务。</p><p>随机公开房免费创建，已购图包也可免费创建公开房；其他指定图片或私人房使用1张建房券。同时最多保留3个未结束的自建房间。</p><p>广告由你主动选择，完整观看后获得所选奖励。补满体力包最多可保存5份，建房券最多可保存3份，不会自动播放下一条。</p></div>}
    {showHelp==='privacy'&&<div className="mobile-policy"><p>本手机版的玩家身份、房间、聊天、等级和库存独立保存，不与PC网站共享房间。</p><p>服务器保存必要的玩家凭证、昵称、拼图进度、有效贡献、邀请关联、任务进度、奖励及库存流水。昵称与等级可向同房玩家显示，请勿填写个人隐私。</p><p>当前使用本机保存的玩家凭证。清除浏览器数据或换设备可能无法找回原游客身份和库存，请保留当前客户端数据。</p><p>广告由TapTap提供，仅在你主动领取时播放。我们记录一次性领奖请求以避免重复发放。</p><a href="https://www.taptap.cn/doc/privacy-policy" target="_blank" rel="noopener noreferrer">TapTap隐私政策 <ChevronRight size={15}/></a></div>}
   </>}
  </MobileSheet>;

@@ -87,14 +87,16 @@ void test('isolated HTTP service: authoritative multiplayer, growth, supply, per
   assert.equal((await request(b,'/api/mobile/supply/redeem',{...supplyReq,rewardToken:challenge.rewardToken,completed:true})).status,403);
   assert.equal((await request(a,'/api/mobile/supply/redeem',{...supplyReq,rewardToken:challenge.rewardToken,completed:false})).status,403);
   const rewardInput={...supplyReq,rewardToken:challenge.rewardToken,completed:true};const redeemed=await Promise.all([request(a,'/api/mobile/supply/redeem',rewardInput),request(a,'/api/mobile/supply/redeem',rewardInput)]);assert.equal(redeemed[0].data.supply.energy,1);assert.equal((await request(a,'/api/mobile/profile')).data.supply.energy,1);
-  for(let n=0;n<2;n++){const input={kind:'energy',requestId:rid()},c=(await request(a,'/api/mobile/supply/challenge',input)).data;assert.equal((await request(a,'/api/mobile/supply/redeem',{...input,rewardToken:c.rewardToken,completed:true})).status,200);}
+  for(let n=0;n<3;n++){const input={kind:'energy',requestId:rid()},c=(await request(a,'/api/mobile/supply/challenge',input)).data;assert.equal((await request(a,'/api/mobile/supply/redeem',{...input,rewardToken:c.rewardToken,completed:true})).status,200);}
+  assert.equal((await request(a,'/api/mobile/profile')).data.supply.energy,4,'energy pack cap allows holding up to 5 packs');
+  patchPlayer(a,{supply:{energy:5,create:0}});
   assert.equal((await request(a,'/api/mobile/supply/challenge',{kind:'energy',requestId:rid()})).data.code,'SUPPLY_FULL');assert.equal((await request(a,'/api/mobile/supply/challenge',{kind:'energy',requestId:rid(),context:'fake-other-context'})).data.code,'SUPPLY_FULL');
   patchPlayer(a,{energy:0,energyAt:now,level:50,xp:0,autoSupply:false});
   const play=await request(a,'/api/rooms/'+lobby.rooms[0].id+'/join',{}),game=play.data,actionPath='/api/rooms/'+game.room.id,group=game.room.puzzle.groups.find(g=>!g.locked);
   await request(a,actionPath,{type:'claim',groupId:group.id,requestId:rid()},{token:game.token});
   const beforeEnergy=(await request(a,'/api/mobile/profile')).data.totalXp;
   const denied=await request(a,actionPath,{type:'drop',groupId:group.id,dx:0,dy:0,seq:1,requestId:rid()},{token:game.token});assert.equal(denied.status,402);assert.equal(denied.data.code,'ENERGY_EMPTY');assert.equal((await request(a,'/api/mobile/profile')).data.totalXp,beforeEnergy);assert.equal(placedCount((await request(a,actionPath,undefined,{token:game.token})).data.puzzle),0);
-  const use={kind:'energy',requestId:rid()};await Promise.all([request(a,'/api/mobile/supply/use',use),request(a,'/api/mobile/supply/use',use)]);assert.equal((await request(a,'/api/mobile/profile')).data.supply.energy,2);
+  const use={kind:'energy',requestId:rid()};await Promise.all([request(a,'/api/mobile/supply/use',use),request(a,'/api/mobile/supply/use',use)]);assert.equal((await request(a,'/api/mobile/profile')).data.supply.energy,4);
   const landed=await request(a,actionPath,{type:'drop',groupId:group.id,dx:0,dy:0,seq:1,requestId:rid()},{token:game.token});assert.equal(landed.status,200);assert.equal((await request(a,'/api/mobile/profile')).data.totalXp,beforeEnergy+1);
   for(let n=0;n<2;n++){assert.equal((await request(a,actionPath+'/assistance',{kind:'underlay',requestId:rid()},{token:game.token})).status,200);now+=31000;}
   assert.equal((await request(a,actionPath+'/assistance',{kind:'underlay',requestId:rid()},{token:game.token})).data.code,'AD_REQUIRED');
