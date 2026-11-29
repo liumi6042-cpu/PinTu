@@ -26,15 +26,26 @@ export type TuanziGalleryPhotoRequest={
  imageSrc?:string;
 };
 
+export type TuanziAdClaims={
+ dayKey:string;
+ counts:Record<string,number>;
+ remaining:Record<string,number>;
+ limits:Record<string,number>;
+};
+
 interface HostBridgeGlobal{
- loadState:()=>Promise<{ok?:boolean;state?:unknown;coins?:number;serverNow?:number;playerName?:string;owner?:string}>;
- saveState:(state:unknown)=>Promise<{ok?:boolean;coins?:number;serverNow?:number;unlockedImageIds?:string[]}>;
+ loadState:()=>Promise<{ok?:boolean;state?:unknown;coins?:number;serverNow?:number;adClaims?:TuanziAdClaims;adEligible?:boolean;playerName?:string;owner?:string}>;
+ saveState:(state:unknown)=>Promise<{ok?:boolean;coins?:number;serverNow?:number;adClaims?:TuanziAdClaims;unlockedImageIds?:string[]}>;
  wallet:{
-  read:()=>Promise<{ok?:boolean;coins?:number;owner?:string}>;
+  read:()=>Promise<{ok?:boolean;coins?:number;serverNow?:number;owner?:string}>;
   apply:(source:string,delta:number)=>Promise<{ok?:boolean;coins?:number;delta?:number}>;
  };
  rewardedAd:{
+  randomId:()=>string;
   watch:(adUnitId:string,placementId:string)=>Promise<'completed'|'closed'|'failed'|'unavailable'>;
+  challenge:(placement:string,requestId:string,meta?:{cardUid?:string;baseCoins?:number})=>Promise<{ok?:boolean;placement?:string;requestId?:string;rewardToken:string;expiresAt:number;adClaims?:TuanziAdClaims;serverNow?:number}>;
+  redeem:(payload:{placement:string;requestId:string;rewardToken:string;completed:boolean;baseCoins?:number;cardUid?:string})=>Promise<{ok?:boolean;placement?:string;redeemed?:boolean;extraCoins?:number;coins?:number;adClaims?:TuanziAdClaims;serverNow?:number}>;
+  cancel:(payload:{placement:string;requestId:string;rewardToken:string})=>Promise<{ok?:boolean;adClaims?:TuanziAdClaims;serverNow?:number}>;
  };
  host:{
   close:()=>void;
@@ -82,7 +93,7 @@ export class TuanziV2Controller{
    onOpenGalleryPhoto?:(req:TuanziGalleryPhotoRequest)=>void;
    onClose?:()=>void;
    onNote:(msg:string)=>void;
-   watchRewardedAd:()=>Promise<'completed'|'closed'|'failed'|'unavailable'>;
+   watchRewardedAd:(placementId:string)=>Promise<'completed'|'closed'|'failed'|'unavailable'>;
   },
  ){}
 
@@ -166,16 +177,20 @@ export class TuanziV2Controller{
   const hostWindow=window as unknown as {__JIGSAW_TUANZI_BRIDGE__?:HostBridgeGlobal};
   hostWindow.__JIGSAW_TUANZI_BRIDGE__={
    loadState:async()=>{
-    const data=await this.client.json<{ok?:boolean;state?:unknown;coins?:number;serverNow?:number;playerName?:string}>('/api/mobile/tuanzi-v2/state');
+    const data=await this.client.json<{ok?:boolean;state?:unknown;coins?:number;serverNow?:number;adClaims?:TuanziAdClaims;adEligible?:boolean;playerName?:string}>('/api/mobile/tuanzi-v2/state');
+    if(typeof data?.serverNow==='number'&&Number.isFinite(data.serverNow))this.serverClockOffset=data.serverNow-Date.now();
     return {...data,owner:this.client.profile?.code||'player'};
    },
    saveState:async(state:unknown)=>{
-    return await this.client.post<{ok?:boolean;coins?:number;serverNow?:number;unlockedImageIds?:string[]}>('/api/mobile/tuanzi-v2/sync',{state});
+    const data=await this.client.post<{ok?:boolean;coins?:number;serverNow?:number;adClaims?:TuanziAdClaims;unlockedImageIds?:string[]}>('/api/mobile/tuanzi-v2/sync',{state});
+    if(typeof data?.serverNow==='number'&&Number.isFinite(data.serverNow))this.serverClockOffset=data.serverNow-Date.now();
+    return data;
    },
    wallet:{
     read:async()=>{
-     const data=await this.client.json<{ok?:boolean;coins?:number}>('/api/mobile/tuanzi-v2/state');
-     return {ok:true,coins:data.coins,owner:this.client.profile?.code||'player'};
+     const data=await this.client.json<{ok?:boolean;coins?:number;serverNow?:number}>('/api/mobile/tuanzi-v2/state');
+     if(typeof data?.serverNow==='number'&&Number.isFinite(data.serverNow))this.serverClockOffset=data.serverNow-Date.now();
+     return {ok:true,coins:data.coins,serverNow:data.serverNow,owner:this.client.profile?.code||'player'};
     },
     apply:async(source:string,delta:number)=>{
      const data=await this.client.post<{ok?:boolean;coins?:number;delta?:number}>('/api/mobile/tuanzi-v2/wallet',{source,delta});
@@ -184,7 +199,24 @@ export class TuanziV2Controller{
     },
    },
    rewardedAd:{
-    watch:async()=>await this.hooks.watchRewardedAd(),
+    randomId:()=>this.platform.randomId(),
+    watch:async(_adUnitId:string,placementId:string)=>await this.hooks.watchRewardedAd(placementId),
+    challenge:async(placement:string,requestId:string,meta?:{cardUid?:string;baseCoins?:number})=>{
+     const reqId=requestId||this.platform.randomId();
+     const data=await this.client.post<{ok?:boolean;placement?:string;requestId?:string;rewardToken:string;expiresAt:number;adClaims?:TuanziAdClaims;serverNow?:number}>('/api/mobile/tuanzi-v2/ad/challenge',{placement,requestId:reqId,...(meta?.cardUid?{cardUid:meta.cardUid}:{})},5000);
+     if(typeof data?.serverNow==='number'&&Number.isFinite(data.serverNow))this.serverClockOffset=data.serverNow-Date.now();
+     return data;
+    },
+    redeem:async(payload:{placement:string;requestId:string;rewardToken:string;completed:boolean;baseCoins?:number;cardUid?:string})=>{
+     const data=await this.client.post<{ok?:boolean;placement?:string;redeemed?:boolean;extraCoins?:number;coins?:number;adClaims?:TuanziAdClaims;serverNow?:number}>('/api/mobile/tuanzi-v2/ad/redeem',payload);
+     if(typeof data?.serverNow==='number'&&Number.isFinite(data.serverNow))this.serverClockOffset=data.serverNow-Date.now();
+     if((data?.extraCoins??0)>0)void this.client.refresh().catch(()=>{});
+     this.hooks.onChange();
+     return data;
+    },
+    cancel:async(payload:{placement:string;requestId:string;rewardToken:string})=>{
+     return await this.client.post<{ok?:boolean;adClaims?:TuanziAdClaims;serverNow?:number}>('/api/mobile/tuanzi-v2/ad/cancel',payload);
+    },
    },
    host:{
     close:()=>this.close(),

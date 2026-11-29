@@ -6,10 +6,10 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createMobileService} from '../server/mobile-service.mjs';
 
-function fixture(t){
+function fixture(t,serviceOptions={}){
  let now=Date.parse('2026-11-28T10:00:00Z');
  const dir=mkdtempSync(join(tmpdir(),'tuanzi-v2-')),databasePath=join(dir,'mobile.sqlite');
- const make=()=>createMobileService({now:()=>now,randomInt:min=>min,databasePath});
+ const make=()=>createMobileService({now:()=>now,randomInt:min=>min,databasePath,...serviceOptions});
  let service=make();
  t.after(()=>{service.close();rmSync(dir,{recursive:true,force:true});});
  const owner=randomBytes(32).toString('hex');
@@ -17,7 +17,7 @@ function fixture(t){
  const okAs=(identity,url,body,method)=>{const r=callAs(identity,url,body,method);assert.ok([200,201].includes(r.status),JSON.stringify(r).slice(0,300));return r.data;};
  const call=(url,body,method)=>callAs(owner,url,body,method);
  const ok=(url,body,method)=>okAs(owner,url,body,method);
- return {owner,call,ok,callAs,okAs,newPlayer:()=>randomBytes(32).toString('hex'),restart:()=>{service.close();service=make();},advance:ms=>{now+=ms;}};
+ return {owner,call,ok,callAs,okAs,reqId:()=>randomBytes(16).toString('hex'),newPlayer:()=>randomBytes(32).toString('hex'),restart:()=>{service.close();service=make();},advance:ms=>{now+=ms;}};
 }
 
 test('Tuanzi 2.0 state persists across restarts and shares main-game collection wallet coins idempotently',t=>{
@@ -56,7 +56,10 @@ test('Tuanzi 2.0 state persists across restarts and shares main-game collection 
  assert.equal(saved.ok,true);
  f.restart();
  const reloaded=f.ok('/api/mobile/tuanzi-v2/state');
- assert.deepEqual(reloaded.state,{version:4,sceneOverride:'sunset-veranda',chinaCollected:['cn-hangzhou','cn-lhasa']});
+ assert.equal(reloaded.state.version,4);
+ assert.equal(reloaded.state.sceneOverride,'sunset-veranda');
+ assert.deepEqual(reloaded.state.chinaCollected,['cn-hangzhou','cn-lhasa']);
+ assert.equal(reloaded.state.adClaims.dayKey,'2026-11-28');
  assert.equal(reloaded.coins,init.coins+20);
 });
 
@@ -163,4 +166,83 @@ test('Tuanzi 2.0 endpoints emit authoritative serverNow and reject future clock 
  assert.equal(rollbackRes.status,409);
  assert.equal(rollbackRes.data.code,'TUANZI_CLOCK_ROLLBACK');
  assert.equal(rollbackRes.data.serverNow,advancedNow);
+});
+
+test('Tuanzi 2.0 rewarded ads enforce server challenge/redeem/cancel, Beijing daily caps, idempotency, and coin anti-tamper',t=>{
+ const f=fixture(t,{adEnabled:true});
+ const init=f.ok('/api/mobile/tuanzi-v2/state');
+ assert.equal(init.adClaims.dayKey,'2026-11-28');
+ assert.equal(init.adClaims.remaining.gachaFree,3);
+ assert.equal(init.adClaims.remaining.chinaWish,1);
+ const startCoins=init.coins;
+
+ // 1. Forged token on /ad/redeem is rejected with 403 AD_REQUIRED
+ const forged=f.call('/api/mobile/tuanzi-v2/ad/redeem',{placement:'gachaFree',requestId:f.reqId(),rewardToken:'deadbeef',completed:true});
+ assert.equal(forged.status,403);
+ assert.equal(forged.data.code,'AD_REQUIRED');
+
+ // 2. Early cancel marks challenge used=2 (un-redeemable) without consuming daily quota
+ const cancelReqId=f.reqId();
+ const chCancel=f.ok('/api/mobile/tuanzi-v2/ad/challenge',{placement:'chinaWish',requestId:cancelReqId});
+ const cancelled=f.ok('/api/mobile/tuanzi-v2/ad/cancel',{placement:'chinaWish',requestId:cancelReqId,rewardToken:chCancel.rewardToken});
+ assert.equal(cancelled.adClaims.remaining.chinaWish,1);
+ const redeemCancelled=f.call('/api/mobile/tuanzi-v2/ad/redeem',{placement:'chinaWish',requestId:cancelReqId,rewardToken:chCancel.rewardToken,completed:true});
+ assert.equal(redeemCancelled.status,403);
+ assert.equal(redeemCancelled.data.code,'AD_EXPIRED');
+
+ // 3. Completing chinaWish (daily limit 1) succeeds once, idempotent retry succeeds without double-count, 2nd attempt hits 409
+ const wishReq1=f.reqId();
+ const wishCh1=f.ok('/api/mobile/tuanzi-v2/ad/challenge',{placement:'chinaWish',requestId:wishReq1});
+ const wishRedeem1=f.ok('/api/mobile/tuanzi-v2/ad/redeem',{placement:'chinaWish',requestId:wishReq1,rewardToken:wishCh1.rewardToken,completed:true});
+ assert.equal(wishRedeem1.redeemed,true);
+ assert.equal(wishRedeem1.adClaims.counts.chinaWish,1);
+ assert.equal(wishRedeem1.adClaims.remaining.chinaWish,0);
+ // Idempotent network retry returns original success
+ const wishRetry=f.ok('/api/mobile/tuanzi-v2/ad/redeem',{placement:'chinaWish',requestId:wishReq1,rewardToken:wishCh1.rewardToken,completed:true});
+ assert.equal(wishRetry.redeemed,true);
+ assert.equal(wishRetry.adClaims.counts.chinaWish,1);
+ // Second distinct chinaWish challenge on the same Beijing day is blocked BEFORE ad playback
+ const wishBlocked=f.call('/api/mobile/tuanzi-v2/ad/challenge',{placement:'chinaWish',requestId:f.reqId()});
+ assert.equal(wishBlocked.status,409);
+ assert.equal(wishBlocked.data.code,'TUANZI_AD_DAILY_LIMIT');
+ assert.equal(wishBlocked.data.adClaims.remaining.chinaWish,0);
+
+ // 4. Tampering state.adClaims via /sync cannot reset server-enforced counts
+ const syncRes=f.ok('/api/mobile/tuanzi-v2/sync',{state:{version:4,now:init.serverNow,status:'home',postcards:[],adClaims:{dayKey:'2026-11-28',counts:{chinaWish:0}}}});
+ assert.equal(syncRes.adClaims.counts.chinaWish,1);
+ const afterState=f.ok('/api/mobile/tuanzi-v2/state');
+ assert.equal(afterState.state.adClaims.counts.chinaWish,1);
+ assert.equal(afterState.adClaims.remaining.chinaWish,0);
+
+ // 5. puzzleDouble awards bounded coins directly on server, blocks duplicate cardUid, and blocks raw /wallet ad coin minting
+ const fakeWallet=f.call('/api/mobile/tuanzi-v2/wallet',{source:'tuanzi:ad:double:fake:1',delta:100});
+ assert.equal(fakeWallet.status,403);
+ assert.equal(fakeWallet.data.code,'TUANZI_AD_REDEEM_REQUIRED');
+
+ const dblReq=f.reqId();
+ const dblCh=f.ok('/api/mobile/tuanzi-v2/ad/challenge',{placement:'puzzleDouble',requestId:dblReq,cardUid:'pc-hz-01'});
+ const dblRedeem=f.ok('/api/mobile/tuanzi-v2/ad/redeem',{placement:'puzzleDouble',requestId:dblReq,rewardToken:dblCh.rewardToken,completed:true,baseCoins:9999,cardUid:'pc-hz-01'});
+ assert.equal(dblRedeem.extraCoins,120,'server clamps double reward to safe upper bound');
+ assert.equal(dblRedeem.coins,startCoins+120);
+ assert.equal(dblRedeem.adClaims.counts.puzzleDouble,1);
+ // Idempotent retry does NOT award another +120 coins
+ const dblRetry=f.ok('/api/mobile/tuanzi-v2/ad/redeem',{placement:'puzzleDouble',requestId:dblReq,rewardToken:dblCh.rewardToken,completed:true,baseCoins:9999,cardUid:'pc-hz-01'});
+ assert.equal(dblRetry.coins,startCoins+120);
+ // Trying to double-claim the exact same postcard cardUid again is blocked with 409 TUANZI_AD_ALREADY_CLAIMED
+ const dupCard=f.call('/api/mobile/tuanzi-v2/ad/challenge',{placement:'puzzleDouble',requestId:f.reqId(),cardUid:'pc-hz-01'});
+ assert.equal(dupCard.status,409);
+ assert.equal(dupCard.data.code,'TUANZI_AD_ALREADY_CLAIMED');
+
+ // 6. Crossing Beijing midnight (2026-11-28 18:00+08 -> +8h -> 2026-11-29 02:00+08) resets daily quotas cleanly
+ f.advance(8*3600*1000);
+ const nextDay=f.ok('/api/mobile/tuanzi-v2/state');
+ assert.equal(nextDay.adClaims.dayKey,'2026-11-29');
+ assert.equal(nextDay.adClaims.remaining.chinaWish,1);
+ assert.equal(nextDay.adClaims.remaining.puzzleDouble,3);
+
+ // 7. Web profile (ads disabled) rejects ad challenge cleanly with 503 ADS_UNAVAILABLE
+ const webF=fixture(t,{runtimeProfile:'web'});
+ const webCh=webF.call('/api/mobile/tuanzi-v2/ad/challenge',{placement:'gachaFree',requestId:webF.reqId()});
+ assert.equal(webCh.status,503);
+ assert.equal(webCh.data.code,'ADS_UNAVAILABLE');
 });

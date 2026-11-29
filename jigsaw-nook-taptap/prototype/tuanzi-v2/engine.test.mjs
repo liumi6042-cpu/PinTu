@@ -32,6 +32,7 @@ import {
   setSceneOverride,
   simulateTo,
   spinGacha,
+  syncServerAdClaims,
   syncWalletCoins,
   togglePantrySlot,
 } from './engine.js';
@@ -357,4 +358,13 @@ test('real-time clock initialization, monotonic advanceRealClock, trip countdown
   const claimed = claimSill(homeRes.state).state;
   const nextMs = getNextSillMs(claimed, claimed.now + 30 * 60 * 1000);
   assert.equal(nextMs, 2.5 * HOUR);
+
+  // Authoritative server adClaims overwrite tampered local counts cleanly
+  const synced = syncServerAdClaims(claimed, { dayKey: beijingDayKey(claimed.now), counts: { gachaFree: 3, chinaWish: 1 } });
+  assert.equal(getAdRemaining(synced, 'gachaFree'), 0);
+  assert.equal(getAdRemaining(synced, 'chinaWish'), 0);
+  assert.equal(getAdRemaining(synced, 'tripRush'), 2);
+  const forcedTicket = claimAdGachaTicket(synced, { skipCapCheck: true });
+  assert.equal(forcedTicket.ok, true);
+  assert.equal(forcedTicket.state.tickets, synced.tickets + 1);
 });

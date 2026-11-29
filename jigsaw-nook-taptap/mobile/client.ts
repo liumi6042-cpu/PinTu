@@ -128,7 +128,7 @@ export class GameClient{
   if(expired){this.expire();throw Object.assign(Error('玩家连接已过期，请重新连接'),{status:401,code:'IDENTITY_REQUIRED'});}
   this.applyProfile(reply.data);return reply;
  }
- async json<T>(path:string,method='GET',body?:unknown,headers:Record<string,string>={},timeout?:number):Promise<T>{const reply=await this.request(path,method,body,headers,timeout);if(reply.status<200||reply.status>=300)throw Object.assign(Error(typeof reply.data?.error==='string'?reply.data.error:'暂时无法完成，请重试'),{status:reply.status,code:reply.data?.code,profile:reply.data?.profile,compatUrl:reply.data?.compatUrl,serverNow:reply.data?.serverNow});return reply.data as T;}
+ async json<T>(path:string,method='GET',body?:unknown,headers:Record<string,string>={},timeout?:number):Promise<T>{const reply=await this.request(path,method,body,headers,timeout);if(reply.status<200||reply.status>=300)throw Object.assign(Error(typeof reply.data?.error==='string'?reply.data.error:'暂时无法完成，请重试'),{status:reply.status,code:reply.data?.code,profile:reply.data?.profile,compatUrl:reply.data?.compatUrl,serverNow:reply.data?.serverNow,adClaims:reply.data?.adClaims});return reply.data as T;}
  post<T>(path:string,body:unknown,timeout?:number){return this.json<T>(path,'POST',body,{'Content-Type':'application/json'},timeout);}
  playerCard(code:string,room?:string){return this.json<PlayerCard>('/api/mobile/players/'+encodeURIComponent(code)+'/card'+(room?'?room='+encodeURIComponent(room):''));}
  acceptOfflineProfile(profile:MobileProfile){this.applyProfile(profile);}

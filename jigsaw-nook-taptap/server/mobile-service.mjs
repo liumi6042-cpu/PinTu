@@ -57,6 +57,9 @@ const TUANZI_V2_BY_ID=new Map(TUANZI_V2_POSTCARD_LIST.map(card=>[card.id,card]))
 const TUANZI_V2_BY_CARD=new Map(TUANZI_V2_POSTCARD_LIST.map(card=>[card.cardId,card]));
 const TUANZI_POSTCARD_LOCKED_TEXT='这张图需通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁';
 const TUANZI_CLOCK_SKEW_MS=2*60*1000;
+const TUANZI_V2_AD_LIMITS=Object.freeze({gachaFree:3,puzzleDouble:3,tripRush:2,chinaWish:1,puzzleHint:3,sillDouble:2});
+const TUANZI_V2_AD_MAX_DOUBLE_COINS=120;
+const tuanziBeijingDay=now=>new Date(now+8*3600000).toISOString().slice(0,10);
 
 /** All state changes execute without await inside one SQLite IMMEDIATE transaction.
  * The gateway passes its verified opaque identity directly; clients cannot select it.
@@ -141,7 +144,35 @@ export function createMobileService(options={}){
  CREATE TABLE IF NOT EXISTS mobile_chat(id INTEGER PRIMARY KEY AUTOINCREMENT,room_id TEXT NOT NULL,owner TEXT NOT NULL,request_id TEXT NOT NULL,data TEXT NOT NULL,sent_at INTEGER NOT NULL,UNIQUE(room_id,owner,request_id));
  CREATE TABLE IF NOT EXISTS mobile_cursors(room_id TEXT NOT NULL,player_id TEXT NOT NULL,client_id TEXT NOT NULL,seq INTEGER NOT NULL,data TEXT NOT NULL,updated_at INTEGER NOT NULL,PRIMARY KEY(room_id,player_id));
  CREATE TABLE IF NOT EXISTS mobile_tuanzi_v2_state(owner TEXT PRIMARY KEY,data TEXT NOT NULL,updated_at INTEGER NOT NULL);
- CREATE TABLE IF NOT EXISTS mobile_tuanzi_v2_unlocked(owner TEXT NOT NULL,card_id TEXT NOT NULL,unlocked_at INTEGER NOT NULL,PRIMARY KEY(owner,card_id));`);
+ CREATE TABLE IF NOT EXISTS mobile_tuanzi_v2_unlocked(owner TEXT NOT NULL,card_id TEXT NOT NULL,unlocked_at INTEGER NOT NULL,PRIMARY KEY(owner,card_id));
+ CREATE TABLE IF NOT EXISTS mobile_tuanzi_v2_ad_claims(owner TEXT NOT NULL,day_key TEXT NOT NULL,placement TEXT NOT NULL,request_id TEXT NOT NULL,card_uid TEXT NOT NULL DEFAULT '',meta TEXT NOT NULL DEFAULT '{}',claimed_at INTEGER NOT NULL,PRIMARY KEY(owner,day_key,placement,request_id));
+ CREATE INDEX IF NOT EXISTS mobile_tuanzi_v2_ad_claims_day ON mobile_tuanzi_v2_ad_claims(owner,day_key,placement);
+ CREATE INDEX IF NOT EXISTS mobile_tuanzi_v2_ad_claims_card ON mobile_tuanzi_v2_ad_claims(owner,placement,card_uid);`);
+ const tuanziAdSummary=(owner,now)=>{
+  const dayKey=tuanziBeijingDay(now);
+  const rows=db.prepare('SELECT placement,COUNT(*) AS used FROM mobile_tuanzi_v2_ad_claims WHERE owner=? AND day_key=? GROUP BY placement').all(owner,dayKey);
+  const counts={},remaining={};
+  for(const [placement,limit]of Object.entries(TUANZI_V2_AD_LIMITS)){counts[placement]=0;remaining[placement]=limit;}
+  for(const row of rows){
+   if(Object.prototype.hasOwnProperty.call(TUANZI_V2_AD_LIMITS,row.placement)){
+    const used=Number(row.used)||0;
+    counts[row.placement]=used;
+    remaining[row.placement]=Math.max(0,TUANZI_V2_AD_LIMITS[row.placement]-used);
+   }
+  }
+  return {dayKey,counts,remaining,limits:TUANZI_V2_AD_LIMITS};
+ };
+ const normalizeTuanziCardUid=value=>typeof value==='string'&&value.trim().length>0&&value.trim().length<=120&&/^[a-zA-Z0-9:_.-]+$/.test(value.trim())?value.trim():'';
+ const assertTuanziAdAllowed=(owner,placement,cardUid,now)=>{
+  if(typeof placement!=='string'||!Object.prototype.hasOwnProperty.call(TUANZI_V2_AD_LIMITS,placement))fail(400,'TUANZI_AD_INVALID_PLACEMENT','广告点位无效');
+  const adClaims=tuanziAdSummary(owner,now);
+  if((adClaims.remaining[placement]??0)<=0)fail(409,'TUANZI_AD_DAILY_LIMIT','今日该点位激励视频次数已达上限，明天再来吧',{adClaims,serverNow:now});
+  if(placement==='puzzleDouble'&&cardUid){
+   const dup=db.prepare("SELECT 1 FROM mobile_tuanzi_v2_ad_claims WHERE owner=? AND placement='puzzleDouble' AND card_uid=? LIMIT 1").get(owner,cardUid);
+   if(dup)fail(409,'TUANZI_AD_ALREADY_CLAIMED','这张明信片的双倍邮戳已经领过啦',{adClaims,serverNow:now});
+  }
+  return adClaims;
+ };
  const syncTuanziUnlocked=(owner,state,now)=>{
   if(!state||typeof state!=='object')return;
   const ids=new Set();
@@ -846,15 +877,19 @@ export function createMobileService(options={}){
   const dropReceipt={store:roomActionReceipt,restore:stored=>({...snapshotView(room,now,since,p.id),profile:profileView(p,now),...(stored.mobileContribution?{mobileContribution:stored.mobileContribution}:{})})};
   return input.type==='drop'&&requestKey(input.requestId)&&(!request[diagnosticTransport]||room.diagnostic!==true)?replay(p,'room-action:'+room.id,input,now,act,dropReceipt):act();
  }
- /** 团子去旅行 2.0: shared main-game coin wallet + cloud state persistence + authoritative server clock guard. */
+ /** 团子去旅行 2.0: shared main-game coin wallet + cloud state persistence + authoritative server clock & rewarded ad guard. */
  function tuanziV2Route(request,p,input,path,now){
   const method=request.method;
   if(path==='/api/mobile/tuanzi-v2/state'&&method==='GET'){
    const row=db.prepare('SELECT data,updated_at FROM mobile_tuanzi_v2_state WHERE owner=?').get(p.id);
+   const adClaims=tuanziAdSummary(p.id,now);
    let state=null;
    if(row?.data){try{state=JSON.parse(row.data);}catch{state=null;}}
-   if(state)syncTuanziUnlocked(p.id,state,row?.updated_at??now);
-   return {ok:true,state,updatedAt:row?.updated_at??null,serverNow:now,clockMode:'server',coins:collection.coinsOf(p.id),unlockedImageIds:tuanziUnlockedCards(p.id).map(c=>c.id),playerName:p.name,adEligible:adsEnabled,profile:profileView(p,now)};
+   if(state){
+    syncTuanziUnlocked(p.id,state,row?.updated_at??now);
+    state={...state,adClaims:{dayKey:adClaims.dayKey,counts:{...adClaims.counts}}};
+   }
+   return {ok:true,state,updatedAt:row?.updated_at??null,serverNow:now,clockMode:'server',coins:collection.coinsOf(p.id),unlockedImageIds:tuanziUnlockedCards(p.id).map(c=>c.id),adClaims,playerName:p.name,adEligible:adsEnabled,profile:profileView(p,now)};
   }
   if(method!=='POST')fail(405,'METHOD_NOT_ALLOWED','请求方式无效');
   if(path==='/api/mobile/tuanzi-v2/sync'){
@@ -869,22 +904,59 @@ export function createMobileService(options={}){
      if(prevNow!==null&&clientNow<prevNow-TUANZI_CLOCK_SKEW_MS)fail(409,'TUANZI_CLOCK_ROLLBACK','检测到时间回拨，已按服务器权威时间校准',{serverNow:now});
     }
    }
-   const encoded=JSON.stringify(input.state);
+   const adClaims=tuanziAdSummary(p.id,now);
+   const persisted={...input.state,adClaims:{dayKey:adClaims.dayKey,counts:{...adClaims.counts}}};
+   const encoded=JSON.stringify(persisted);
    if(encoded.length>262144)fail(413,'TUANZI_V2_STATE_TOO_LARGE','存档体积过大');
    db.prepare('INSERT INTO mobile_tuanzi_v2_state(owner,data,updated_at) VALUES(?,?,?) ON CONFLICT(owner) DO UPDATE SET data=excluded.data,updated_at=excluded.updated_at').run(p.id,encoded,now);
-   syncTuanziUnlocked(p.id,input.state,now);
-   return {ok:true,coins:collection.coinsOf(p.id),unlockedImageIds:tuanziUnlockedCards(p.id).map(c=>c.id),updatedAt:now,serverNow:now,profile:profileView(p,now)};
+   syncTuanziUnlocked(p.id,persisted,now);
+   return {ok:true,coins:collection.coinsOf(p.id),unlockedImageIds:tuanziUnlockedCards(p.id).map(c=>c.id),adClaims,updatedAt:now,serverNow:now,profile:profileView(p,now)};
   }
   if(path==='/api/mobile/tuanzi-v2/wallet'){
    const rawSource=typeof input?.source==='string'?input.source.trim():'';
    const delta=Number(input?.delta);
    if(!rawSource||rawSource.length>200||!/^[a-zA-Z0-9:_./-]+$/.test(rawSource))fail(400,'TUANZI_V2_SOURCE_INVALID','账本来源标识无效');
+   if(rawSource.startsWith('tuanzi:ad:')||rawSource.startsWith('ad:'))fail(403,'TUANZI_AD_REDEEM_REQUIRED','激励广告奖励需通过服务端验票接口发放');
    if(!Number.isSafeInteger(delta)||delta===0||Math.abs(delta)>500)fail(400,'TUANZI_V2_DELTA_INVALID','金币变动数值无效');
    const ledgerKey='tuanzi-v2:'+rawSource;
    let applied=0;
    if(delta>0)applied=collection.awardCoins(p.id,ledgerKey,delta,now);
    else applied=-collection.spendCoins(p.id,ledgerKey,Math.abs(delta),now);
    return {ok:true,coins:collection.coinsOf(p.id),delta,applied,profile:profileView(p,now)};
+  }
+  if(path==='/api/mobile/tuanzi-v2/ad/challenge'){
+   const placement=input?.placement;
+   const cardUid=normalizeTuanziCardUid(input?.cardUid??input?.meta?.cardUid);
+   const adClaims=assertTuanziAdAllowed(p.id,placement,cardUid,now);
+   const issued=challenge(p,{kind:placement,requestId:input?.requestId,context:'tuanzi-v2-ad:'+placement},now);
+   return {ok:true,placement,requestId:input.requestId,...issued,adClaims,serverNow:now};
+  }
+  if(path==='/api/mobile/tuanzi-v2/ad/redeem'){
+   const placement=input?.placement;
+   if(typeof placement!=='string'||!Object.prototype.hasOwnProperty.call(TUANZI_V2_AD_LIMITS,placement))fail(400,'TUANZI_AD_INVALID_PLACEMENT','广告点位无效');
+   return replay(p,'tuanzi-v2-ad:'+placement,input,now,()=>{
+    if(!adsEnabled)fail(503,'ADS_UNAVAILABLE','当前平台未开放广告');
+    const cardUid=normalizeTuanziCardUid(input?.cardUid);
+    assertTuanziAdAllowed(p.id,placement,cardUid,now);
+    consumeChallenge(p,{...input,kind:placement},'tuanzi-v2-ad:'+placement,'',now);
+    const dayKey=tuanziBeijingDay(now);
+    const extraCoins=placement==='puzzleDouble'?Math.min(TUANZI_V2_AD_MAX_DOUBLE_COINS,Math.max(30,Math.trunc(Number(input?.baseCoins)||30))):0;
+    const meta=JSON.stringify({...(cardUid?{cardUid}:{}),...(extraCoins?{extraCoins}:{})});
+    db.prepare('INSERT INTO mobile_tuanzi_v2_ad_claims(owner,day_key,placement,request_id,card_uid,meta,claimed_at) VALUES(?,?,?,?,?,?,?)').run(p.id,dayKey,placement,input.requestId,cardUid,meta,now);
+    let coinsAwarded=0;
+    if(extraCoins>0)coinsAwarded=collection.awardCoins(p.id,'tuanzi-v2:ad:double:'+input.requestId,extraCoins,now);
+    const adClaims=tuanziAdSummary(p.id,now);
+    events.record(p.id,'tuanzi-v2-ad-redeem',null,{placement,extraCoins:coinsAwarded,...(cardUid?{cardUid}:{})},now);
+    return {ok:true,placement,redeemed:true,extraCoins:coinsAwarded,coins:collection.coinsOf(p.id),adClaims,serverNow:now,profile:profileView(p,now)};
+   });
+  }
+  if(path==='/api/mobile/tuanzi-v2/ad/cancel'){
+   const placement=input?.placement;
+   if(typeof placement!=='string'||!Object.prototype.hasOwnProperty.call(TUANZI_V2_AD_LIMITS,placement)||!requestKey(input?.requestId)||typeof input?.rewardToken!=='string')fail(400,'TUANZI_AD_INVALID_CANCEL','广告取消请求无效');
+   const row=db.prepare('SELECT * FROM mobile_ad_challenges WHERE token=? AND owner=? AND context=? AND kind=? AND request_id=?').get(input.rewardToken,p.id,'tuanzi-v2-ad:'+placement,placement,input.requestId);
+   if(!row)fail(403,'AD_REQUIRED','广告请求不属于当前身份');
+   if(row.used===0)db.prepare('UPDATE mobile_ad_challenges SET used=2 WHERE token=? AND used=0').run(row.token);
+   return {ok:true,adClaims:tuanziAdSummary(p.id,now),serverNow:now};
   }
   fail(404,'NOT_FOUND','接口不存在');
  }
@@ -973,7 +1045,7 @@ export function createMobileService(options={}){
     const actionResult=transport?(transport.disconnect?diagnosticActions.disconnect(transport.context,transport.connectionId,execute):diagnosticActions.write(transport.context,transport.input,transport.connectionId,execute)):null;
     const data=actionResult?actionResult.data:route(request,p,input,url,now);if(data?.room?.puzzle)requireArtworkClient(data.room,request);saveProfile(p);db.exec('COMMIT');commitEpoch++;if(requestEnergyEmpty)events.record(...requestEnergyEmpty);for(const [roomId,kind]of requestRoomChanges){if(kind.room)roomVersions.set(roomId,(roomVersions.get(roomId)??0)+1);for(const listener of roomListeners)listener(roomId,kind);}if(data?.diagnostic===true||transport){if(transport?.context.room.diagnostic===true)data.diagnostic=true;data.diagnosticTiming={serverMs:Math.max(0,performance.now()-handlingAt)};}return {status:actionResult?.status??(request.method==='POST'&&url.pathname==='/api/rooms'?201:200),data};}
    catch(error){db.exec('ROLLBACK');dropReadCaches();if(requestEnergyEmpty)events.record(...requestEnergyEmpty);for(const [roomId,state]of requestCursorUndo)cursorRooms.set(roomId,state);throw error;}
-  }catch(error){return {status:error.status??500,data:{error:error.status?error.message:'独立拼图服务暂时不可用',code:error.code??(error.status?'ROOM_ERROR':'INTERNAL_ERROR'),...(error.profile?{profile:error.profile}:{}),...(error.freeRemaining?{freeRemaining:error.freeRemaining}:{}),...(error.ownedRooms?{ownedRooms:error.ownedRooms}:{}),...(error.requiredLevel?{requiredLevel:error.requiredLevel}:{}),...(error.phrases?{phrases:error.phrases}:{}),...(typeof error.serverNow==='number'?{serverNow:error.serverNow}:{})}};}
+  }catch(error){return {status:error.status??500,data:{error:error.status?error.message:'独立拼图服务暂时不可用',code:error.code??(error.status?'ROOM_ERROR':'INTERNAL_ERROR'),...(error.profile?{profile:error.profile}:{}),...(error.freeRemaining?{freeRemaining:error.freeRemaining}:{}),...(error.ownedRooms?{ownedRooms:error.ownedRooms}:{}),...(error.requiredLevel?{requiredLevel:error.requiredLevel}:{}),...(error.phrases?{phrases:error.phrases}:{}),...(typeof error.serverNow==='number'?{serverNow:error.serverNow}:{}),...(error.adClaims?{adClaims:error.adClaims}:{})}};}
   finally{requestRelease=undefined;requestEnergyEmpty=null;requestProfileData=null;requestRoomChanges=null;requestCursorUndo=null;requestInviteBonuses=null;}
  }
  return {handle,bindTapTap,realtime,capabilities,contentStatus(){const selected=managedContent?.read()??null;return {contentReleaseId:selected?.releaseId??null};},startDaily(){dailyContent?.start();},pruneRequests,close(){clearTimeout(requestPruneStart);clearInterval(requestPruneTimer);clearTimeout(requestPruneStep);clearInterval(cursorTimer);clearInterval(cheerTimer);cheerRooms.clear();cheerRates.clear();flushCursors();tapPreview.clear();roomListeners.clear();dailyContent?.close();db.close();},mode:'mobile-v3-isolated'};

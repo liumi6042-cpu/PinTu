@@ -794,9 +794,25 @@ export function getAdRemaining(state, placementId) {
   return Math.max(0, cfg.dailyLimit - used);
 }
 
+/** 将服务端返回的权威广告每日次数同步到本地状态，防止本地缓存被改写导致剩余次数错乱 */
+export function syncServerAdClaims(prevState, serverAdClaims) {
+  if (!prevState || !serverAdClaims || typeof serverAdClaims.dayKey !== 'string' || !serverAdClaims.counts || typeof serverAdClaims.counts !== 'object') {
+    return prevState;
+  }
+  const counts = {};
+  for (const key of Object.keys(AD_PLACEMENTS)) {
+    const val = Number(serverAdClaims.counts[key]);
+    counts[key] = Number.isFinite(val) && val > 0 ? Math.trunc(val) : 0;
+  }
+  return {
+    ...prevState,
+    adClaims: { dayKey: serverAdClaims.dayKey, counts },
+  };
+}
+
 /** 广告位 1（P0）：摇奖匣看视频免费领 1 张旅途副券 */
-export function claimAdGachaTicket(prevState) {
-  if (getAdRemaining(prevState, 'gachaFree') <= 0) {
+export function claimAdGachaTicket(prevState, opts = {}) {
+  if (!opts.skipCapCheck && getAdRemaining(prevState, 'gachaFree') <= 0) {
     return { state: prevState, ok: false, reason: '今日免费副券已领完，明天再来帮奶奶擦亮摇奖匣吧' };
   }
   const state = structuredClone(prevState);
@@ -809,14 +825,16 @@ export function claimAdGachaTicket(prevState) {
 }
 
 /** 广告位 2（P0）：明信片拼图结算双倍邮戳奖励（金币翻倍 + 额外 1 副券） */
-export function claimAdPuzzleDouble(prevState, uid, baseCoins = 30) {
-  if (getAdRemaining(prevState, 'puzzleDouble') <= 0) {
+export function claimAdPuzzleDouble(prevState, uid, baseCoins = 30, opts = {}) {
+  if (!opts.skipCapCheck && getAdRemaining(prevState, 'puzzleDouble') <= 0) {
     return { state: prevState, ok: false, reason: '今日双倍邮戳次数已用完' };
   }
   const state = structuredClone(prevState);
   const claims = ensureAdClaims(state);
   claims.counts.puzzleDouble = (claims.counts.puzzleDouble || 0) + 1;
-  const extraCoins = Math.max(30, Number(baseCoins) || 30);
+  const extraCoins = typeof opts.serverCoins === 'number' && opts.serverCoins > 0
+    ? Math.trunc(opts.serverCoins)
+    : Math.max(30, Number(baseCoins) || 30);
   state.coins += extraCoins;
   state.tickets = (state.tickets || 0) + 1;
   state.walletTxSeq = (state.walletTxSeq || 0) + 1;
@@ -833,11 +851,11 @@ export function claimAdPuzzleDouble(prevState, uid, baseCoins = 30) {
 }
 
 /** 广告位 3（P1）：咕咕加急飞鸽传书，立刻带回在途明信片并提前回家 */
-export function claimAdTripRush(prevState) {
+export function claimAdTripRush(prevState, opts = {}) {
   if (prevState.status !== 'away' || !prevState.trip) {
     return { state: prevState, ok: false, reason: '团子正在小窝里，出发旅行后才需要咕咕加急哦' };
   }
-  if (getAdRemaining(prevState, 'tripRush') <= 0) {
+  if (!opts.skipCapCheck && getAdRemaining(prevState, 'tripRush') <= 0) {
     return { state: prevState, ok: false, reason: '咕咕局长今天已经飞了两趟加急件，休息一下明天再来吧' };
   }
   const state = structuredClone(prevState);
@@ -853,11 +871,11 @@ export function claimAdTripRush(prevState) {
 }
 
 /** 广告位 4（P1）：《华夏行记》顺风定向签，锁定下一趟必去的中国城市 */
-export function claimAdChinaWish(prevState, cardId) {
+export function claimAdChinaWish(prevState, cardId, opts = {}) {
   if (!POSTCARD_POOL[cardId]?.isChina) {
     return { state: prevState, ok: false, reason: '请选择一座中国城市求签' };
   }
-  if (getAdRemaining(prevState, 'chinaWish') <= 0) {
+  if (!opts.skipCapCheck && getAdRemaining(prevState, 'chinaWish') <= 0) {
     return { state: prevState, ok: false, reason: '今日顺风定向签已求过，明日可再求一张' };
   }
   const state = structuredClone(prevState);
@@ -871,8 +889,8 @@ export function claimAdChinaWish(prevState, cardId) {
 }
 
 /** 广告位 5A（P2）：独立拼图台看视频自动拼好 2 块 */
-export function claimAdPuzzleHint(prevState) {
-  if (getAdRemaining(prevState, 'puzzleHint') <= 0) {
+export function claimAdPuzzleHint(prevState, opts = {}) {
+  if (!opts.skipCapCheck && getAdRemaining(prevState, 'puzzleHint') <= 0) {
     return { state: prevState, ok: false, reason: '今日广告拼图提示已用完' };
   }
   const state = structuredClone(prevState);
@@ -882,10 +900,10 @@ export function claimAdPuzzleHint(prevState) {
 }
 
 /** 广告位 5B（P2）：窗台晒好的小鱼干零食看视频直接双倍收获 */
-export function claimAdSillDouble(prevState) {
+export function claimAdSillDouble(prevState, opts = {}) {
   const portions = getSillPortions(prevState);
   if (portions <= 0) return { state: prevState, ok: false, reason: '窗台还没有晒好小鱼干' };
-  if (getAdRemaining(prevState, 'sillDouble') <= 0) {
+  if (!opts.skipCapCheck && getAdRemaining(prevState, 'sillDouble') <= 0) {
     return { state: prevState, ok: false, reason: '今日双倍晒鱼干次数已用完' };
   }
   const state = structuredClone(prevState);

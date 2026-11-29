@@ -6,9 +6,9 @@ import {
 import {
   advanceRealClock, buyItem, claimAdChinaWish, claimAdGachaTicket, claimAdPuzzleDouble, claimAdPuzzleHint,
   claimAdSillDouble, claimAdTripRush, claimReunionGift, claimSill, clearDust, completePostcard, createInitialState,
-  equipDecor, feedSnack, getAdRemaining, getChinaCollectionStats, getDerivedView, getNextSillMs, getTripCountdown,
-  packBag, replyLetter, sendOffNow, setSceneOverride, setTreatDish, simulateTo, spinGacha, syncWalletCoins,
-  togglePantrySlot,
+  equipDecor, feedSnack, getAdRemaining, getChinaCollectionStats, getDerivedView, getNextSillMs, getSillPortions, getTripCountdown,
+  packBag, replyLetter, sendOffNow, setSceneOverride, setTreatDish, simulateTo, spinGacha, syncServerAdClaims,
+  syncWalletCoins, togglePantrySlot,
 } from './engine.js';
 import { NookAtmosphere } from './particles.js';
 import { sound } from './audio.js';
@@ -56,6 +56,10 @@ function getLiveNow() {
 
 function handleCloudSyncResult(res) {
   if (typeof res?.serverNow === 'number') calibrateServerClock(res.serverNow);
+  if (res?.adClaims) {
+    state = syncServerAdClaims(state, res.adClaims);
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+  }
 }
 
 function handleCloudSyncError(err) {
@@ -192,6 +196,9 @@ async function hydrateFromHostCloud() {
       needsSync = true;
     }
 
+    if (remote?.adClaims) {
+      state = syncServerAdClaims(state, remote.adClaims);
+    }
     if (typeof remote?.coins === 'number') {
       walletMeta = { linked: true, owner: remote.owner || 'host', linkedMainProfile: true };
       state = syncWalletCoins(state, remote.coins);
@@ -346,24 +353,48 @@ function setScreen(next) {
   renderAll();
 }
 
-/** 统一激励视频桥接：宿主已接 TapTap/微信 tap-rewarded.ts 时直调真广告，原型预览时展示可交互模拟播放器 */
-async function watchRewardedAd(placementId, customDesc = null) {
-  const cfg = AD_PLACEMENTS[placementId];
-  if (!cfg) return Promise.resolve({ completed: false });
-  if (getAdRemaining(state, placementId) <= 0) {
-    showToast('今日该点位激励视频次数已达上限，明天再来吧');
-    return Promise.resolve({ completed: false });
-  }
-  if (window.jigsawRewardedAd?.watch) {
-    const hostOutcome = await Promise.resolve(window.jigsawRewardedAd.watch(cfg.adUnitId, placementId)).catch(() => 'unavailable');
-    if (hostOutcome === 'completed' || hostOutcome === true) return { completed: true };
-    if (hostOutcome === 'closed' || hostOutcome === 'failed') {
-      showToast(hostOutcome === 'closed' ? '提前关闭视频，未发放奖励' : '广告暂时无法播放，请稍后重试');
-      return { completed: false };
-    }
-    // When host returns 'unavailable' in local browser preview, fall through to in-game ad preview modal.
-  }
+const AD_PENDING_PREFIX = 'jigsaw:tuanzi-v2-ad-pending:v1:';
+let adFlowBusy = false;
 
+function isLocalPreviewHost() {
+  const h = String(location.hostname || '').toLowerCase();
+  return h === '127.0.0.1' || h === 'localhost' || h === '::1';
+}
+
+function createAdRequestId() {
+  if (hostBridge?.rewardedAd?.randomId) {
+    try {
+      const id = hostBridge.rewardedAd.randomId();
+      if (typeof id === 'string' && /^[a-f0-9]{32}$/.test(id)) return id;
+    } catch {}
+  }
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const buf = new Uint8Array(16);
+    crypto.getRandomValues(buf);
+    return Array.from(buf, b => b.toString(16).padStart(2, '0')).join('');
+  }
+  let hex = '';
+  for (let i = 0; i < 32; i++) hex += Math.floor(Math.random() * 16).toString(16);
+  return hex;
+}
+
+function readPendingAdReceipt(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writePendingAdReceipt(key, value) {
+  try {
+    if (value) localStorage.setItem(key, JSON.stringify(value));
+    else localStorage.removeItem(key);
+  } catch {}
+}
+
+function runSimulatedAdPlayer(cfg, customDesc = null, serverVerified = false) {
   return new Promise((resolve) => {
     const modal = $('ad-sim-modal');
     modal.classList.remove('hidden');
@@ -373,13 +404,13 @@ async function watchRewardedAd(placementId, customDesc = null) {
 
     modal.innerHTML = `
       <div class="ad-sim-box">
-        <div class="ad-sim-badge">▶ 激励视频预览 · TapTap / 微信位 ${cfg.adUnitId}</div>
+        <div class="ad-sim-badge">▶ ${serverVerified ? '服务端验票激励预览' : '激励视频预览'} · TapTap / 微信位 ${cfg.adUnitId}</div>
         <h3>${cfg.title}</h3>
         <div class="ad-sim-reward">${rewardText}</div>
         <div class="ad-sim-screen">
           <div class="ad-sim-timer" id="ad-sim-timer">${left}s</div>
           <div class="ad-sim-bar"><div class="ad-sim-fill" id="ad-sim-fill" style="width:8%;"></div></div>
-          <div class="ad-sim-meta" id="ad-sim-meta">正在播放绘本治愈赞助短片，完播即可领奖（正式包自动接 tap-rewarded.ts）</div>
+          <div class="ad-sim-meta" id="ad-sim-meta">${serverVerified ? '已领服务端一次性挑战票据，完播后自动服务端核销发奖' : '正在播放绘本治愈赞助短片，完播即可领奖（正式包自动接 tap-rewarded.ts）'}</div>
         </div>
         <div class="ad-sim-actions">
           <button class="craft-btn ad-sim-btn" id="ad-sim-close">提前关闭（无奖励）</button>
@@ -394,7 +425,7 @@ async function watchRewardedAd(placementId, customDesc = null) {
       clearInterval(iv);
       modal.classList.add('hidden');
       modal.innerHTML = '';
-      resolve({ completed });
+      resolve(completed);
     };
 
     const claimBtn = $('ad-sim-claim');
@@ -412,7 +443,7 @@ async function watchRewardedAd(placementId, customDesc = null) {
       } else {
         clearInterval(iv);
         if (timerEl) timerEl.textContent = '已完播 ✓';
-        if (metaEl) metaEl.textContent = '完播校验已通过（isEnded: true），点击立即领奖！';
+        if (metaEl) metaEl.textContent = serverVerified ? '完播校验通过，点击立即向服务端核销领奖！' : '完播校验已通过（isEnded: true），点击立即领奖！';
         if (claimBtn) {
           claimBtn.disabled = false;
           claimBtn.textContent = '领取奖励';
@@ -426,6 +457,138 @@ async function watchRewardedAd(placementId, customDesc = null) {
     });
     claimBtn?.addEventListener('click', () => finish(true));
   });
+}
+
+function finalizeAdState(nextState, ad) {
+  let out = nextState;
+  if (ad?.adClaims) out = syncServerAdClaims(out, ad.adClaims);
+  if (typeof ad?.coins === 'number') out = syncWalletCoins(out, ad.coins);
+  return out;
+}
+
+/** 统一激励视频桥接：主游戏宿主下强制走服务端 challenge -> 播放 -> redeem/cancel 每日上限防刷校验 */
+async function watchRewardedAd(placementId, customDesc = null, extra = {}) {
+  const cfg = AD_PLACEMENTS[placementId];
+  if (!cfg) return { completed: false };
+  if (adFlowBusy) {
+    showToast('激励视频处理中，请稍候');
+    return { completed: false };
+  }
+  if (getAdRemaining(state, placementId) <= 0) {
+    showToast('今日该点位激励视频次数已达上限，明天再来吧');
+    return { completed: false };
+  }
+
+  adFlowBusy = true;
+  try {
+    const serverAd = hostBridge?.rewardedAd?.challenge && hostBridge?.rewardedAd?.redeem ? hostBridge.rewardedAd : null;
+    if (serverAd) {
+      const pendingKey = `${AD_PENDING_PREFIX}${walletMeta.owner || 'player'}:${placementId}:${extra.cardUid || 'any'}`;
+      let pending = readPendingAdReceipt(pendingKey);
+      if (!pending || !pending.completed || !pending.rewardToken || !pending.requestId || pending.placement !== placementId) {
+        const requestId = createAdRequestId();
+        let ch;
+        try {
+          ch = await serverAd.challenge(placementId, requestId, extra);
+        } catch (err) {
+          if (typeof err?.serverNow === 'number') calibrateServerClock(err.serverNow);
+          if (err?.adClaims) {
+            state = syncServerAdClaims(state, err.adClaims);
+            try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+            renderAll();
+          }
+          showToast(err?.message || '广告暂不可用，请稍后再试');
+          return { completed: false };
+        }
+        if (typeof ch?.serverNow === 'number') calibrateServerClock(ch.serverNow);
+        if (ch?.adClaims) state = syncServerAdClaims(state, ch.adClaims);
+        pending = {
+          placement: placementId,
+          requestId,
+          rewardToken: ch.rewardToken,
+          completed: false,
+          ...(extra.cardUid ? { cardUid: extra.cardUid } : {}),
+          ...(typeof extra.baseCoins === 'number' ? { baseCoins: extra.baseCoins } : {}),
+        };
+
+        const cancelChallenge = () => {
+          void serverAd.cancel?.({ placement: placementId, requestId: pending.requestId, rewardToken: pending.rewardToken }).catch(() => {});
+        };
+
+        const hostOutcome = window.jigsawRewardedAd?.watch
+          ? await Promise.resolve(window.jigsawRewardedAd.watch(cfg.adUnitId, placementId)).catch(() => 'failed')
+          : 'unavailable';
+
+        let watched = false;
+        if (hostOutcome === 'completed' || hostOutcome === true) {
+          watched = true;
+        } else if (hostOutcome === 'closed' || hostOutcome === 'failed') {
+          cancelChallenge();
+          showToast(hostOutcome === 'closed' ? '提前关闭视频，未发放奖励' : '广告暂时无法播放，请稍后重试');
+          return { completed: false };
+        } else if (isLocalPreviewHost()) {
+          watched = await runSimulatedAdPlayer(cfg, customDesc, true);
+          if (!watched) {
+            cancelChallenge();
+            return { completed: false };
+          }
+        } else {
+          cancelChallenge();
+          showToast('当前暂无可播放的激励视频，请稍后再试');
+          return { completed: false };
+        }
+
+        pending.completed = true;
+        writePendingAdReceipt(pendingKey, pending);
+      }
+
+      try {
+        const redeemed = await serverAd.redeem({
+          placement: placementId,
+          requestId: pending.requestId,
+          rewardToken: pending.rewardToken,
+          completed: true,
+          ...(pending.cardUid ? { cardUid: pending.cardUid } : {}),
+          ...(typeof pending.baseCoins === 'number' ? { baseCoins: pending.baseCoins } : {}),
+        });
+        writePendingAdReceipt(pendingKey, null);
+        if (typeof redeemed?.serverNow === 'number') calibrateServerClock(redeemed.serverNow);
+        return {
+          completed: true,
+          serverRedeemed: true,
+          adClaims: redeemed?.adClaims || null,
+          coins: typeof redeemed?.coins === 'number' ? redeemed.coins : undefined,
+          extraCoins: typeof redeemed?.extraCoins === 'number' ? redeemed.extraCoins : 0,
+        };
+      } catch (err) {
+        if ([400, 401, 403, 404, 409, 410].includes(err?.status)) {
+          writePendingAdReceipt(pendingKey, null);
+        }
+        if (typeof err?.serverNow === 'number') calibrateServerClock(err.serverNow);
+        if (err?.adClaims) {
+          state = syncServerAdClaims(state, err.adClaims);
+          try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+          renderAll();
+        }
+        showToast(err?.message || '激励视频核销失败，请稍后重试');
+        return { completed: false };
+      }
+    }
+
+    // 独立原型本地预览模式（无主游戏服务端）
+    if (window.jigsawRewardedAd?.watch) {
+      const hostOutcome = await Promise.resolve(window.jigsawRewardedAd.watch(cfg.adUnitId, placementId)).catch(() => 'unavailable');
+      if (hostOutcome === 'completed' || hostOutcome === true) return { completed: true, serverRedeemed: false };
+      if (hostOutcome === 'closed' || hostOutcome === 'failed') {
+        showToast(hostOutcome === 'closed' ? '提前关闭视频，未发放奖励' : '广告暂时无法播放，请稍后重试');
+        return { completed: false };
+      }
+    }
+    const simDone = await runSimulatedAdPlayer(cfg, customDesc, false);
+    return { completed: simDone, serverRedeemed: false };
+  } finally {
+    adFlowBusy = false;
+  }
 }
 
 /** 启动独立全屏异形拼图工作台（默认 24 片显影 / 已解锁可玩 48 片进阶！） */
@@ -530,9 +693,10 @@ function openPuzzleWorkbench(uid, pieceCount = 24, returnScreen = 'mailbox') {
     }
     const ad = await watchRewardedAd('puzzleHint');
     if (!ad.completed) return;
-    const res = claimAdPuzzleHint(state);
+    const res = claimAdPuzzleHint(state, { skipCapCheck: Boolean(ad.serverRedeemed) });
     if (!res.ok) return showToast(res.reason);
-    commit(res.state);
+    commit(finalizeAdState(res.state, ad));
+    if (ad.serverRedeemed) void flushCloudStateNow(state);
     wb.api?.hint(res.hintPieces);
     sound.celebrate();
     updateHintBtn();
@@ -609,14 +773,18 @@ function renderWorkbenchCompleteModal(wb, tpl) {
   `;
 
   $('btn-wb-ad-double')?.addEventListener('click', async () => {
-    const ad = await watchRewardedAd('puzzleDouble', `咕咕加盖双倍邮戳：额外获赠 +${baseCoins} 主游戏金币与 +1 旅途副券`);
+    const ad = await watchRewardedAd('puzzleDouble', `咕咕加盖双倍邮戳：额外获赠 +${baseCoins} 主游戏金币与 +1 旅途副券`, { cardUid: wb.uid, baseCoins });
     if (!ad.completed) return;
-    const dRes = claimAdPuzzleDouble(state, wb.uid, baseCoins);
+    const dRes = claimAdPuzzleDouble(state, wb.uid, baseCoins, { skipCapCheck: Boolean(ad.serverRedeemed), serverCoins: ad.extraCoins });
     if (!dRes.ok) return showToast(dRes.reason);
     wb.doubleClaimed = true;
     sound.celebrate();
-    commit(dRes.state);
-    if (dRes.coinDelta && dRes.ledgerSource) void pushMainWalletDelta(dRes.ledgerSource, dRes.coinDelta);
+    commit(finalizeAdState(dRes.state, ad));
+    if (ad.serverRedeemed) {
+      void flushCloudStateNow(state);
+    } else if (dRes.coinDelta && dRes.ledgerSource) {
+      void pushMainWalletDelta(dRes.ledgerSource, dRes.coinDelta);
+    }
     showToast(`双倍邮戳生效！额外入账 +${dRes.extraCoins} 主游戏金币与 +1 副券`);
     renderWorkbenchCompleteModal(wb, tpl);
   });
@@ -1932,10 +2100,11 @@ function renderScrapbookBook(el) {
         }
         const ad = await watchRewardedAd('chinaWish', `求一张「顺风定向签」：团子下一次出门必去【${tpl.fullTitle}】！（${tpl.hint}）`);
         if (!ad.completed) return;
-        const res = claimAdChinaWish(state, tpl.id);
+        const res = claimAdChinaWish(state, tpl.id, { skipCapCheck: Boolean(ad.serverRedeemed) });
         if (!res.ok) return showToast(res.reason);
         sound.celebrate();
-        commit(res.state);
+        commit(finalizeAdState(res.state, ad));
+        if (ad.serverRedeemed) void flushCloudStateNow(state);
         showToast(`顺风签求成！下趟送团子出门必去【${tpl.fullTitle}】`);
       });
     });
@@ -2302,23 +2471,27 @@ $('btn-sill').addEventListener('click', () => {
 });
 
 $('btn-sill-ad').addEventListener('click', async () => {
+  if (getSillPortions(state) <= 0) return showToast('窗台还没有晒好小鱼干');
   const ad = await watchRewardedAd('sillDouble');
   if (!ad.completed) return;
-  const res = claimAdSillDouble(state);
+  const res = claimAdSillDouble(state, { skipCapCheck: Boolean(ad.serverRedeemed) });
   if (!res.ok) return showToast(res.reason);
   sound.celebrate();
   atmosphere.spawnBurst(96, 372, 'reunion');
   showToast(`阳光双倍晒好！收下 +${res.gained} 条香酥小鱼干零食`);
-  commit(res.state);
+  commit(finalizeAdState(res.state, ad));
+  if (ad.serverRedeemed) void flushCloudStateNow(state);
 });
 
 $('btn-trip-rush').addEventListener('click', async () => {
+  if (state.status !== 'away' || !state.trip) return showToast('团子正在小窝里，出发旅行后才需要咕咕加急哦');
   const ad = await watchRewardedAd('tripRush');
   if (!ad.completed) return;
-  const res = claimAdTripRush(state);
+  const res = claimAdTripRush(state, { skipCapCheck: Boolean(ad.serverRedeemed) });
   if (!res.ok) return showToast(res.reason);
-  state = res.state;
+  state = finalizeAdState(res.state, ad);
   saveState(state);
+  if (ad.serverRedeemed) void flushCloudStateNow(state);
   playReturnAnimation();
   const title = POSTCARD_POOL[res.postcard?.templateId]?.fullTitle || '新明信片';
   showToast(`咕咕加急送到！团子带着《${title}》提前到家啦`);
@@ -2409,10 +2582,11 @@ $('btn-gacha-5').addEventListener('click', () => triggerGachaDraw(5));
 $('btn-gacha-ad').addEventListener('click', async () => {
   const ad = await watchRewardedAd('gachaFree');
   if (!ad.completed) return;
-  const res = claimAdGachaTicket(state);
+  const res = claimAdGachaTicket(state, { skipCapCheck: Boolean(ad.serverRedeemed) });
   if (!res.ok) return showToast(res.reason);
   sound.celebrate();
-  commit(res.state);
+  commit(finalizeAdState(res.state, ad));
+  if (ad.serverRedeemed) void flushCloudStateNow(state);
   showToast('奶奶递来 +1 张免费「旅途副券」，快去摇摇看吧！');
 });
 

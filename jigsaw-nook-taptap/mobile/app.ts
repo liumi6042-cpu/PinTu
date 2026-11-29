@@ -253,12 +253,12 @@ export class GameApp{
    onOpenGalleryPhoto:req=>void this.openGalleryForTuanziPhoto(req),
    onClose:()=>{void this.loadGallery();void this.tuanziV2.refreshSummary(this.ownerKey(),true);},
    onNote:msg=>this.note(msg),
-   watchRewardedAd:async()=>{
+   watchRewardedAd:async(placementId:string)=>{
     if(!this.supplyAdAvailable)return 'unavailable';
     const unit=this.rewardedSlot().unit;
     if(!unit)return 'unavailable';
     try{
-     return this.telemetry?.adEnabled?await this.telemetry.watchRewardedAd('daily_ad_reward',unit,{reward_kind:'tuanzi_v2'}):await this.platform.watchAd(unit);
+     return this.telemetry?.adEnabled?await this.telemetry.watchRewardedAd('daily_ad_reward',unit,{reward_kind:'tuanzi_v2:'+(placementId||'unknown')}):await this.platform.watchAd(unit);
     }catch{return 'failed';}
    },
   });
