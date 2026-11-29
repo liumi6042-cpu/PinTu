@@ -68,11 +68,11 @@ test('weekly claim gives supply once, replays durable response and describes tod
 
 test('full energy and creation supplies fall back to coins in the collection wallet',t=>{
  const f=fixture(t);
- for(let n=0;n<3;n++){
+ for(let n=0;n<5;n++){
   const input={kind:'energy',requestId:rid()},challenge=f.ok('/api/mobile/supply/challenge',input);
   f.ok('/api/mobile/supply/redeem',{...input,rewardToken:challenge.rewardToken,completed:true});
  }
- const first=f.claim();assert.equal(first.profile.supply.energy,3);
+ const first=f.claim();assert.equal(first.profile.supply.energy,5);
  assert.deepEqual(first.granted,{day:1,kind:'energy-pack',amount:0,coins:50,fallback:true});
  assert.equal(first.profile.collection.coins,50);
  f.advance();f.claim();f.advance();const third=f.claim();

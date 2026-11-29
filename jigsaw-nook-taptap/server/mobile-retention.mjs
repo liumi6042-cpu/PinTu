@@ -2,6 +2,7 @@ import {readFileSync} from 'node:fs';
 import defaults from '../config/retention-rewards.json' with {type:'json'};
 import catalog from '../lib/mobile-collection-catalog.json' with {type:'json'};
 import {mobileTaskDay} from './mobile-tasks.mjs';
+import {supplyCap} from './mobile-economy.mjs';
 
 const positive=value=>Number.isSafeInteger(value)&&value>0;
 const invalid=()=>{throw new TypeError('Invalid retention configuration');};
@@ -70,9 +71,9 @@ export function createMobileRetention({db,config,awardCoins,grantDecoration}){
   else if(reward.kind==='decoration'){
    grantDecoration(p.id,reward.decorationId,now);granted.decorationId=reward.decorationId;granted.coins=reward.coins;
   }else{
-   const supply=reward.kind==='energy-pack'?'energy':'create';
-   if(p.supply[supply]>=3){granted.coins=reward.fallbackCoins;granted.fallback=true;}
-   else {granted.amount=Math.min(reward.amount,3-p.supply[supply]);p.supply[supply]+=granted.amount;}
+   const supply=reward.kind==='energy-pack'?'energy':'create',cap=supplyCap(supply);
+   if(p.supply[supply]>=cap){granted.coins=reward.fallbackCoins;granted.fallback=true;}
+   else {granted.amount=Math.min(reward.amount,cap-p.supply[supply]);p.supply[supply]+=granted.amount;}
   }
   if(granted.coins)awardCoins(p.id,'weekly-gift:'+reward.day,granted.coins,now);
   db.prepare('INSERT INTO mobile_weekly_gift_claims VALUES(?,?,?,?,?)').run(p.id,reward.day,mobileTaskDay(now),JSON.stringify(granted),now);
