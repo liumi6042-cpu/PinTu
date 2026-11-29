@@ -20,7 +20,8 @@ export function createSoloBatch({enabled,replay,roomActionReceipt=result=>({mobi
   if(!enabled)fail(409,'SOLO_BATCH_DISABLED','当前版本暂不支持本地拼图同步');
   if(room.diagnostic===true)fail(409,'SOLO_BATCH_UNAVAILABLE','测试房间不支持批量同步');
   if(!Array.isArray(input.ops)||input.ops.length<1||input.ops.length>SOLO_BATCH_MAX)fail(400,'INVALID_BATCH','同步内容无效');
-  const applied=[],skipped=[],mobileContributions=[];let stopped=null;
+  const applied=[],skipped=[],mobileContributions=[];let stopped=null,dirty=false;
+  const deferSave=typeof onBatchFinished==='function';
   for(const op of input.ops){
    if(!op||!requestKey(op.requestId)||!Number.isSafeInteger(op.groupId)||op.groupId<0||!Number.isFinite(op.dx)||!Number.isFinite(op.dy)||Math.abs(op.dx)>20000||Math.abs(op.dy)>20000||!validOptionalMeta(op)){
     skipped.push({requestId:typeof op?.requestId==='string'?op.requestId:null,code:'INVALID_OP'});continue;
@@ -29,12 +30,14 @@ export function createSoloBatch({enabled,replay,roomActionReceipt=result=>({mobi
    const drop={type:'drop',groupId,dx,dy,seq:1,requestId};
    const roomBackup=structuredClone(room),profileBackup=structuredClone(p),members=new Map(room.members.map(m=>[m.id,m]));
    try{
+    let executed=false;
     const reply=replay(p,'room-action:'+room.id,drop,now,()=>{
+     executed=true;
      const runDrop=(targetGroupId,targetDx,targetDy)=>{
       for(const [id,lease]of Object.entries(room.leases))if(Number(id)!==targetGroupId&&lease.playerId===member.id)delete room.leases[id];
       engine.applyAction(room,member,{type:'claim',groupId:targetGroupId},now);
       const execDrop=targetGroupId===groupId&&targetDx===dx&&targetDy===dy?drop:{type:'drop',groupId:targetGroupId,dx:targetDx,dy:targetDy,seq:1,requestId};
-      return act(execDrop);
+      return act(execDrop,{deferSave});
      };
      if(!room.puzzle?.groups||op.pieceId===undefined||(op.snapKind!=='lock'&&op.snapKind!=='join'))return runDrop(groupId,dx,dy);
      if(typeof engine.ensureOpen==='function')engine.ensureOpen(room,now);
@@ -50,7 +53,7 @@ export function createSoloBatch({enabled,replay,roomActionReceipt=result=>({mobi
      if(op.snapKind==='lock'){
       const plausibleLock=Math.hypot(dx,dy)<=tol||validTargets.length>0;
       if(group.locked){
-       if(typeof awardForgiving==='function'&&plausibleLock)return awardForgiving({room,member,p,op,snapKey:'L:'+op.pieceId,now});
+       if(typeof awardForgiving==='function'&&plausibleLock)return awardForgiving({room,member,p,op,snapKey:'L:'+op.pieceId,now,deferSave});
        fail(409,'CONFLICT','这组拼块已归位');
       }
       if(leasedByOther(group.id))fail(409,'CONFLICT','这组拼块正被另一位玩家移动');
@@ -63,8 +66,9 @@ export function createSoloBatch({enabled,replay,roomActionReceipt=result=>({mobi
      const unjoined=validTargets.filter(q=>!isAlreadyJoined(q));
      if(!unjoined.length){
       if(typeof awardForgiving==='function'){
-       const q=validTargets[0];
-       return awardForgiving({room,member,p,op,snapKey:'J:'+Math.min(op.pieceId,q)+':'+Math.max(op.pieceId,q),now});
+       const edgeKeys=validTargets.map(q=>'J:'+Math.min(op.pieceId,q)+':'+Math.max(op.pieceId,q));
+       const lockedPieces=group.locked?[op.pieceId,...validTargets]:undefined;
+       return awardForgiving({room,member,p,op,snapKey:edgeKeys[0],edgeKeys,lockedPieces,now,deferSave});
       }
       fail(409,'CONFLICT','这组拼块已合并');
      }
@@ -80,6 +84,7 @@ export function createSoloBatch({enabled,replay,roomActionReceipt=result=>({mobi
      if(group.id===groupId&&Math.hypot(tDx-dx,tDy-dy)<=tol)return runDrop(groupId,dx,dy);
      return runDrop(group.id,tDx,tDy);
     },receipt);
+    if(executed&&!reply?.__noop)dirty=true;
     applied.push(requestId);
     if(reply?.mobileContribution)mobileContributions.push(reply.mobileContribution);
    }catch(error){
@@ -92,7 +97,7 @@ export function createSoloBatch({enabled,replay,roomActionReceipt=result=>({mobi
     throw error;
    }
   }
-  if(applied.length>0&&typeof onBatchFinished==='function')onBatchFinished({room,member,p,now});
+  if(dirty&&typeof onBatchFinished==='function')onBatchFinished({room,member,p,now,dirty});
   return {...snapshotView(room,now,since,p.id),profile:profileView(p,now),soloBatch:{applied,skipped,stopped:stopped??null},mobileContributions};
  };
 }

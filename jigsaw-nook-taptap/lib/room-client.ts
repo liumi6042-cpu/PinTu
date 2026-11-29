@@ -4,7 +4,7 @@ import type { PuzzleTable } from './puzzle-table';
 import { retryDelay } from './request-backoff';
 import { successfulDrop,successfulRemoteConnection } from './connection-feedback';
 import type {RealtimeRoomStream} from './room-realtime';
-import {DiagnosticDragPipeline} from './diagnostic-drag-pipeline';
+import {DiagnosticDragPipeline,type CapturedPipelineDrop} from './diagnostic-drag-pipeline';
 import type {MovePreview} from './room-preview';
 import {placedCount,type PuzzleState} from './puzzle-engine';
 import {applySoloDrop,replaySoloOps,otherPlayersPresent,soloCanAfford,soloNeedsAutoSupply,loadSoloOutbox,saveSoloOutbox,acknowledgeSoloOps,toWireSoloOp,saveCachedRoom,removeCachedRoom,SOLO_BATCH_MAX,SOLO_MAX_PENDING,type SoloOp,type SoloWireOp,type SoloEnergy,type SoloStorage,type SoloBatchReceipt} from './solo-play';
@@ -96,6 +96,9 @@ export class RoomClient {
   private soloRefused=false;
   private rejoinRequired=false;
   private exitWake:(()=>void)|null=null;
+  private cachedRoomSavedAt=0;
+  private cachedRoomTopology='';
+  private roomGone=false;
   get localPlay(){return this.localMode;}
   get offlineFallback(){return this.disconnectedLocal;}
   get networkDegraded(){return this.disconnectedLocal||!this.connected||(this.localMode&&this.failures>0);}
@@ -231,24 +234,36 @@ export class RoomClient {
     return !this.stopped&&!this.soloRefused&&this.deps.solo?.enabled()===true&&!!this.table
       &&(this.snapshot as MobileRoomSnapshot).diagnostic!==true&&this.snapshot.completedAt==null&&!this.organizing;
   }
-  private enterDisconnectedLocal(message='网络中断，已切至本地继续拼，恢复后自动同步'){
+  private enterDisconnectedLocal(message='网络中断，已切至本地继续拼，恢复后自动同步',extraDrops:CapturedPipelineDrop[]=[]){
     this.connected=false;this.failures++;
     for(const task of this.pendingDrags){task.canceled=true;task.grant(false);task.wake?.();}
     this.drags.clear();this.pendingDrags.clear();this.active=null;
-    const holdingId=this.diagnosticPipeline?.holdingId;
-    if(holdingId!==undefined)this.diagnosticPipeline?.release(holdingId);
+    const pipelineDrops=this.diagnosticPipeline?.discardForLocal()??[];
     this.table?.cancelNetworkDrag();
     this.localMode=true;this.disconnectedLocal=true;this.exiting=false;
     this.pieceOwners={};this.ownersKey='{}';
     this.localPuzzle=replaySoloOps(this.snapshot.puzzle,this.soloOps);
+    this.persistCachedRoom(true);
     if(this.table)this.table.networkReady=true;
     this.syncSoloPuzzle(false);
     this.message=message;
     this.emit();
+    const seen=new Set<number>(),captured:CapturedPipelineDrop[]=[];
+    for(const drop of [...extraDrops,...pipelineDrops])if(!seen.has(drop.id)){seen.add(drop.id);captured.push(drop);}
+    if(captured.length){
+      void (async()=>{
+        for(const drop of captured){
+          if(!this.localMode||this.stopped)break;
+          this.localDrag=drop.id;
+          await this.localDrop(drop.id,drop.dx,drop.dy).catch(failure=>this.localPlayFailed(failure));
+        }
+      })();
+    }
   }
   private fail(error: unknown) {
     if (this.stopped) return;
     const status = (error as { status?: number })?.status, code = (error as { code?: string })?.code;
+    const capturedDrops = (error as { capturedDrops?: CapturedPipelineDrop[] })?.capturedDrops;
     if(this.localMode&&this.soloTransient(error)){
       this.failures++;
       if(this.exiting){this.exiting=false;this.disconnectedLocal=true;this.connected=false;this.message='网络中断，已切至本地继续拼，恢复后自动同步';}
@@ -256,7 +271,7 @@ export class RoomClient {
       this.emit();return;
     }
     if(!this.localMode&&this.soloTransient(error)&&this.canEnterDisconnectedLocal()){
-      this.enterDisconnectedLocal();
+      this.enterDisconnectedLocal(undefined,capturedDrops);
       return;
     }
     if(this.localMode)this.leaveLocalMode();
@@ -284,7 +299,7 @@ export class RoomClient {
       this.diagnosticPipeline?.stop();
       this.diagnosticPipeline=new DiagnosticDragPipeline(this.deps.realtime,{
         randomId:()=>this.deps.randomId(),now:()=>this.deps.performanceNow(),revision:()=>this.snapshot.revision,
-        cancel:id=>this.table?.cancelNetworkDrag(id),error:error=>this.fail(error),timing:(...args)=>this.trace(...args),
+        cancel:id=>{if(!this.localMode)this.table?.cancelNetworkDrag(id);},error:error=>this.fail(error),timing:(...args)=>this.trace(...args),
         reconcile:async()=>{
           if(this.stopped)return;
           this.receive(await this.request(),true);
@@ -292,6 +307,7 @@ export class RoomClient {
         },
         profile:data=>{this.deps.profile?.(data);if(data?.profile??data?.mobileProfile)this.deps.emit('mobile:profile',data.profile??data.mobileProfile);},
         receive:(reply,input)=>{
+          if(this.localMode)return;
           const action=input.action;
           const receipt=reply.data?.mobileContribution;
           if(receipt?.autoSupplyUsed)this.deps.emit('mobile:auto-supply',receipt.autoSupplyUsed);
@@ -362,6 +378,7 @@ export class RoomClient {
   setHidden(hidden:boolean){
     if(this.stopped)return;
     if(hidden){
+      this.persistCachedRoom(true);
       if(this.backgroundSuspended()&&this.pollTimer){clearTimeout(this.pollTimer);this.pollTimer=null;this.schedulePoll(4000);}
       return;
     }
@@ -518,11 +535,23 @@ export class RoomClient {
     if (this.active === task) this.active = null;
     task.wake?.();
   }
-  private persistCachedRoom(){
+  private topologySignature(groups:readonly {id:number;locked:boolean;pieces:readonly number[]}[]){
+    let h=2166136261,locked=0;
+    for(const g of groups){
+      if(g.locked)locked++;
+      h=Math.imul(h^(g.id+1),16777619);
+      h=Math.imul(h^((g.pieces.length<<1)|(g.locked?1:0)),16777619);
+    }
+    return `${groups.length}:${locked}:${h>>>0}`;
+  }
+  private persistCachedRoom(force=false){
     const storage=this.deps.solo?.storage,snap=this.snapshot as MobileRoomSnapshot;
-    if(!storage||snap.offline===true||snap.diagnostic===true)return;
-    if(snap.completedAt!=null&&!this.soloOps.length){removeCachedRoom(storage,this.ticket.room.id);return;}
-    saveCachedRoom(storage,{v:1,roomId:this.ticket.room.id,playerId:this.ticket.playerId,token:this.ticket.token,snapshot:snap,savedAt:this.deps.now()});
+    if(!storage||this.roomGone||snap.offline===true||snap.diagnostic===true)return;
+    if(snap.completedAt!=null&&!this.soloOps.length){removeCachedRoom(storage,this.ticket.room.id);this.cachedRoomSavedAt=0;this.cachedRoomTopology='';return;}
+    const now=this.deps.now(),sig=this.topologySignature(snap.puzzle.groups),elapsed=now-this.cachedRoomSavedAt;
+    if(!force&&this.cachedRoomSavedAt>0&&!(sig!==this.cachedRoomTopology&&elapsed>=8000)&&elapsed<30000)return;
+    this.cachedRoomSavedAt=now;this.cachedRoomTopology=sig;
+    saveCachedRoom(storage,{v:1,roomId:this.ticket.room.id,playerId:this.ticket.playerId,token:this.ticket.token,snapshot:snap,savedAt:now});
   }
   private persistSolo(){
     const storage=this.deps.solo?.storage;
@@ -668,7 +697,7 @@ export class RoomClient {
         else discardBatch();
         try{this.receive(await this.request(),true);this.scheduleSoloFlush(0);return true;}catch(failure){this.fail(failure);}
       }else if(status===404||status===410){
-        this.soloOps=[];this.persistSolo();if(this.deps.solo?.storage)removeCachedRoom(this.deps.solo.storage,this.ticket.room.id);this.leaveLocalMode();this.fail(error);
+        this.roomGone=true;this.soloOps=[];this.persistSolo();if(this.deps.solo?.storage)removeCachedRoom(this.deps.solo.storage,this.ticket.room.id);this.leaveLocalMode();this.fail(error);
       }else{
         this.soloFailures++;this.soloRetryAt=Math.max(this.retryAt,this.deps.now()+Math.min(15000,1000*2**this.soloFailures));
         if(this.soloTransient(error)){
@@ -712,6 +741,7 @@ export class RoomClient {
     });
   }
   private stop() {
+    this.persistCachedRoom(true);
     this.stopped = true;
     this.clearSoloTimer();this.localDrag=null;this.exitWake?.();
     this.leaveLocalMode();

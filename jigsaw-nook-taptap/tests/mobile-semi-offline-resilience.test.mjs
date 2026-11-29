@@ -391,3 +391,118 @@ test('dedicated solo story room uses lazy sync, local completion triggers offlin
   assert.equal(coldClient.pendingSoloOps, 1);
   assert.equal(coldClient.state.groups.find(g => g.pieces.includes(0)).locked, true);
 });
+
+test('RoomClient throttles persistCachedRoom on rapid multiplayer receives and captures WS pipeline drops on disconnect', async t => {
+  const roomId = '5'.repeat(32), pA = '6'.repeat(32), pB = '7'.repeat(32), token = '8'.repeat(32);
+  let now = 2000000;
+  let cacheWrites = 0;
+  const raw = memStorage();
+  const store = {
+    ...raw,
+    set(k, v) { if (k.startsWith('jigsaw:room-cache:v1:')) cacheWrites++; raw.set(k, v); },
+  };
+  const room = makeRoom(roomId, catalogImage, 108, now);
+  room.puzzle = createPuzzle('seaside', 12, 9, 55);
+  const mA = addMember(room, pA, '甲', 'dA', now);
+  const mB = addMember(room, pB, '乙', 'dB', now);
+  let serial = 1;
+  const randomId = () => (++serial).toString(16).padStart(32, '0');
+  let roomListener = null;
+  let rejectAction = null;
+  let offline = false;
+  const realtime = {
+    connected: true,
+    actionsReady: true,
+    actionsDiagnosticOnly: false,
+    pendingActionCount: 0,
+    subscribeRoom(fn) { roomListener = fn; return () => { roomListener = null; }; },
+    subscribeState() { return () => {}; },
+    sendAction(input) {
+      if (input.action.type === 'claim') {
+        applyAction(room, mA, { type: 'claim', groupId: input.action.groupId }, now);
+        room.revision++;
+        return Promise.resolve({ status: 200, data: snapshot(room, now) });
+      }
+      if (input.action.type === 'drop') {
+        return new Promise((_resolve, reject) => { rejectAction = reject; });
+      }
+      return Promise.resolve({ status: 200, data: snapshot(room, now) });
+    },
+    resetActions() {},
+  };
+  const client = new RoomClient({ token, playerId: pA, room: snapshot(room, now) }, {
+    fetch: async () => { if (offline) throw new TypeError('network down'); return Response.json(snapshot(room, now)); },
+    realtime, randomId, emit() {}, hidden: () => false, now: () => now, performanceNow: () => now,
+    solo: { enabled: () => true, storage: store, energy: () => null },
+  });
+  let cancelCount = 0;
+  const table = {
+    network: null, networkReady: true, fit() {},
+    cancelNetworkDrag() { cancelCount++; },
+    playConnectionSound() {},
+    syncRemote(next) { client.state = structuredClone(next); },
+  };
+  const detach = client.attach(table); t.after(detach);
+  await until(() => !client.polling);
+  assert.equal(cacheWrites, 1, 'initial attach persists room cache once');
+
+  // Simulate 20 rapid multiplayer move pushes within 2 seconds -> 0 extra localStorage writes!
+  applyAction(room, mB, { type: 'claim', groupId: 5 }, now);
+  for (let i = 1; i <= 20; i++) {
+    now += 100;
+    applyAction(room, mB, { type: 'move', groupId: 5, dx: 100 + i, dy: 50, seq: i }, now);
+    room.revision++;
+    roomListener?.(snapshot(room, now));
+  }
+  assert.equal(cacheWrites, 1, 'rapid multiplayer WS move receives do not thrash localStorage');
+
+  // Start WS drag & drop via DiagnosticDragPipeline, then network fails mid-drop -> drop is captured into soloOps!
+  assert.equal(await table.network.acquire(0), true);
+  void table.network.drop(0, 0, 0);
+  await until(() => typeof rejectAction === 'function');
+  offline = true;
+  rejectAction(new TypeError('ws disconnected'));
+  await until(() => client.localPlay && client.offlineFallback && client.pendingSoloOps === 1);
+  assert.equal(client.state.groups.find(g => g.pieces.includes(0)).locked, true, 'in-flight WS drop captured into local play');
+  assert.equal(cacheWrites, 2, 'entering disconnectedLocal flushes room cache once');
+});
+
+test('server batch performs single saveRoom and prevents L+L->J triple forgiving without extra writes', t => {
+  const f = serverFixture(t);
+  const alice = f.player(), bob = f.player();
+  const ticketA = f.createRoom(alice);
+  const ticketB = f.joinRoom(bob, ticketA.room.id);
+  const { cols, rows } = ticketA.room.puzzle;
+  const p0 = 0, p1 = neighbors(p0, cols, rows)[0];
+
+  // Track room broadcast notifications (one per saveRoom).
+  let roomNotifies = 0;
+  const unsub = f.service.realtime.onChange((id, kind) => {
+    if (id === ticketA.room.id && kind.room) roomNotifies++;
+  });
+  t.after(unsub);
+
+  // Batch of 5 snaps triggers only ONE saveRoom/notify, not 5!
+  const fiveOps = [p0, p1, 2, 3, 4].map(pid => ({ requestId: rid(), groupId: pid, dx: 0, dy: 0, pieceId: pid, snapKind: 'lock' }));
+  roomNotifies = 0;
+  f.batch(alice, ticketA, fiveOps);
+  assert.equal(roomNotifies, 1, '5-op batch persists and notifies room exactly once');
+
+  // Replaying the exact same batch triggers 0 room writes.
+  roomNotifies = 0;
+  f.batch(alice, ticketA, fiveOps);
+  assert.equal(roomNotifies, 0, 'replayed batch performs 0 room writes');
+
+  // Bob claims forgiving L:p0 and L:p1 (2 rewards), then attempts J:p0:p1 -> blocked by L+L cross-dedup and 0 saves!
+  const resLocks = f.batch(bob, ticketB, [
+    { requestId: rid(), groupId: p0, dx: 0, dy: 0, pieceId: p0, snapKind: 'lock' },
+    { requestId: rid(), groupId: p1, dx: 0, dy: 0, pieceId: p1, snapKind: 'lock' },
+  ]);
+  assert.equal(resLocks.mobileContributions.length, 2);
+  roomNotifies = 0;
+  const extraJoin = f.batch(bob, ticketB, [
+    { requestId: rid(), groupId: p1, dx: 0, dy: 0, pieceId: p1, snapKind: 'join', mergedPieces: [p0] },
+  ]);
+  assert.equal(extraJoin.mobileContributions.length, 0, 'L:p0 + L:p1 already covers locked J:p0:p1');
+  assert.equal(roomNotifies, 0, 'deduplicated no-op forgiving batch performs 0 room writes');
+});

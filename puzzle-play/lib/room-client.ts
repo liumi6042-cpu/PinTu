@@ -59,6 +59,9 @@ export class RoomClient {
   private firstUnsentAt: number | null = null;
   private soloRetryAt = 0;
   private exitWake: (() => void) | null = null;
+  private cachedRoomSavedAt = 0;
+  private cachedRoomTopology = '';
+  private roomGone = false;
   get localPlay() { return this.localMode; }
   get offlineFallback() { return this.disconnectedLocal; }
   get pendingSoloOps() { return this.soloOps.length; }
@@ -165,6 +168,7 @@ export class RoomClient {
     this.localMode = true; this.disconnectedLocal = true; this.exiting = false;
     this.ownersKey = '{}';
     this.localPuzzle = replaySoloOps(this.snapshot.puzzle, this.soloOps);
+    this.persistCachedRoom(true);
     if (this.table) this.table.networkReady = true;
     this.syncSoloPuzzle(false);
     this.message = message;
@@ -364,10 +368,26 @@ export class RoomClient {
     if (this.active === task) this.active = null;
     task.wake?.();
   }
-  private persistCachedRoom() {
-    if (!this.options.solo || !this.options.storage) return;
-    if (this.snapshot.completedAt != null && !this.soloOps.length) { removeCachedRoom(this.options.storage, this.ticket.room.id); return; }
-    saveCachedRoom(this.options.storage, { v: 1, roomId: this.ticket.room.id, playerId: this.ticket.playerId, token: this.ticket.token, snapshot: this.snapshot, savedAt: Date.now() });
+  private topologySignature(groups: readonly { id: number; locked: boolean; pieces: readonly number[] }[]) {
+    let h = 2166136261, locked = 0;
+    for (const g of groups) {
+      if (g.locked) locked++;
+      h = Math.imul(h ^ (g.id + 1), 16777619);
+      h = Math.imul(h ^ ((g.pieces.length << 1) | (g.locked ? 1 : 0)), 16777619);
+    }
+    return `${groups.length}:${locked}:${h >>> 0}`;
+  }
+  private persistCachedRoom(force = false) {
+    if (!this.options.solo || !this.options.storage || this.roomGone) return;
+    if (this.snapshot.completedAt != null && !this.soloOps.length) {
+      removeCachedRoom(this.options.storage, this.ticket.room.id);
+      this.cachedRoomSavedAt = 0; this.cachedRoomTopology = '';
+      return;
+    }
+    const now = Date.now(), sig = this.topologySignature(this.snapshot.puzzle.groups), elapsed = now - this.cachedRoomSavedAt;
+    if (!force && this.cachedRoomSavedAt > 0 && !(sig !== this.cachedRoomTopology && elapsed >= 8000) && elapsed < 30000) return;
+    this.cachedRoomSavedAt = now; this.cachedRoomTopology = sig;
+    saveCachedRoom(this.options.storage, { v: 1, roomId: this.ticket.room.id, playerId: this.ticket.playerId, token: this.ticket.token, snapshot: this.snapshot, savedAt: now });
   }
   private persistSolo() {
     if (!this.options.storage) return;
@@ -461,6 +481,7 @@ export class RoomClient {
       if (this.stopped) return false;
       const status = (error as { status?: number })?.status;
       if (status === 404 || status === 410) {
+        this.roomGone = true;
         this.soloOps = []; this.persistSolo();
         if (this.options.storage) removeCachedRoom(this.options.storage, this.ticket.room.id);
         this.leaveLocalMode(); this.fail(error);
@@ -475,7 +496,7 @@ export class RoomClient {
       return false;
     } finally { this.soloInflight = 0; this.exitWake?.(); }
   }
-  flushSoloNow() { void this.flushSolo({ keepalive: true }); }
+  flushSoloNow() { this.persistCachedRoom(true); void this.flushSolo({ keepalive: true }); }
   private leaveLocalMode() {
     this.localMode = false; this.disconnectedLocal = false; this.exiting = false;
     this.localPuzzle = null; this.localDrag = null;
@@ -504,6 +525,7 @@ export class RoomClient {
     });
   }
   private stop() {
+    this.persistCachedRoom(true);
     this.stopped = true;
     this.clearSoloTimer(); this.localDrag = null; this.exitWake?.();
     this.leaveLocalMode();

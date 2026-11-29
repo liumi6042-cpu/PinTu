@@ -34,6 +34,7 @@ function restoreRoom(target: Room, backup: Room, memberMap: Map<string, Member>)
 }
 
 function recordPlayerSnaps(room: Room, ownerKey: string, beforeGroups: Group[], groupId: number) {
+  if (room.visibility === 'solo') return;
   const beforeGroup = beforeGroups.find(g => g.id === groupId);
   const afterGroup = room.puzzle.groups.find(g => g.id === groupId);
   if (!beforeGroup || !afterGroup) return;
@@ -88,7 +89,7 @@ export function applyRoomBatch(room: Room, member: Member, input: any, now: numb
       continue;
     }
     const { requestId, groupId, dx, dy } = op;
-    const fingerprint = `${groupId}:${dx}:${dy}`;
+    const fingerprint = `${groupId}:${dx}:${dy}:${op.pieceId ?? ''}:${op.snapKind ?? ''}:${Array.isArray(op.mergedPieces) ? op.mergedPieces.join(',') : ''}`;
     const existing = room.batchReceipts?.[ownerKey]?.[requestId];
     if (existing) {
       if (existing.hash !== fingerprint) {
@@ -123,7 +124,8 @@ export function applyRoomBatch(room: Room, member: Member, input: any, now: numb
           contributedOps.push({ requestId, groupId: targetGroupId, forgiving: false });
         }
       };
-      const awardForgiving = (snapKey: string) => {
+      const awardForgiving = (snapKey: string, edgeKeys?: string[], lockedPieces?: number[]) => {
+        if (room.visibility === 'solo') return;
         const firstJoinedAt = room.memberJoinedAt?.[ownerKey] ?? member.joinedAt ?? now;
         if (room.completedAt !== null && firstJoinedAt > room.completedAt) {
           throw new RoomError('拼图已完成，无法同步该步', 409);
@@ -132,9 +134,11 @@ export function applyRoomBatch(room: Room, member: Member, input: any, now: numb
         if (owner) (room.participants ??= {})[owner] = member.name;
         const snaps = (room.playerSnaps ??= {})[ownerKey] ??= { keys: [], forgiving: 0 };
         const currentCount = owner ? (room.achievements?.contributors?.[owner]?.count ?? 0) : 0;
-        if (snaps.keys.includes(snapKey) || currentCount >= totalPieces || snaps.forgiving >= totalPieces) return;
+        const keysToRecord = edgeKeys?.length ? edgeKeys : [snapKey];
+        const alreadyCoveredByLocks = Array.isArray(lockedPieces) && lockedPieces.length > 0 && lockedPieces.every(id => snaps.keys.includes(`L:${id}`));
+        if (keysToRecord.some(k => snaps.keys.includes(k)) || alreadyCoveredByLocks || currentCount >= totalPieces || snaps.forgiving >= totalPieces) return;
         recordRoomContribution(room, member, now);
-        snaps.keys.push(snapKey);
+        for (const k of keysToRecord) if (!snaps.keys.includes(k)) snaps.keys.push(k);
         snaps.forgiving++;
         contributedOps.push({ requestId, groupId, forgiving: true });
       };
@@ -170,8 +174,8 @@ export function applyRoomBatch(room: Room, member: Member, input: any, now: numb
             group.pieces.includes(q) || (group.locked && room.puzzle.groups.find(g => g.pieces.includes(q))?.locked === true);
           const unjoined = validTargets.filter(q => !isJoined(q));
           if (!unjoined.length) {
-            const q = validTargets[0];
-            awardForgiving(`J:${Math.min(op.pieceId, q)}:${Math.max(op.pieceId, q)}`);
+            const edgeKeys = validTargets.map(q => `J:${Math.min(op.pieceId, q)}:${Math.max(op.pieceId, q)}`);
+            awardForgiving(edgeKeys[0], edgeKeys, group.locked ? [op.pieceId, ...validTargets] : undefined);
           } else if (group.locked) {
             const candidate = unjoined
               .map(q => room.puzzle.groups.find(g => g.pieces.includes(q)))

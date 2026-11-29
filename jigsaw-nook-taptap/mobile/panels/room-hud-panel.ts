@@ -205,7 +205,7 @@ export function drawRoomSidePanel(this:AppHost,r:Rect){
 export function drawReconnectBannerPanel(this:AppHost,room:RoomClient){
   const s=this.stage,area=this.roomArea;
   if(room.localPlay){
-   const pending=room.pendingSoloOps,w=Math.min(area.w-24,380),x=area.x+(area.w-w)/2,y=area.y+(this.layout==='phonePortrait'?8:this.layout==='phoneLandscape'?this.platform.viewport().top+60:10),r={x,y,w,h:44};
+   const pending=room.pendingSoloOps,w=Math.min(area.w-24,380),x=area.x+(area.w-w)/2,y=area.y+(this.layout==='phonePortrait'?8:this.layout==='phoneLandscape'?this.currentViewport().top+60:10),r={x,y,w,h:44};
    s.panel(r,'cream');
    s.ctx.fillStyle=this.colors.gold;s.ctx.fillRect(Math.round(x+13),Math.round(y+19),6,6);
    const title=room.offlineFallback?'离线本地继续拼':'网络波动 · 本地继续拼';
@@ -214,7 +214,7 @@ export function drawReconnectBannerPanel(this:AppHost,room:RoomClient){
    s.button({x:x+w-68,y:y+8,w:58,h:28},'重连',()=>{room.retryNow();this.invalidate();},{fontSize:11});
    return;
   }
-  const w=Math.min(area.w-24,440),x=area.x+(area.w-w)/2,y=area.y+(this.layout==='phonePortrait'?44:this.layout==='phoneLandscape'?this.platform.viewport().top+60:10),r={x,y,w,h:58};s.panel(r);
+  const w=Math.min(area.w-24,440),x=area.x+(area.w-w)/2,y=area.y+(this.layout==='phonePortrait'?44:this.layout==='phoneLandscape'?this.currentViewport().top+60:10),r={x,y,w,h:58};s.panel(r);
   const t=Math.floor(Date.now()/250)%8;for(let i=0;i<8;i++){const angle=i*Math.PI/4;s.ctx.globalAlpha=i===t?1:.3;s.ctx.fillStyle=this.colors.berry;s.ctx.fillRect(Math.round(x+24+Math.cos(angle)*8)-2,Math.round(y+29+Math.sin(angle)*8)-2,4,4);}s.ctx.globalAlpha=1;
   s.text('房间同步中断，正在重连…',x+44,y+11,14,this.colors.ink,800,w-130);s.text('已确认的拼图进度会保留',x+44,y+33,12,this.colors.muted,500,w-130);
   s.button({x:x+w-76,y:y+12,w:64,h:34},'重试',()=>{room.retryNow();this.invalidate();},{fontSize:13});

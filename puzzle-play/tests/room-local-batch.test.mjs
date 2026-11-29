@@ -114,10 +114,16 @@ test('Web shared API advertises soloLocalPlay, supports monotonic batch, forgivi
     assert.equal(f.stored(peer).totalXp, 6);
     assert.equal(f.stored(peer).coins, 10);
 
-    // Anti-abuse: Bob cannot double-claim piece 0 with a fresh requestId.
+    // Anti-abuse: Bob cannot double-claim piece 0 with a fresh requestId, nor claim J:0:1 after already locking 0 & 1, nor reuse requestId with altered snapKind.
     const dupB = await f.req(path, { method: 'POST', cookie: peerToken, headers: hB, body: { type: 'batch', requestId: rid(), ops: [{ requestId: rid(), groupId: 0, dx: 0, dy: 0, pieceId: 0, snapKind: 'lock' }] } });
     assert.equal(dupB.status, 200);
     assert.equal(f.stored(peer).totalXp, 6);
+    const extraJoinB = await f.req(path, { method: 'POST', cookie: peerToken, headers: hB, body: { type: 'batch', requestId: rid(), ops: [{ requestId: rid(), groupId: 1, dx: 0, dy: 0, pieceId: 1, snapKind: 'join', mergedPieces: [0] }] } });
+    assert.equal(extraJoinB.status, 200);
+    assert.equal(f.stored(peer).totalXp, 6, 'L:0 + L:1 already covers locked J:0:1');
+    const tamperedB = await f.req(path, { method: 'POST', cookie: peerToken, headers: hB, body: { type: 'batch', requestId: rid(), ops: [{ requestId: opsB[0].requestId, groupId: 0, dx: 0, dy: 0, pieceId: 1, snapKind: 'join' }] } });
+    assert.equal(tamperedB.status, 200);
+    assert.equal(tamperedB.data.soloBatch.skipped[0]?.code, 'REQUEST_CONFLICT', 'reusing requestId with altered metadata is rejected');
 
     // Alice finishes remaining 105 pieces so room completes while Bob only has 2 contributions (< catalogMinimum 5).
     let snap = (await f.req(path, { headers: hA })).data;

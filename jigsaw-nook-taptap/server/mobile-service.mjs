@@ -402,6 +402,7 @@ export function createMobileService(options={}){
  // A drop receipt keeps only the contribution; the whole room reply was ~12 KB per drop.
  const roomActionReceipt=result=>result.mobileContribution?{mobileContribution:result.mobileContribution}:{};
  function recordPlayerSnaps(room,ownerId,beforeGroups,groupId){
+  if(room.diagnostic===true||room.visibility==='solo')return;
   const beforeGroup=beforeGroups.find(g=>g.id===groupId),afterGroup=room.puzzle.groups.find(g=>g.id===groupId);
   if(!beforeGroup||!afterGroup)return;
   const snaps=(room.mobilePlayerSnaps??={})[ownerId]??={keys:[],forgiving:0};
@@ -470,8 +471,8 @@ export function createMobileService(options={}){
   if(p.firstRoomId===room.id&&!p.firstRoomCompleted)p.firstRoomCompleted=true;
   saveProfile(p);
  }
- function awardForgiving({room,member,p,op,snapKey,now}){
-  if(room.diagnostic===true)return {};
+ function awardForgiving({room,member,p,op,snapKey,edgeKeys,lockedPieces,now,deferSave=false}){
+  if(room.diagnostic===true||room.visibility==='solo')return {__noop:true};
   const firstJoinedAt=room.mobileJoinedAt?.[p.id]??member.joinedAt??now;
   if(room.completedAt!==null&&firstJoinedAt>room.completedAt)fail(409,'CONFLICT','拼图已完成，无法同步该步');
   member.name=p.name;member.lastSeen=now;
@@ -479,19 +480,21 @@ export function createMobileService(options={}){
   const totalPieces=room.puzzle.cols*room.puzzle.rows;
   const snaps=(room.mobilePlayerSnaps??={})[p.id]??={keys:[],forgiving:0};
   const currentContrib=room.achievements?.contributors?.[p.id]?.count??0;
-  if(snaps.keys.includes(snapKey)||currentContrib>=totalPieces||snaps.forgiving>=totalPieces){
-   saveRoom(room);
-   return {};
+  const keysToRecord=edgeKeys?.length?edgeKeys:[snapKey];
+  const alreadyCoveredByLocks=Array.isArray(lockedPieces)&&lockedPieces.length>0&&lockedPieces.every(id=>snaps.keys.includes('L:'+id));
+  if(keysToRecord.some(k=>snaps.keys.includes(k))||alreadyCoveredByLocks||currentContrib>=totalPieces||snaps.forgiving>=totalPieces){
+   return {__noop:true};
   }
   const beforeGroups=room.puzzle.groups;
   engine.recordRoomContribution(room,member,now);
   const mobileContribution=grantContribution(room,p,{requestId:op.requestId,groupId:op.groupId,beforeGroups,forgiving:true},now);
-  snaps.keys.push(snapKey);snaps.forgiving++;
+  for(const k of keysToRecord)if(!snaps.keys.includes(k))snaps.keys.push(k);
+  snaps.forgiving++;
   room.revision++;engine.recordRoomChange(room,beforeGroups);
-  saveRoom(room);saveProfile(p);
+  if(!deferSave){saveRoom(room);saveProfile(p);}
   return {mobileContribution};
  }
- const soloBatch=createSoloBatch({enabled:soloLocalPlay,roomActionReceipt,replay,snapshotView,profileView,engine,fail,requestKey,awardForgiving,onBatchFinished({room,p,now}){if(room.completedAt!==null){if(room.mobileSettled)settleLate(room,now,p);else{settle(room,now,p);saveRoom(room);}}}});
+ const soloBatch=createSoloBatch({enabled:soloLocalPlay,roomActionReceipt,replay,snapshotView,profileView,engine,fail,requestKey,awardForgiving,onBatchFinished({room,p,now,dirty}){if(!dirty)return;if(room.completedAt!==null){if(room.mobileSettled)settleLate(room,now,p);else settle(room,now,p);}saveRoom(room);saveProfile(p);}});
  function challenge(p,{kind,requestId,context='supply',authorization='',allowSkip=false},now){
   if(!requestKey(requestId))fail(400,'REQUEST_ID_REQUIRED','请求编号无效');
   const sharing=context.startsWith('share:');if(sharing?!shareRewards:!adsEnabled&&!(allowSkip&&!web))fail(503,sharing?'SHARE_UNAVAILABLE':'ADS_UNAVAILABLE',sharing?'当前平台未开放分享奖励':'当前平台未开放广告');
@@ -966,7 +969,7 @@ export function createMobileService(options={}){
   if(method!=='POST')fail(405,'METHOD_NOT_ALLOWED','请求方式无效');
   if(input.type==='drop'&&!requestKey(input.requestId))fail(400,'REQUEST_ID_REQUIRED','拼合操作缺少有效请求编号');
   const requestInput=input;
-  const act=(input=requestInput)=>{
+  const act=(input=requestInput,actOptions={})=>{
    const before=structuredClone(room.puzzle.groups),oldContrib=room.achievements?.contributors?.[p.id]?.count??0;
    room.mobileContributionXp??=Object.fromEntries(Object.entries(room.achievements?.contributors??{}).map(([owner,value])=>[owner,value.count]));
    member.name=p.name;engine.applyAction(room,member,input,now);
@@ -981,7 +984,9 @@ export function createMobileService(options={}){
     mobileContribution=grantContribution(room,p,{requestId:input.requestId,groupId:input.groupId,beforeGroups:before},now);
     recordPlayerSnaps(room,p.id,before,input.groupId);
    }
-   room.revision++;engine.recordRoomChange(room,before);settle(room,now,p);saveRoom(room);if(input.type==='leave')pruneRoomCursors(room);saveProfile(p);return {...snapshotView(room,now,since,p.id),profile:profileView(p,now),...(mobileContribution?{mobileContribution}:{})};
+   room.revision++;engine.recordRoomChange(room,before);settle(room,now,p);
+   if(actOptions.deferSave)return mobileContribution?{mobileContribution}:{};
+   saveRoom(room);if(input.type==='leave')pruneRoomCursors(room);saveProfile(p);return {...snapshotView(room,now,since,p.id),profile:profileView(p,now),...(mobileContribution?{mobileContribution}:{})};
   };
   // Only drops affect growth: avoid writing permanent receipts for heartbeat/move polling.
   if(input.type==='batch')return soloBatch({room,member,p,input,now,since,act});
