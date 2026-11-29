@@ -124,20 +124,25 @@ export function createMobileService(options={}){
  db.exec('PRAGMA synchronous='+synchronous);
  db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
  CREATE TABLE IF NOT EXISTS mobile_profiles(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS mobile_profiles_first_room ON mobile_profiles(json_extract(data,'$.firstRoomId')) WHERE json_extract(data,'$.firstRoomId') IS NOT NULL;
  CREATE TABLE IF NOT EXISTS mobile_taptap_accounts(provider_key TEXT PRIMARY KEY,canonical_identity TEXT NOT NULL,nickname TEXT,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS mobile_taptap_sessions(session_identity TEXT PRIMARY KEY,canonical_identity TEXT NOT NULL,updated_at INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS mobile_taptap_codes(code_hash TEXT PRIMARY KEY,provider_key TEXT NOT NULL,canonical_identity TEXT NOT NULL,created_at INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS mobile_rooms(id TEXT PRIMARY KEY,owner TEXT NOT NULL,visibility TEXT NOT NULL,pieces INTEGER NOT NULL,created_at INTEGER NOT NULL,completed_at INTEGER,closed_at INTEGER,data TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS mobile_rooms_owner ON mobile_rooms(owner,completed_at,closed_at);
+ CREATE INDEX IF NOT EXISTS mobile_rooms_owner_open ON mobile_rooms(owner,created_at DESC) WHERE closed_at IS NULL;
  CREATE INDEX IF NOT EXISTS mobile_rooms_lobby ON mobile_rooms(visibility,created_at);
+ CREATE INDEX IF NOT EXISTS mobile_rooms_public_open ON mobile_rooms(visibility,created_at DESC) WHERE visibility='public' AND completed_at IS NULL AND closed_at IS NULL;
  CREATE TABLE IF NOT EXISTS mobile_requests(owner TEXT NOT NULL,scope TEXT NOT NULL,request_id TEXT NOT NULL,input_hash TEXT NOT NULL,response TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(owner,scope,request_id));
  CREATE INDEX IF NOT EXISTS mobile_requests_created ON mobile_requests(created_at);
+ CREATE INDEX IF NOT EXISTS mobile_requests_room_action_created ON mobile_requests(created_at) WHERE scope GLOB 'room-action:*';
  CREATE TABLE IF NOT EXISTS mobile_ad_challenges(token TEXT PRIMARY KEY,owner TEXT NOT NULL,kind TEXT NOT NULL,request_id TEXT NOT NULL,context TEXT NOT NULL,auth_hash TEXT NOT NULL,expires_at INTEGER NOT NULL,used INTEGER NOT NULL DEFAULT 0,UNIQUE(owner,context,request_id));
  CREATE TABLE IF NOT EXISTS mobile_tool_uses(room_id TEXT NOT NULL,owner TEXT NOT NULL,kind TEXT NOT NULL,uses INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(room_id,owner,kind));
  CREATE INDEX IF NOT EXISTS mobile_tool_uses_owner_kind ON mobile_tool_uses(owner,kind);
  CREATE TABLE IF NOT EXISTS mobile_tool_grants(room_id TEXT NOT NULL,owner TEXT NOT NULL,request_id TEXT NOT NULL,kind TEXT NOT NULL,expires_at INTEGER NOT NULL,data TEXT NOT NULL,PRIMARY KEY(room_id,owner,request_id));
  CREATE TABLE IF NOT EXISTS mobile_settlements(room_id TEXT NOT NULL,owner TEXT NOT NULL,energy INTEGER NOT NULL,contribution INTEGER NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(room_id,owner));
  CREATE TABLE IF NOT EXISTS mobile_chat(id INTEGER PRIMARY KEY AUTOINCREMENT,room_id TEXT NOT NULL,owner TEXT NOT NULL,request_id TEXT NOT NULL,data TEXT NOT NULL,sent_at INTEGER NOT NULL,UNIQUE(room_id,owner,request_id));
+ CREATE INDEX IF NOT EXISTS mobile_chat_room_id ON mobile_chat(room_id,id);
  CREATE TABLE IF NOT EXISTS mobile_cursors(room_id TEXT NOT NULL,player_id TEXT NOT NULL,client_id TEXT NOT NULL,seq INTEGER NOT NULL,data TEXT NOT NULL,updated_at INTEGER NOT NULL,PRIMARY KEY(room_id,player_id));
  CREATE TABLE IF NOT EXISTS mobile_migrations(id TEXT PRIMARY KEY,applied_at INTEGER NOT NULL);`);
  if(!db.prepare("SELECT 1 FROM mobile_migrations WHERE id='auto-supply-default-on-v1'").get()){
@@ -156,6 +161,7 @@ export function createMobileService(options={}){
  // Only remember persisted bytes for this transaction. Every new request still
  // reads SQLite, including changes committed by another service instance.
  let requestProfileData=null,requestRoomChanges=null,requestCursorUndo=null,requestInviteBonuses=null;
+ let requestSavedRooms=null,requestCreatedRooms=null,requestRemovedOwned=null,requestFlushedVolatile=null,requestDeferredRoom=null;
  const readInviteCapBonus=owner=>{
   if(!energyEnabled)return {count:0,maximum:0};
   if(requestInviteBonuses?.has(owner))return requestInviteBonuses.get(owner);
@@ -163,24 +169,98 @@ export function createMobileService(options={}){
  };
  const playerEnergyCap=p=>effectiveEnergyCap(p.level,operationGameSettings,readInviteCapBonus(p.id).count);
  const roomListeners=new Set(),roomVersions=new Map(),cursorRooms=new Map(),cheerRooms=new Map(),cheerRates=new Map();let cheerSeq=clock();
- const realtimeCounters={roomReads:0,authorizations:0,cursorWrites:0,cursorFlushes:0};
+ const realtimeCounters={roomReads:0,authorizations:0,cursorWrites:0,cursorFlushes:0,roomFlushes:0,volatileMoves:0,volatileHeartbeats:0};
  const markRoom=(roomId,kind={room:true,cursors:true})=>{if(requestRoomChanges){const old=requestRoomChanges.get(roomId);requestRoomChanges.set(roomId,{room:kind.room||old?.room,cursors:kind.cursors||old?.cursors,cheers:kind.cheers||old?.cheers});}else{commitEpoch++;for(const listener of roomListeners)listener(roomId,kind);}};
  // Read caches. Every committed write on this connection bumps commitEpoch; PRAGMA data_version moves when another
  // connection commits. Realtime reads of one committed state share a single parsed room (read-only: handle() always
  // parses its own copy, since actions mutate it) and one card per member, instead of each peer parsing the room again.
- let commitEpoch=0;const dataVersionStatement=db.prepare('PRAGMA data_version');
- const readKey=()=>commitEpoch+':'+dataVersionStatement.get().data_version;
+ let commitEpoch=0,durableEpoch=0;const dataVersionStatement=db.prepare('PRAGMA data_version');
+ const currentDataVersion=()=>dataVersionStatement.get().data_version;
+ const readKey=()=>commitEpoch+':'+currentDataVersion();
  const sharedRooms=new Map(),sharedRoomObjects=new WeakSet(),sharedMemberCards=new WeakMap();
+ // Coalesced in-memory room buffer for volatile writes (drag move frames and keepalive heartbeats).
+ // Durable writes (claim/drop/release/join/leave/management/close) always commit to SQLite immediately and clear dirty.
+ // External connection writes are detected via PRAGMA data_version so cross-process edits are never overwritten.
+ const VOLATILE_ROOM_CAP=256;
+ const volatileRooms=new Map();
+ const saveRoomStatement=db.prepare('INSERT INTO mobile_rooms VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET completed_at=excluded.completed_at,closed_at=excluded.closed_at,data=excluded.data');
+ const getVolatileEntry=roomId=>{
+  const entry=volatileRooms.get(roomId);if(!entry)return null;
+  if(entry.dataVersion!==currentDataVersion()){volatileRooms.delete(roomId);return null;}
+  return entry;
+ };
  const readSharedRoom=roomId=>{
   const key=readKey(),hit=sharedRooms.get(roomId);if(hit?.key===key)return hit.room;
-  sharedRooms.delete(roomId);const room=readRoom(roomId);sharedRoomObjects.add(room);sharedRooms.set(roomId,{key,room});
+  const live=getVolatileEntry(roomId);
+  sharedRooms.delete(roomId);const room=live?live.room:readRoom(roomId);sharedRoomObjects.add(room);sharedRooms.set(roomId,{key,room});
   if(sharedRooms.size>256)sharedRooms.delete(sharedRooms.keys().next().value);return room;
  };
- // Lists that only change when a room row changes: each owner's rooms (profileView), the open public tables (lobby,
- // friends) and the daily finished count. A save bumps the owner's / public generation; a rollback drops them all.
- let publicGeneration=0,settlementGeneration=0;const ownerGenerations=new Map(),ownedRoomRows=new Map();let openPublicRows=null,dailyFinishedMemo=null;
- const touchRoomLists=room=>{publicGeneration++;ownerGenerations.set(room.ownerId,(ownerGenerations.get(room.ownerId)??0)+1);};
- const dropReadCaches=()=>{commitEpoch++;sharedRooms.clear();ownedRoomRows.clear();openPublicRows=null;dailyFinishedMemo=null;publicGeneration++;settlementGeneration++;};
+ // Incremental lightweight room list caches: store compact ~500B summaries instead of 100KB full rooms,
+ // update O(1) on room commits, and reload automatically whenever PRAGMA data_version changes externally.
+ let settlementGeneration=0;const ownedRoomCache=new Map();let openPublicCache=null,dailyFinishedMemo=null;
+ const roomListSummary=room=>({
+  id:room.id,ownerId:room.ownerId,visibility:room.visibility,title:room.title,artwork:room.artwork,
+  ...(room.customImage?{customImage:room.customImage}:{}),
+  mobilePieces:room.mobilePieces,mobileMode:room.mobileMode,mobileDay:room.mobileDay,
+  mobileInviteCode:room.mobileInviteCode??null,createdAt:room.createdAt,expiresAt:room.expiresAt,
+  lastPlayedAt:room.lastPlayedAt,lastLeftAt:room.lastLeftAt,completedAt:room.completedAt,
+  closedAt:room.closedAt??null,acceptingNew:room.acceptingNew,startedAt:room.startedAt,
+  playerLimit:room.playerLimit,diagnostic:room.diagnostic,
+  placed:Number.isInteger(room.placed)?room.placed:engine.placedCount(room.puzzle),
+  upgradedArtwork:typeof room.upgradedArtwork==='boolean'?room.upgradedArtwork:engine.roomUsesUpgradedArtwork(room),
+  puzzle:{imageId:room.puzzle.imageId,cols:room.puzzle.cols,rows:room.puzzle.rows},
+  members:room.members.map(({id,name,guestId,accountId,lastSeen})=>({id,name,guestId,accountId,lastSeen})),
+ });
+ const applyRoomToPublicCache=(cache,room)=>{
+  if(room.visibility==='public'&&room.completedAt===null&&!room.closedAt){
+   const existed=cache.byId.has(room.id);
+   cache.byId.set(room.id,roomListSummary(room));
+   if(!existed)cache.list=null;
+   else if(cache.list){const idx=cache.list.findIndex(item=>item.id===room.id);if(idx>=0)cache.list[idx]=cache.byId.get(room.id);else cache.list=null;}
+  }else if(cache.byId.delete(room.id)){cache.list=null;}
+ };
+ const applyRoomToOwnedCache=(entry,room,created)=>{
+  if(room.closedAt||room.diagnostic===true){entry.byId.delete(room.id);return;}
+  if(entry.byId.has(room.id)){entry.byId.set(room.id,roomListSummary(room));return;}
+  if(created){
+   const next=new Map([[room.id,roomListSummary(room)]]);
+   for(const [k,v]of entry.byId)next.set(k,v);
+   entry.byId=next;
+  }
+ };
+ const touchCachedMemberSeen=(room,memberId,now)=>{
+  const dv=currentDataVersion();
+  if(openPublicCache&&openPublicCache.dataVersion===dv){
+   const pub=openPublicCache.byId.get(room.id);
+   if(pub){pub.lastPlayedAt=room.lastPlayedAt;pub.expiresAt=room.expiresAt;const m=pub.members.find(x=>x.id===memberId);if(m)m.lastSeen=now;}
+  }
+  const owned=ownedRoomCache.get(room.ownerId);
+  if(owned&&owned.dataVersion===dv){
+   const item=owned.byId.get(room.id);
+   if(item){item.lastPlayedAt=room.lastPlayedAt;item.expiresAt=room.expiresAt;const m=item.members.find(x=>x.id===memberId);if(m)m.lastSeen=now;}
+  }
+ };
+ const commitRoomListCaches=(savedRooms,createdRooms,removedOwned)=>{
+  const dv=currentDataVersion();
+  if(openPublicCache&&openPublicCache.dataVersion===dv){
+   for(const {room,listChanged}of savedRooms.values())if(listChanged)applyRoomToPublicCache(openPublicCache,room);
+  }
+  for(const {room,listChanged}of savedRooms.values()){
+   if(!listChanged)continue;
+   const entry=ownedRoomCache.get(room.ownerId);
+   if(entry&&entry.dataVersion===dv)applyRoomToOwnedCache(entry,room,createdRooms?.has(room.id)===true);
+  }
+  if(removedOwned?.length){
+   for(const {owner,roomId}of removedOwned){
+    const entry=ownedRoomCache.get(owner);
+    if(entry&&entry.dataVersion===dv)entry.byId.delete(roomId);
+   }
+  }
+ };
+ const dropReadCaches=()=>{
+  commitEpoch++;durableEpoch++;sharedRooms.clear();ownedRoomCache.clear();openPublicCache=null;dailyFinishedMemo=null;settlementGeneration++;
+  for(const [roomId,entry]of volatileRooms)if(!entry.dirty)volatileRooms.delete(roomId);
+ };
  const pruneCheers=(roomId,now)=>{
   const state=cheerRooms.get(roomId);if(state){state.items=state.items.filter(item=>item.at>now-15000).slice(-60);if(!state.items.length)cheerRooms.delete(roomId);}
   // Rate windows outlive the visible items, including when a sweep drops an empty room.
@@ -284,8 +364,84 @@ export function createMobileService(options={}){
  const seatLimit=room=>{const pieces=room.mobilePieces??room.puzzle.cols*room.puzzle.rows;return web?8:pieces>=500?8:pieces>=300?6:4;};
  // TapTap players open 500-piece tables from level 10; anyone may still join one.
  const pieceLevels=web?{}:{500:10},pieceLevel=pieces=>pieceLevels[pieces]??0;
- const readRoom=roomId=>{const row=db.prepare('SELECT data,closed_at FROM mobile_rooms WHERE id=?').get(roomId);if(!row||row.closed_at)fail(404,'ROOM_NOT_FOUND','房间不存在或已关闭');const room=JSON.parse(row.data);if(!web&&room.diagnostic!==true)room.persistent=true;room.playerLimit=seatLimit(room);return room;};
- const saveRoom=room=>{if(!web&&room.diagnostic!==true)room.persistent=true;const result=db.prepare('INSERT INTO mobile_rooms VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET completed_at=excluded.completed_at,closed_at=excluded.closed_at,data=excluded.data').run(room.id,room.ownerId,room.visibility,room.mobilePieces,room.createdAt,room.completedAt,room.closedAt??null,JSON.stringify(room));touchRoomLists(room);markRoom(room.id);return result;};
+ const loadRoomFromDb=roomId=>{const row=db.prepare('SELECT data,closed_at FROM mobile_rooms WHERE id=?').get(roomId);if(!row||row.closed_at)fail(404,'ROOM_NOT_FOUND','房间不存在或已关闭');const room=JSON.parse(row.data);if(!web&&room.diagnostic!==true)room.persistent=true;room.playerLimit=seatLimit(room);return room;};
+ const persistVolatileEntry=entry=>{
+  const room=entry.room;if(!web&&room.diagnostic!==true)room.persistent=true;
+  saveRoomStatement.run(room.id,room.ownerId,room.visibility,room.mobilePieces,room.createdAt,room.completedAt,room.closedAt??null,JSON.stringify(room));
+  for(const [clientId,st]of entry.streams)diagnosticActions.syncStream(room.id,clientId,st.memberId,st.connectionId,st.ordinal);
+  entry.dirty=false;entry.streams.clear();realtimeCounters.roomFlushes++;
+ };
+ const flushRooms=()=>{
+  const own=!db.isTransaction,dv=currentDataVersion(),written=[];let began=false;
+  try{
+   for(const [roomId,entry]of volatileRooms){
+    if(entry.dataVersion!==dv){volatileRooms.delete(roomId);continue;}
+    if(!entry.dirty)continue;
+    if(own&&!began){db.exec('BEGIN IMMEDIATE');began=true;}
+    const savedStreams=new Map(entry.streams);
+    persistVolatileEntry(entry);
+    written.push({entry,savedStreams});
+   }
+   if(began)db.exec('COMMIT');
+   if(written.length){const nextDv=currentDataVersion();for(const {entry}of written)entry.dataVersion=nextDv;}
+  }catch(error){
+   if(began){db.exec('ROLLBACK');for(const {entry,savedStreams}of written){entry.dirty=true;entry.streams=savedStreams;}}
+   throw error;
+  }
+ };
+ const roomFlushTimer=setInterval(()=>{try{flushRooms();}catch(error){console.warn('mobile room flush failed:',error.message);}},options.roomFlushMs??500);roomFlushTimer.unref();
+ const cacheVolatileRoom=(room,{dirty=false,streams}={})=>{
+  if(!volatileRooms.has(room.id)&&volatileRooms.size>=VOLATILE_ROOM_CAP){
+   const oldestKey=volatileRooms.keys().next().value,oldest=volatileRooms.get(oldestKey);
+   if(oldest?.dirty&&oldest.dataVersion===currentDataVersion()){
+    if(db.isTransaction)persistVolatileEntry(oldest);
+    else flushRooms();
+   }
+   volatileRooms.delete(oldestKey);
+  }
+  volatileRooms.delete(room.id);
+  volatileRooms.set(room.id,{room,dataVersion:currentDataVersion(),durableEpoch,dirty,streams:streams??new Map()});
+ };
+ const getOrLoadVolatileEntry=roomId=>{
+  const existing=getVolatileEntry(roomId);if(existing)return existing;
+  const room=loadRoomFromDb(roomId);
+  cacheVolatileRoom(room,{dirty:false});
+  return volatileRooms.get(roomId);
+ };
+ const readRoom=roomId=>{
+  if(requestSavedRooms?.has(roomId))return loadRoomFromDb(roomId);
+  const entry=getVolatileEntry(roomId);
+  if(entry){
+   if(db.isTransaction&&entry.dirty&&!requestFlushedVolatile?.has(roomId)){
+    const room=entry.room;if(!web&&room.diagnostic!==true)room.persistent=true;
+    saveRoomStatement.run(room.id,room.ownerId,room.visibility,room.mobilePieces,room.createdAt,room.completedAt,room.closedAt??null,JSON.stringify(room));
+    for(const [clientId,st]of entry.streams)diagnosticActions.syncStream(roomId,clientId,st.memberId,st.connectionId,st.ordinal);
+    requestFlushedVolatile?.add(roomId);
+   }
+   return structuredClone(entry.room);
+  }
+  return loadRoomFromDb(roomId);
+ };
+ const saveRoom=(room,{listChanged=true,markKind={room:true,cursors:true}}={})=>{
+  if(!web&&room.diagnostic!==true)room.persistent=true;
+  const result=saveRoomStatement.run(room.id,room.ownerId,room.visibility,room.mobilePieces,room.createdAt,room.completedAt,room.closedAt??null,JSON.stringify(room));
+  if(markKind)markRoom(room.id,markKind);
+  if(requestSavedRooms){
+   if(requestDeferredRoom?.id===room.id)requestDeferredRoom=null;
+   const prev=requestSavedRooms.get(room.id);
+   requestSavedRooms.set(room.id,{room,listChanged:listChanged||prev?.listChanged===true});
+  }else{
+   if(listChanged){
+    const dv=currentDataVersion();
+    if(openPublicCache&&openPublicCache.dataVersion===dv)applyRoomToPublicCache(openPublicCache,room);
+    const owned=ownedRoomCache.get(room.ownerId);
+    if(owned&&owned.dataVersion===dv)applyRoomToOwnedCache(owned,room,false);
+   }
+   if(room.closedAt)volatileRooms.delete(room.id);
+   else cacheVolatileRoom(room,{dirty:false});
+  }
+  return result;
+ };
  const pruneRoomCursors=room=>{
   rememberCursors(room.id);const state=cursorState(room.id);
   if(room.closedAt){state.clear();db.prepare('DELETE FROM mobile_cursors WHERE room_id=?').run(room.id);return;}
@@ -299,21 +455,60 @@ export function createMobileService(options={}){
  const social=createMobileSocial({db,readProfile,replay,readRoom,authorizeRoom:authorize,roomCard:card,openPublicRooms:()=>openPublicRooms(),blockedWords:options.socialBlockedWords,privateMessages});
  const privacy=createMobilePrivacy({db});
  const roomHistory=createMobileRoomHistory({db,card});
- {const removeOwned=roomHistory.removeOwned;roomHistory.removeOwned=(owner,roomId,now)=>{const result=removeOwned(owner,roomId,now);ownerGenerations.set(owner,(ownerGenerations.get(owner)??0)+1);return result;};}
- // profileView rides on every room action reply: parse an owner's rooms once per change of those rooms, not per reply.
+ {const removeOwned=roomHistory.removeOwned;roomHistory.removeOwned=(owner,roomId,now)=>{const result=removeOwned(owner,roomId,now);if(requestRemovedOwned)requestRemovedOwned.push({owner,roomId});else{const entry=ownedRoomCache.get(owner);if(entry&&entry.dataVersion===currentDataVersion())entry.byId.delete(roomId);}return result;};}
+ // Incremental owner-room card cache: never re-reads or re-parses completed historical rooms on room updates.
  const ownedRoomCards=(owner,now)=>{
-  const key=(ownerGenerations.get(owner)??0)+':'+dataVersionStatement.get().data_version;let hit=ownedRoomRows.get(owner);
-  if(hit?.key!==key){
-   hit={key,rooms:db.prepare('SELECT data FROM mobile_rooms WHERE owner=? AND closed_at IS NULL AND json_extract(data,\'$.diagnostic\') IS NOT 1 AND NOT EXISTS(SELECT 1 FROM mobile_room_list_removals x WHERE x.owner=mobile_rooms.owner AND x.room_id=mobile_rooms.id) ORDER BY created_at DESC').all(owner).map(row=>JSON.parse(row.data))};
-   ownedRoomRows.delete(owner);ownedRoomRows.set(owner,hit);if(ownedRoomRows.size>2048)ownedRoomRows.delete(ownedRoomRows.keys().next().value);
+  const dv=currentDataVersion();let hit=ownedRoomCache.get(owner);
+  if(!hit||hit.dataVersion!==dv){
+   const byId=new Map();
+   for(const row of db.prepare('SELECT data FROM mobile_rooms WHERE owner=? AND closed_at IS NULL AND json_extract(data,\'$.diagnostic\') IS NOT 1 AND NOT EXISTS(SELECT 1 FROM mobile_room_list_removals x WHERE x.owner=mobile_rooms.owner AND x.room_id=mobile_rooms.id) ORDER BY created_at DESC').all(owner)){
+    const room=JSON.parse(row.data);if(!web&&room.diagnostic!==true)room.persistent=true;room.playerLimit=seatLimit(room);
+    byId.set(room.id,roomListSummary(room));
+   }
+   hit={dataVersion:dv,byId};
+   ownedRoomCache.delete(owner);ownedRoomCache.set(owner,hit);if(ownedRoomCache.size>2048)ownedRoomCache.delete(ownedRoomCache.keys().next().value);
   }
-  return hit.rooms.map(r=>({...card(r,now),...(r.completedAt!==null?{title:'已完成'}:{}),inviteCode:r.mobileInviteCode??null}));
+  let items=[...hit.byId.values()];
+  if(requestSavedRooms?.size||requestRemovedOwned?.length||requestDeferredRoom){
+   const removed=new Set((requestRemovedOwned??[]).filter(r=>r.owner===owner).map(r=>r.roomId));
+   const map=new Map();
+   for(const r of items)if(!removed.has(r.id))map.set(r.id,r);
+   const pending=[...(requestSavedRooms?.values()??[]),...(requestDeferredRoom?[{room:requestDeferredRoom}]:[])];
+   for(const {room}of pending){
+    if(room.ownerId!==owner)continue;
+    if(room.closedAt||room.diagnostic===true||removed.has(room.id)){map.delete(room.id);continue;}
+    if(map.has(room.id))map.set(room.id,roomListSummary(room));
+    else if(requestCreatedRooms?.has(room.id)){
+     const next=new Map([[room.id,roomListSummary(room)]]);
+     for(const [k,v]of map)next.set(k,v);
+     map.clear();for(const [k,v]of next)map.set(k,v);
+    }
+   }
+   items=[...map.values()];
+  }
+  return items.map(r=>({...card(r,now),...(r.completedAt!==null?{title:'已完成'}:{}),inviteCode:r.mobileInviteCode??null}));
  };
- // The open public tables, newest first (lobby, friends' tables). Parsed once per change of any public room.
+ // Incremental open public room cache (lobby & friends' tables): O(1) per-room update instead of full 6MB re-parse.
  const openPublicRooms=()=>{
-  const key=publicGeneration+':'+dataVersionStatement.get().data_version;
-  if(openPublicRows?.key!==key)openPublicRows={key,rooms:db.prepare("SELECT data FROM mobile_rooms WHERE visibility='public' AND completed_at IS NULL AND closed_at IS NULL ORDER BY created_at DESC").all().map(row=>JSON.parse(row.data))};
-  return openPublicRows.rooms;
+  const dv=currentDataVersion();
+  if(!openPublicCache||openPublicCache.dataVersion!==dv){
+   const byId=new Map();
+   for(const row of db.prepare("SELECT data FROM mobile_rooms WHERE visibility='public' AND completed_at IS NULL AND closed_at IS NULL ORDER BY created_at DESC").all()){
+    const room=JSON.parse(row.data);if(!web&&room.diagnostic!==true)room.persistent=true;room.playerLimit=seatLimit(room);
+    byId.set(room.id,roomListSummary(room));
+   }
+   openPublicCache={dataVersion:dv,byId,list:[...byId.values()]};
+  }
+  if(requestSavedRooms?.size){
+   const map=new Map(openPublicCache.byId);let changed=false;
+   for(const {room}of requestSavedRooms.values()){
+    if(room.visibility==='public'&&room.completedAt===null&&!room.closedAt){map.set(room.id,roomListSummary(room));changed=true;}
+    else if(map.delete(room.id))changed=true;
+   }
+   if(changed)return [...map.values()].sort((a,b)=>b.createdAt-a.createdAt);
+  }
+  if(!openPublicCache.list)openPublicCache.list=[...openPublicCache.byId.values()].sort((a,b)=>b.createdAt-a.createdAt);
+  return openPublicCache.list;
  };
  /** Per-member extras of a room reply. On a shared (realtime) room they are worked out once per committed state. */
  const memberCard=(room,member,now)=>{
@@ -328,7 +523,7 @@ export function createMobileService(options={}){
  const displayPhoto=(photo,request)=>photo&&request.artworkSnapshot===true?engine.activeArtworkPhoto(photo):photo;
  const creationArtwork=(photo,pieces,request)=>engine.currentRoomArtwork(engine.RESTORABLE_PHOTOS.find(item=>item.id===photo.id)??photo,pieces,request.artworkSnapshot!==true);
  function requireArtworkClient(room,request){if(engine.roomUsesUpgradedArtwork(room)&&request.artworkSnapshot!==true)fail(409,'ARTWORK_CLIENT_UPDATE_REQUIRED','这间拼图使用新版图片，请刷新页面或更新小游戏后重新进入');}
- function card(room,now){const photo=photoOf(room);return {id:room.id,title:room.title||photo?.title||'一起拼图',imageId:room.puzzle.imageId,pieces:room.mobilePieces,actualPieces:room.puzzle.cols*room.puzzle.rows,visibility:room.visibility,players:room.members.filter(m=>now-m.lastSeen<engine.ONLINE_MS).length,maxPlayers:seatLimit(room),placed:engine.placedCount(room.puzzle),completed:room.completedAt!==null,acceptingNew:room.acceptingNew!==false,started:room.startedAt!==null,startedAt:room.startedAt,createdAt:room.createdAt,expiresAt:room.expiresAt,lastPlayedAt:room.lastPlayedAt,direction:photo?directionOf(photo):'landscape',artwork:engine.resolveRoomArtwork(room,engine.RESTORABLE_PHOTOS),photo,thumbSrc:photo?.thumbSrc};}
+ function card(room,now){const photo=photoOf(room);return {id:room.id,title:room.title||photo?.title||'一起拼图',imageId:room.puzzle.imageId,pieces:room.mobilePieces,actualPieces:room.puzzle.cols*room.puzzle.rows,visibility:room.visibility,players:room.members.filter(m=>now-m.lastSeen<engine.ONLINE_MS).length,maxPlayers:seatLimit(room),placed:Number.isInteger(room.placed)?room.placed:engine.placedCount(room.puzzle),completed:room.completedAt!==null,acceptingNew:room.acceptingNew!==false,started:room.startedAt!==null,startedAt:room.startedAt,createdAt:room.createdAt,expiresAt:room.expiresAt,lastPlayedAt:room.lastPlayedAt,direction:photo?directionOf(photo):'landscape',artwork:engine.resolveRoomArtwork(room,engine.RESTORABLE_PHOTOS),photo,thumbSrc:photo?.thumbSrc};}
  function snapshotView(room,now,since=null,identity=null){const result=engine.roomUpdate(room,now,since);result.requestedPieces=room.mobilePieces;result.maxPlayers=seatLimit(room);if(room.mobileMode==='level')result.levelId=room.mobileLevelId;const preview=tapPreview.descriptor(room);if(preview)result.tapPreview=preview;if(room.diagnostic===true)result.diagnostic=true;result.artwork=engine.resolveRoomArtwork(room,engine.RESTORABLE_PHOTOS);result.photo=photoOf(room);if(identity===room.ownerId&&room.mobileInviteCode)result.inviteCode=room.mobileInviteCode;result.members=result.members.map(m=>{const member=room.members.find(p=>p.id===m.id),extra=member?memberCard(room,member,now):null;return {...m,contribution:extra?.contribution??0,code:extra?.code??null,level:extra?.level??0,decoration:extra?.decoration??null};});if(identity&&room.completedAt!==null&&room.diagnostic!==true){const award=db.prepare('SELECT energy,contribution FROM mobile_settlements WHERE room_id=? AND owner=?').get(room.id,identity);result.mobileResult={roomId:room.id,contribution:award?.contribution??0,xp:room.mobileContributionXp?.[identity]??award?.contribution??0,energy:award?.energy??0,...collection.completion(identity,room.id),ranking:Object.entries(room.achievements?.contributors??{}).filter(([,c])=>c.count>0).sort((x,y)=>y[1].count-x[1].count).slice(0,8).map(([owner,c])=>({name:readProfile(owner,now).name,code:social.person(owner,now).code,contribution:c.count,mine:owner===identity}))};if(room.mobileMode==='level'&&identity===room.ownerId){const progress=levels.progress(identity).find(row=>row.level_id===room.mobileLevelId),firstClear=progress?.room_id===room.id;result.mobileResult.levelClear={levelId:room.mobileLevelId,energy:firstClear?progress.energy:0,firstClear,...levels.destination(room.mobileLevelId)};}}return result;}
  function authorize(room,request,now){
   request.identity=resolveIdentity(request.identity);
@@ -339,11 +534,17 @@ export function createMobileService(options={}){
  function cursorMembers(room,now){return room.members.filter(m=>m.lastSeen>0).map(m=>{const extra=m.guestId?memberCard(room,m,now):null;return {playerId:m.id,name:m.name,color:m.color,level:extra?extra.level:readProfile(m.guestId,now).level,decoration:extra?extra.decoration:collection.equipped(m.guestId)};});}
  function cursorsView(room,now,members=cursorMembers(room,now),refresh=false){return {cursors:[...cursorState(room.id,refresh)].flatMap(([playerId,value])=>{const member=members.find(m=>m.playerId===playerId);return value.point&&member?[{...value.point,...member,updatedAt:now,positionUpdatedAt:value.updatedAt}]:[];}),serverTime:now};}
  function realtimeAuthorize(context){
-  realtimeCounters.authorizations++;const now=clock(),room=readSharedRoom(context.roomId);requireArtworkClient(room,context);
-  context.rawIdentity??=context.identity;context.identity=resolveIdentity(context.rawIdentity);
+  const now=clock(),currentKey=readKey();
+  if(context.authKey===currentKey&&context.authIdentity===context.identity&&context.authToken===context.authorization&&context.authSnapshot===context.artworkSnapshot&&context.room?.id===context.roomId&&context.member&&context.member.lastSeen>0&&now-(context.authAt??0)<2000)return context;
+  realtimeCounters.authorizations++;
+  const room=readSharedRoom(context.roomId);requireArtworkClient(room,context);
+  if(context.rawIdentity===undefined||(context.authIdentity!==undefined&&context.identity!==context.authIdentity))context.rawIdentity=context.identity;
+  context.identity=resolveIdentity(context.rawIdentity);
   const member=authorize(room,context,now);
   if(member.lastSeen<=0)fail(409,'ROOM_ADMISSION_REQUIRED','请先重新连接房间');
-  context.room=room;context.member=member;context.cursorMembers=cursorMembers(room,now);context.version=roomVersions.get(room.id)??0;return context;
+  context.room=room;context.member=member;context.cursorMembers=cursorMembers(room,now);context.version=roomVersions.get(room.id)??0;
+  context.authKey=currentKey;context.authIdentity=context.identity;context.authToken=context.authorization;context.authSnapshot=context.artworkSnapshot;context.authAt=now;
+  return context;
  }
  const diagnosticTransport=Symbol('room-action-transport'),diagnosticConnections=new WeakMap(),openActionConnections=new Set();
  const diagnosticError=(error,context)=>({status:error.status??500,data:{...(context?.room?.diagnostic===true?{diagnostic:true}:{}),error:error.status?error.message:'房间动作暂时不可用',code:error.code??'DIAGNOSTIC_ACTION_FAILED',...(error.profile?{profile:error.profile}:{}),diagnosticTiming:{serverMs:0}}});
@@ -370,12 +571,12 @@ export function createMobileService(options={}){
   readRoom(context,since){realtimeCounters.roomReads++;realtimeAuthorize(context);return snapshotView(context.room,clock(),since,context.identity);},
   readCursors(context){if(context.version!==(roomVersions.get(context.roomId)??0))realtimeAuthorize(context);return cursorsView(context.room,clock(),context.cursorMembers);},
   writeCursor(context,input){if(context.version!==(roomVersions.get(context.roomId)??0))realtimeAuthorize(context);putCursor(context.room,context.member,input,clock());},
-  readCheers(context,after){if(context.version!==(roomVersions.get(context.roomId)??0))realtimeAuthorize(context);const data=cheersView(context.roomId,after,clock());return after===null?{...data,cheers:[]}:data;},
-  writeCheer(context,input){if(context.version!==(roomVersions.get(context.roomId)??0))realtimeAuthorize(context);putCheer(context.room,context.member,input,clock());},
+  readCheers(context,after){if(context.version!==(roomVersions.get(context.roomId)??0)||context.authKey!==readKey())realtimeAuthorize(context);const data=cheersView(context.roomId,after,clock());return after===null?{...data,cheers:[]}:data;},
+  writeCheer(context,input){if(context.version!==(roomVersions.get(context.roomId)??0)||context.authKey!==readKey())realtimeAuthorize(context);putCheer(context.room,context.member,input,clock());},
   actionCapabilities(context){requireDiagnosticContext(context);if(!diagnosticConnections.has(context)){const connection={id:id(),closed:false};diagnosticConnections.set(context,connection);openActionConnections.add(connection.id);}return {version:1,diagnosticOnly:context.room.diagnostic===true};},
   writeAction:writeDiagnostic,disconnectActions:disconnectDiagnostic,
   onChange(listener){roomListeners.add(listener);return ()=>roomListeners.delete(listener);},
-  stats:()=>({...realtimeCounters}),flush:flushCursors,
+  stats:()=>({...realtimeCounters}),flush:()=>{flushCursors();flushRooms();},
  };
  const diagnosticActions=createDiagnosticActions({db,readRoom,saveRoom,now:clock,isConnectionOpen:connectionId=>openActionConnections.has(connectionId),
   authorize(room,context){const member=authorize(room,context,clock());if(member.lastSeen<=0)fail(409,'ROOM_ADMISSION_REQUIRED','请先重新连接房间');return member;},
@@ -861,10 +1062,10 @@ export function createMobileService(options={}){
    // A public table that nobody is sitting at and that is still under 10% done drops out of the lobby five
    // minutes after the last sign of play; anyone joining or moving a piece brings it back. Invites, the
    // owner's list and friend links still reach it. Tables with more progress keep their usual lobby day.
-   const quietBarelyStarted=r=>r.members.every(m=>now-m.lastSeen>=engine.ONLINE_MS)&&engine.placedCount(r.puzzle)<0.1*r.puzzle.cols*r.puzzle.rows&&now-Math.max(r.lastPlayedAt??r.createdAt,r.lastLeftAt??0,...r.members.map(m=>m.lastSeen))>=LOBBY_QUIET_HIDE_MS;
+   const quietBarelyStarted=r=>r.members.every(m=>now-m.lastSeen>=engine.ONLINE_MS)&&(Number.isInteger(r.placed)?r.placed:engine.placedCount(r.puzzle))<0.1*r.puzzle.cols*r.puzzle.rows&&now-Math.max(r.lastPlayedAt??r.createdAt,r.lastLeftAt??0,...r.members.map(m=>m.lastSeen))>=LOBBY_QUIET_HIDE_MS;
    const limit=Math.max(1,Math.min(24,Number(url.searchParams.get('limit'))||12)),cursor=url.searchParams.get('cursor');
    let before=null;if(cursor){try{before=JSON.parse(Buffer.from(cursor,'base64url').toString());if(!Array.isArray(before)||![2,3].includes(before.length)||!Number.isSafeInteger(before[0])||before[0]<0||!requestKey(before.at(-1))||before.length===3&&!Number.isSafeInteger(before[1]))throw Error();}catch{fail(400,'INVALID_CURSOR','列表游标无效');}}
-   const listed=openPublicRooms().filter(r=>r.expiresAt>now&&!quietBarelyStarted(r)&&(request.artworkSnapshot===true||!engine.roomUsesUpgradedArtwork(r))),byId=new Map(listed.map(r=>[r.id,r]));
+   const listed=openPublicRooms().filter(r=>r.expiresAt>now&&!quietBarelyStarted(r)&&(request.artworkSnapshot===true||!(typeof r.upgradedArtwork==='boolean'?r.upgradedArtwork:engine.roomUsesUpgradedArtwork(r)))),byId=new Map(listed.map(r=>[r.id,r]));
    let cards=listed.map(r=>card(r,now));
    const dir=url.searchParams.get('direction'),pieces=Number(url.searchParams.get('pieces')),open=url.searchParams.get('open')==='1',active=url.searchParams.get('active')==='1';
    cards=cards.filter(r=>(!dir||dir==='all'||r.direction===dir)&&(!pieces||r.pieces===pieces)&&(!open||r.players<r.maxPlayers&&r.acceptingNew)&&(!active||r.players>0));
@@ -901,18 +1102,18 @@ export function createMobileService(options={}){
    if(!web&&mode==='selected'&&collection.packedImageIds(now).includes(photo.id)&&!collection.freeImageIds(now).includes(photo.id)&&!collection.ownsImage(p.id,photo.id,now))fail(403,'PACK_LOCKED',collection.albumOf(photo.id,now)?.id&&AD_UNLOCK_ALBUM_IDS.has(collection.albumOf(photo.id,now).id)?'这张图看两次广告就能解锁（每日限 1 张），解锁后再来开拼':'这张图在未解锁的图包里，请先解锁图包');
    const artwork=creationArtwork(photo,pieces,request),grid=mobileGridForPhoto({...photo,...artwork},pieces,mode);if(!grid)fail(400,'UNSUPPORTED_RESOLUTION','图片不支持该片数');
    if(mode==='daily'){
-    const existing=db.prepare("SELECT data FROM mobile_rooms WHERE visibility='public' AND completed_at IS NULL AND closed_at IS NULL ORDER BY created_at DESC").all().map(r=>JSON.parse(r.data)).find(r=>r.mobileDay===engine.dailyPuzzleDate(dailyClock(now))&&r.mobileMode==='daily'&&r.expiresAt>now&&r.members.filter(m=>now-m.lastSeen<engine.ONLINE_MS).length<seatLimit(r)&&r.acceptingNew!==false&&engine.resolveRoomArtwork(r,engine.RESTORABLE_PHOTOS)?.revision===artwork.revision);
-    if(existing)return join(existing,p,{},now,request);
+    const matchDaily=openPublicRooms().find(r=>r.mobileDay===engine.dailyPuzzleDate(dailyClock(now))&&r.mobileMode==='daily'&&r.expiresAt>now&&r.members.filter(m=>now-m.lastSeen<engine.ONLINE_MS).length<seatLimit(r)&&r.acceptingNew!==false&&engine.resolveRoomArtwork(r,engine.RESTORABLE_PHOTOS)?.revision===artwork.revision);
+    if(matchDaily)return join(readRoom(matchDaily.id),p,{},now,request);
    }
    const owned=db.prepare('SELECT COUNT(*) n FROM mobile_rooms WHERE owner=? AND completed_at IS NULL AND closed_at IS NULL AND COALESCE(json_extract(data,\'$.mobileMode\'),\'\') NOT IN (\'level\',\'postcard\') AND json_extract(data,\'$.diagnostic\') IS NOT 1 AND NOT EXISTS(SELECT 1 FROM mobile_room_list_removals x WHERE x.owner=mobile_rooms.owner AND x.room_id=mobile_rooms.id)').get(p.id).n;const ownLimit=web?3:5;if(mode!=='level'&&owned>=ownLimit)fail(409,'ROOM_LIMIT','最多保留'+ownLimit+'个未完成的自创房间入口，请先从自己的房间列表删除一间',{ownedRooms:profileView(p,now).ownedRooms});
    const needsTicket=mode!=='level'&&!web&&(visibility==='private'||mode==='selected'&&!collection.ownsImage(p.id,photo.id,now)),starter=needsTicket&&p.starterSelectionAvailable;
    if(needsTicket&&!starter&&p.supply.create<1)fail(402,'CREATE_TICKET_REQUIRED','需要1张建房券');
    const room={id:id(),ownerId:p.id,visibility,title:photo.title,artwork,puzzle:engine.createFittedPuzzle(photo.id,grid.cols,grid.rows),mobilePieces:pieces,mobileMode:mode,mobileDay:mode==='daily'?engine.dailyPuzzleDate(dailyClock(now)):null,mobileInviteCode:visibility==='private'?randomBytes(16).toString('hex'):null,revision:0,createdAt:now,expiresAt:now+30*86400000,completedAt:null,retentionVersion:2,lastPlayedAt:now,members:[],leases:{},startedAt:null,participants:{}};
    if(level)room.mobileLevelId=level.id;
-   if(starter)p.starterSelectionAvailable=false;else if(needsTicket)p.supply.create--;saveRoom(room);events.record(p.id,'room-create',room.id,{mode,pieces,visibility},now);if(level)events.record(p.id,'level-start',room.id,{levelId:level.id,pieces},now);return join(room,p,{},now,request);
+   if(starter)p.starterSelectionAvailable=false;else if(needsTicket)p.supply.create--;requestCreatedRooms?.add(room.id);saveRoom(room);events.record(p.id,'room-create',room.id,{mode,pieces,visibility},now);if(level)events.record(p.id,'level-start',room.id,{levelId:level.id,pieces},now);return join(room,p,{},now,request);
   });
   const match=/^\/api\/rooms\/([a-f0-9]{32})(?:\/(join|cursors|cheers|chat|assistance|management|continuation|invitation|tap-preview))?$/.exec(path);
-  if(!match)fail(404,'NOT_FOUND','接口不存在');const room=readRoom(match[1]),part=match[2];
+  if(!match)fail(404,'NOT_FOUND','接口不存在');const preloadedRoom=request[diagnosticTransport]?.room;const room=preloadedRoom&&preloadedRoom.id===match[1]?preloadedRoom:readRoom(match[1]),part=match[2];
   if(room.diagnostic===true&&(room.ownerId!==p.id||!diagnosticAllowed(p.id)))fail(403,'DIAGNOSTIC_FORBIDDEN','该测试房间仅对指定账号开放');
   if(part!=='management'&&method!=='DELETE'&&!(method==='POST'&&!part&&input.type==='leave'))requireArtworkClient(room,request);
   if(part==='join'&&method==='POST')return join(room,p,input,now,request);
@@ -970,7 +1171,11 @@ export function createMobileService(options={}){
   if(input.type==='drop'&&!requestKey(input.requestId))fail(400,'REQUEST_ID_REQUIRED','拼合操作缺少有效请求编号');
   const requestInput=input;
   const act=(input=requestInput,actOptions={})=>{
-   const before=structuredClone(room.puzzle.groups),oldContrib=room.achievements?.contributors?.[p.id]?.count??0;
+   const isGroupTopologyOp=input.type==='drop'||input.type==='shuffle'||input.type==='batch';
+   const isLightDragOp=input.type==='claim'||input.type==='move'||input.type==='release';
+   const before=isGroupTopologyOp?structuredClone(room.puzzle.groups):null,oldContrib=room.achievements?.contributors?.[p.id]?.count??0;
+   const wasStarted=room.startedAt!==null,wasOnline=now-member.lastSeen<engine.ONLINE_MS,prevName=member.name,prevLeaseCount=Object.keys(room.leases).length;
+   const prevGroup=input.type==='move'?room.puzzle.groups.find(g=>g.id===input.groupId):null,prevDx=prevGroup?.dx,prevDy=prevGroup?.dy;
    room.mobileContributionXp??=Object.fromEntries(Object.entries(room.achievements?.contributors??{}).map(([owner,value])=>[owner,value.count]));
    member.name=p.name;engine.applyAction(room,member,input,now);
    if(input.type==='claim'&&tapPreview.allowed(room))room.leases[input.groupId].previewId=id();
@@ -984,9 +1189,28 @@ export function createMobileService(options={}){
     mobileContribution=grantContribution(room,p,{requestId:input.requestId,groupId:input.groupId,beforeGroups:before},now);
     recordPlayerSnaps(room,p.id,before,input.groupId);
    }
-   room.revision++;engine.recordRoomChange(room,before);settle(room,now,p);
+   const wasSettled=room.mobileSettled===true;
+   settle(room,now,p);
+   const settledNow=!wasSettled&&room.mobileSettled===true;
+   const isNoopHeartbeat=input.type==='heartbeat'&&input.historyJoin!==true&&!settledNow&&wasOnline&&prevName===p.name&&Object.keys(room.leases).length===prevLeaseCount;
+   if(!isNoopHeartbeat){
+    room.revision++;
+    if(before)engine.recordRoomChange(room,before);
+    else if(input.type==='move'){
+     const moved=!!prevGroup&&(prevGroup.dx!==prevDx||prevGroup.dy!==prevDy);
+     room.syncHistory=[...(room.syncHistory||[]),{revision:room.revision,changed:moved?[prevGroup.id]:[],removed:[]}].slice(-96);
+    }else{
+     room.syncHistory=[...(room.syncHistory||[]),{revision:room.revision,changed:[],removed:[]}].slice(-96);
+    }
+   }
    if(actOptions.deferSave)return mobileContribution?{mobileContribution}:{};
-   saveRoom(room);if(input.type==='leave')pruneRoomCursors(room);saveProfile(p);return {...snapshotView(room,now,since,p.id),profile:profileView(p,now),...(mobileContribution?{mobileContribution}:{})};
+   const listChanged=settledNow||input.type==='leave'||!wasOnline||prevName!==p.name||(input.type==='claim'&&!wasStarted)||(input.type==='heartbeat'&&input.historyJoin===true)||(isGroupTopologyOp&&(added>0||room.completedAt!==null));
+   const markKind=isNoopHeartbeat?null:{room:true,cursors:input.type==='leave'};
+   if(request[diagnosticTransport]?.deferSave){request[diagnosticTransport].saveHint={listChanged,markKind};requestDeferredRoom=room;}
+   else saveRoom(room,{listChanged,markKind});
+   if(input.type==='leave')pruneRoomCursors(room);
+   if(!isLightDragOp)saveProfile(p);
+   return {...snapshotView(room,now,since,p.id),...(isLightDragOp?{}:{profile:profileView(p,now)}),...(mobileContribution?{mobileContribution}:{})};
   };
   // Only drops affect growth: avoid writing permanent receipts for heartbeat/move polling.
   if(input.type==='batch')return soloBatch({room,member,p,input,now,since,act});
@@ -1021,7 +1245,7 @@ export function createMobileService(options={}){
    const photo=galleryPhotos(now).find(item=>item.id===row.image_id);if(!photo)fail(409,'TUANZI_CARD_UNAVAILABLE','这张图暂时不能拼');
    const artwork=creationArtwork(photo,row.pieces,request),grid=mobileGridForPhoto({...photo,...artwork},row.pieces,'postcard');if(!grid)fail(400,'UNSUPPORTED_RESOLUTION','图片不支持该片数');
    const room={id:id(),ownerId:p.id,visibility:'private',title:photo.title,artwork,puzzle:engine.createFittedPuzzle(photo.id,grid.cols,grid.rows),mobilePieces:row.pieces,mobileMode:'postcard',mobileDay:null,mobileInviteCode:randomBytes(16).toString('hex'),revision:0,createdAt:now,expiresAt:now+30*86400000,completedAt:null,retentionVersion:2,lastPlayedAt:now,members:[],leases:{},startedAt:null,participants:{},tuanziCard:{owner:p.id,cardId:card[1]}};
-   saveRoom(room);events.record(p.id,'room-create',room.id,{mode:'postcard',pieces:row.pieces,visibility:'private'},now);return join(room,p,{},now,request);
+   requestCreatedRooms?.add(room.id);saveRoom(room);events.record(p.id,'room-create',room.id,{mode:'postcard',pieces:row.pieces,visibility:'private'},now);return join(room,p,{},now,request);
   });
   fail(404,'NOT_FOUND','接口不存在');
  }
@@ -1048,9 +1272,117 @@ export function createMobileService(options={}){
     db.prepare('INSERT INTO mobile_taptap_sessions VALUES(?,?,?) ON CONFLICT(session_identity) DO UPDATE SET canonical_identity=excluded.canonical_identity,updated_at=excluded.updated_at').run(sessionIdentity,canonical,now);
     if(!account)db.prepare('INSERT INTO mobile_taptap_codes VALUES(?,?,?,?)').run(codeHash,providerKey,canonical,now);
     const p=readProfile(canonical,now);const nickname=displayName(request.nickname)||(existing?.nickname??null);if(nickname){p.name=nickname;p.nameSource='taptap';saveProfile(p);}
-    db.exec('COMMIT');commitEpoch++;return {status:200,data:{bound:true,identity:'taptap',taptap:taptapView(canonical),profile:profileView(p,now)}};
+    db.exec('COMMIT');commitEpoch++;durableEpoch++;return {status:200,data:{bound:true,identity:'taptap',taptap:taptapView(canonical),profile:profileView(p,now)}};
    }catch(error){db.exec('ROLLBACK');dropReadCaches();throw error;}
   }catch(error){return {status:error.status??500,data:{error:error.status?error.message:'TapTap账号绑定暂时失败',code:error.code??'TAPTAP_BIND_FAILED'}};}
+ }
+ const cloneRoomForVolatile=(room,memberId,groupId)=>{
+  const mIdx=room.members.findIndex(m=>m.id===memberId);
+  const members=room.members.slice();
+  if(mIdx>=0)members[mIdx]={...members[mIdx]};
+  let puzzle=room.puzzle;
+  if(groupId!==undefined){
+   const gIdx=room.puzzle.groups.findIndex(g=>g.id===groupId);
+   if(gIdx>=0){const groups=room.puzzle.groups.slice();groups[gIdx]={...groups[gIdx]};puzzle={...room.puzzle,groups};}
+  }
+  const leases={...room.leases};
+  if(groupId!==undefined&&leases[groupId])leases[groupId]={...leases[groupId]};
+  return {room:{...room,members,leases,puzzle},member:mIdx>=0?members[mIdx]:null};
+ };
+ const carryMemberCards=(entry,oldRoom,nextRoom)=>{
+  sharedRoomObjects.add(nextRoom);
+  if(entry.durableEpoch===durableEpoch){
+   const oldCards=sharedMemberCards.get(oldRoom);
+   if(oldCards)sharedMemberCards.set(nextRoom,oldCards);
+  }else{
+   entry.durableEpoch=durableEpoch;
+  }
+ };
+ const publishVolatileRoom=(room,member,now,notifyPeers)=>{
+  touchCachedMemberSeen(room,member.id,now);
+  if(notifyPeers){
+   commitEpoch++;
+   const cacheKey=readKey();
+   sharedRooms.delete(room.id);sharedRoomObjects.add(room);sharedRooms.set(room.id,{key:cacheKey,room});
+   if(sharedRooms.size>256)sharedRooms.delete(sharedRooms.keys().next().value);
+   roomVersions.set(room.id,(roomVersions.get(room.id)??0)+1);
+   for(const listener of roomListeners)listener(room.id,{room:true,cursors:false});
+  }
+ };
+ function tryFastVolatileWsMove(request,transport,now,handlingAt){
+  const entry=getOrLoadVolatileEntry(transport.context.roomId),oldRoom=entry.room;
+  requireArtworkClient(oldRoom,request);
+  const member=authorize(oldRoom,request,now);
+  if(member.lastSeen<=0||now-member.lastSeen>=engine.ONLINE_MS)return null;
+  if(oldRoom.completedAt!==null&&!oldRoom.mobileSettled)return null;
+  let nextRoom=oldRoom,nextMember=member;
+  const res=diagnosticActions.tryVolatileMove(oldRoom,member,transport.input,transport.connectionId,entry.streams,(action,since)=>{
+   const cloned=cloneRoomForVolatile(oldRoom,member.id,action.groupId);
+   nextRoom=cloned.room;nextMember=cloned.member;
+   const prevGroup=nextRoom.puzzle.groups.find(g=>g.id===action.groupId),prevDx=prevGroup?.dx,prevDy=prevGroup?.dy;
+   engine.applyAction(nextRoom,nextMember,action,now);
+   nextRoom.revision++;
+   const moved=!!prevGroup&&(prevGroup.dx!==prevDx||prevGroup.dy!==prevDy);
+   nextRoom.syncHistory=[...(nextRoom.syncHistory||[]),{revision:nextRoom.revision,changed:moved?[prevGroup.id]:[],removed:[]}].slice(-96);
+   carryMemberCards(entry,oldRoom,nextRoom);
+   return {__volatileMove:true,room:nextRoom,data:snapshotView(nextRoom,now,since,request.identity)};
+  });
+  if(!res)return null;
+  entry.room=nextRoom;
+  entry.dirty=true;
+  entry.streams.set(res.stream.clientId,{memberId:res.stream.memberId,connectionId:res.stream.connectionId,ordinal:res.stream.ordinal});
+  volatileRooms.delete(nextRoom.id);volatileRooms.set(nextRoom.id,entry);
+  realtimeCounters.volatileMoves++;
+  publishVolatileRoom(nextRoom,nextMember,now,true);
+  if(nextRoom.diagnostic===true)res.data.diagnostic=true;
+  res.data.diagnosticTiming={serverMs:Math.max(0,performance.now()-handlingAt)};
+  return {status:200,data:res.data};
+ }
+ function tryFastHttpRoomVolatile(request,url,input,now){
+  if(request.method!=='POST'||!['move','heartbeat'].includes(input.type))return null;
+  if(input.type==='heartbeat'&&input.historyJoin===true)return null;
+  const match=/^\/api\/rooms\/([a-f0-9]{32})$/.exec(url.pathname);if(!match)return null;
+  const sinceText=url.searchParams.get('since'),since=sinceText!==null?(/^\d+$/.test(sinceText)?Number(sinceText):null):(Number.isSafeInteger(input.since)&&input.since>=0?input.since:null);
+  const entry=getOrLoadVolatileEntry(match[1]),oldRoom=entry.room;
+  requireArtworkClient(oldRoom,request);
+  const member=authorize(oldRoom,request,now);
+  if(member.lastSeen<=0||now-member.lastSeen>=engine.ONLINE_MS)return null;
+  if(oldRoom.completedAt!==null&&!oldRoom.mobileSettled)return null;
+  if(input.type==='move'){
+   if(!Number.isInteger(input.groupId)||!Number.isInteger(input.seq)||input.seq<=0||!Number.isFinite(input.dx)||!Number.isFinite(input.dy)||Math.abs(input.dx)>20000||Math.abs(input.dy)>20000)return null;
+   const existingGroup=oldRoom.puzzle.groups.find(g=>g.id===input.groupId),existingLease=oldRoom.leases[input.groupId];
+   if(!existingGroup||existingGroup.locked||!existingLease||existingLease.playerId!==member.id||existingLease.expires<=now||input.seq<=existingLease.seq)return null;
+   const cloned=cloneRoomForVolatile(oldRoom,member.id,input.groupId),nextRoom=cloned.room,nextMember=cloned.member;
+   const group=nextRoom.puzzle.groups.find(g=>g.id===input.groupId),prevDx=group.dx,prevDy=group.dy;
+   engine.applyAction(nextRoom,nextMember,input,now);
+   nextRoom.revision++;
+   const moved=group.dx!==prevDx||group.dy!==prevDy;
+   nextRoom.syncHistory=[...(nextRoom.syncHistory||[]),{revision:nextRoom.revision,changed:moved?[group.id]:[],removed:[]}].slice(-96);
+   carryMemberCards(entry,oldRoom,nextRoom);
+   entry.room=nextRoom;entry.dirty=true;volatileRooms.delete(nextRoom.id);volatileRooms.set(nextRoom.id,entry);
+   realtimeCounters.volatileMoves++;
+   publishVolatileRoom(nextRoom,nextMember,now,true);
+   return {status:200,data:snapshotView(nextRoom,now,since,request.identity)};
+  }
+  // Routine keepalive heartbeat: skip SQLite room rewrite, revision++ and WS fanout when nothing visible changed.
+  const row=db.prepare('SELECT data FROM mobile_profiles WHERE id=?').get(request.identity);if(!row)return null;
+  const p=JSON.parse(row.data);if(needsName(p)||member.name!==p.name)return null;
+  if(energyEnabled){
+   const prevEnergy=p.energy;
+   restoreEnergy(p,now,operationGameSettings,{inviteBonus:readInviteCapBonus(p.id).count});
+   if(p.energy!==prevEnergy)return null;
+  }
+  for(const [gid,l]of Object.entries(oldRoom.leases)){
+   if(l.expires<=now||!oldRoom.puzzle.groups.some(g=>g.id===Number(gid)&&!g.locked))return null;
+  }
+  social.touch(p.id,now);
+  const cloned=cloneRoomForVolatile(oldRoom,member.id,Number.isInteger(input.groupId)?input.groupId:undefined),nextRoom=cloned.room,nextMember=cloned.member;
+  engine.applyAction(nextRoom,nextMember,input,now);
+  carryMemberCards(entry,oldRoom,nextRoom);
+  entry.room=nextRoom;entry.dirty=true;volatileRooms.delete(nextRoom.id);volatileRooms.set(nextRoom.id,entry);
+  realtimeCounters.volatileHeartbeats++;
+  publishVolatileRoom(nextRoom,nextMember,now,false);
+  return {status:200,data:snapshotView(nextRoom,now,since,request.identity)};
  }
  function handle(request){
   const now=clock(),handlingAt=performance.now();try{
@@ -1073,15 +1405,54 @@ export function createMobileService(options={}){
     if(roomId){const roomRow=db.prepare('SELECT data FROM mobile_rooms WHERE id=? AND closed_at IS NULL').get(roomId);if(roomRow){const room=JSON.parse(roomRow.data),admitted=room.members.some(member=>(member.guestId||member.accountId)===request.identity);if(admitted&&room.expiresAt>now&&(room.diagnostic!==true||room.ownerId===request.identity))roomContribution=room.achievements?.contributors?.[peer.owner]?.count??0;}}
     return {status:200,data:{player:{code:playerCard[1],name:profile.name,level:profile.level,decoration:collection.equipped(peer.owner)},stats:{...collection.playerStats(peer.owner,now),roomContribution},relationship:peer.relationship}};
    }
+   const transport=request[diagnosticTransport];
+   if(transport&&!transport.disconnect&&transport.input?.action?.type==='move'){
+    const fast=tryFastVolatileWsMove(request,transport,now,handlingAt);
+    if(fast)return fast;
+   }else if(!transport){
+    const fast=tryFastHttpRoomVolatile(request,url,input,now);
+    if(fast)return fast;
+   }
    social.guard(request,input,url,now);
-   db.exec('BEGIN IMMEDIATE');requestProfileData=new Map();requestRoomChanges=new Map();requestCursorUndo=new Map();requestInviteBonuses=new Map();
-   try{const p=readProfile(request.identity,now);if(needsName(p))p.name=randomName(p.id);saveProfile(p);social.touch(p.id,now);tuanziSide('activity',()=>tuanzi.activity(p.id,now));const transport=request[diagnosticTransport];
-    const execute=(action,since)=>{const before=structuredClone(p);try{return route(request,p,{...action,...(since!==undefined?{since}:{})},new URL('/api/rooms/'+transport.context.roomId,'http://mobile.invalid'),now);}catch(error){for(const key of Object.keys(p))delete p[key];Object.assign(p,before);throw error;}};
+   db.exec('BEGIN IMMEDIATE');requestProfileData=new Map();requestRoomChanges=new Map();requestCursorUndo=new Map();requestInviteBonuses=new Map();requestSavedRooms=new Map();requestCreatedRooms=new Set();requestRemovedOwned=[];requestFlushedVolatile=new Set();
+   try{
+    const isMoveAction=(transport?.input?.action?.type??input?.type)==='move';
+    const p=readProfile(request.identity,now);if(needsName(p))p.name=randomName(p.id);
+    if(!isMoveAction){saveProfile(p);social.touch(p.id,now);tuanziSide('activity',()=>tuanzi.activity(p.id,now));}
+    const execute=(action,since,preloadedRoom)=>{
+     const before=action.type==='drop'?structuredClone(p):null;
+     const subRequest=preloadedRoom?{...request,[diagnosticTransport]:{...transport,room:preloadedRoom,deferSave:true}}:request;
+     try{
+      const data=route(subRequest,p,{...action,...(since!==undefined?{since}:{})},new URL('/api/rooms/'+transport.context.roomId,'http://mobile.invalid'),now);
+      return preloadedRoom?{__actionResult:true,data,saveHint:subRequest[diagnosticTransport].saveHint}:data;
+     }catch(error){if(before){for(const key of Object.keys(p))delete p[key];Object.assign(p,before);}throw error;}
+    };
     const actionResult=transport?(transport.disconnect?diagnosticActions.disconnect(transport.context,transport.connectionId,execute):diagnosticActions.write(transport.context,transport.input,transport.connectionId,execute)):null;
-    const data=actionResult?actionResult.data:route(request,p,input,url,now);if(data?.room?.puzzle)requireArtworkClient(data.room,request);saveProfile(p);db.exec('COMMIT');commitEpoch++;if(requestEnergyEmpty)events.record(...requestEnergyEmpty);for(const [roomId,kind]of requestRoomChanges){if(kind.room)roomVersions.set(roomId,(roomVersions.get(roomId)??0)+1);for(const listener of roomListeners)listener(roomId,kind);}if(data?.diagnostic===true||transport){if(transport?.context.room.diagnostic===true)data.diagnostic=true;data.diagnosticTiming={serverMs:Math.max(0,performance.now()-handlingAt)};}return {status:actionResult?.status??(request.method==='POST'&&url.pathname==='/api/rooms'?201:200),data};}
+    const data=actionResult?actionResult.data:route(request,p,input,url,now);if(data?.room?.puzzle)requireArtworkClient(data.room,request);if(!isMoveAction)saveProfile(p);db.exec('COMMIT');commitEpoch++;durableEpoch++;
+    if(requestFlushedVolatile.size){
+     const dv=currentDataVersion();
+     for(const roomId of requestFlushedVolatile){
+      if(requestSavedRooms.has(roomId))continue;
+      const entry=volatileRooms.get(roomId);
+      if(entry){entry.dirty=false;entry.streams.clear();entry.dataVersion=dv;entry.durableEpoch=durableEpoch;realtimeCounters.roomFlushes++;}
+     }
+    }
+    if(requestSavedRooms.size){
+     const cacheKey=readKey();
+     for(const [roomId,{room}]of requestSavedRooms){
+      if(room.closedAt){sharedRooms.delete(roomId);volatileRooms.delete(roomId);}
+      else{
+       sharedRooms.delete(roomId);sharedRoomObjects.add(room);sharedRooms.set(roomId,{key:cacheKey,room});
+       if(sharedRooms.size>256)sharedRooms.delete(sharedRooms.keys().next().value);
+       cacheVolatileRoom(room,{dirty:false});
+      }
+     }
+    }
+    commitRoomListCaches(requestSavedRooms,requestCreatedRooms,requestRemovedOwned);
+    if(requestEnergyEmpty)events.record(...requestEnergyEmpty);for(const [roomId,kind]of requestRoomChanges){if(kind.room)roomVersions.set(roomId,(roomVersions.get(roomId)??0)+1);for(const listener of roomListeners)listener(roomId,kind);}if(data?.diagnostic===true||transport){if(transport?.context.room.diagnostic===true)data.diagnostic=true;data.diagnosticTiming={serverMs:Math.max(0,performance.now()-handlingAt)};}return {status:actionResult?.status??(request.method==='POST'&&url.pathname==='/api/rooms'?201:200),data};}
    catch(error){db.exec('ROLLBACK');dropReadCaches();if(requestEnergyEmpty)events.record(...requestEnergyEmpty);for(const [roomId,state]of requestCursorUndo)cursorRooms.set(roomId,state);throw error;}
   }catch(error){return {status:error.status??500,data:{error:error.status?error.message:'独立拼图服务暂时不可用',code:error.code??(error.status?'ROOM_ERROR':'INTERNAL_ERROR'),...(error.profile?{profile:error.profile}:{}),...(error.freeRemaining?{freeRemaining:error.freeRemaining}:{}),...(error.ownedRooms?{ownedRooms:error.ownedRooms}:{}),...(error.requiredLevel?{requiredLevel:error.requiredLevel}:{}),...(error.phrases?{phrases:error.phrases}:{})}};}
-  finally{requestRelease=undefined;requestEnergyEmpty=null;requestProfileData=null;requestRoomChanges=null;requestCursorUndo=null;requestInviteBonuses=null;}
+  finally{requestRelease=undefined;requestEnergyEmpty=null;requestProfileData=null;requestRoomChanges=null;requestCursorUndo=null;requestInviteBonuses=null;requestSavedRooms=null;requestCreatedRooms=null;requestRemovedOwned=null;requestFlushedVolatile=null;requestDeferredRoom=null;}
  }
- return {handle,bindTapTap,realtime,capabilities,contentStatus(){const selected=managedContent?.read()??null;return {contentReleaseId:selected?.releaseId??null};},startDaily(){dailyContent?.start();},pruneRequests,close(){clearTimeout(requestPruneStart);clearInterval(requestPruneTimer);clearTimeout(requestPruneStep);clearInterval(cursorTimer);clearInterval(cheerTimer);cheerRooms.clear();cheerRates.clear();flushCursors();tapPreview.clear();roomListeners.clear();dailyContent?.close();db.close();},mode:'mobile-v3-isolated'};
+ return {handle,bindTapTap,realtime,capabilities,contentStatus(){const selected=managedContent?.read()??null;return {contentReleaseId:selected?.releaseId??null};},startDaily(){dailyContent?.start();},pruneRequests,close(){clearTimeout(requestPruneStart);clearInterval(requestPruneTimer);clearTimeout(requestPruneStep);clearInterval(cursorTimer);clearInterval(roomFlushTimer);clearInterval(cheerTimer);cheerRooms.clear();cheerRates.clear();flushCursors();flushRooms();tapPreview.clear();roomListeners.clear();dailyContent?.close();db.close();},mode:'mobile-v3-isolated'};
 }

@@ -15,6 +15,7 @@ const PRESENCE_WRITE_MS=10000; // Keep persisted presence substantially fresher 
 export function createMobileSocial({db,readProfile,replay,readRoom,authorizeRoom,roomCard,blockedWords=DEFAULT_BLOCKED_WORDS,privateMessages=false,openPublicRooms=null}){
  db.exec(`
  CREATE TABLE IF NOT EXISTS mobile_social_players(owner TEXT PRIMARY KEY,code TEXT NOT NULL UNIQUE,last_seen INTEGER NOT NULL);
+ CREATE INDEX IF NOT EXISTS mobile_social_players_last_seen ON mobile_social_players(last_seen);
  CREATE TABLE IF NOT EXISTS mobile_friend_requests(sender TEXT NOT NULL,recipient TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(sender,recipient));
  CREATE TABLE IF NOT EXISTS mobile_friends(owner TEXT NOT NULL,peer TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(owner,peer));
  CREATE TABLE IF NOT EXISTS mobile_social_blocks(owner TEXT NOT NULL,peer TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(owner,peer));
@@ -85,7 +86,7 @@ export function createMobileSocial({db,readProfile,replay,readRoom,authorizeRoom
   }
   const incoming=db.prepare('SELECT sender,created_at FROM mobile_friend_requests WHERE recipient=? ORDER BY created_at DESC').all(owner).filter(row=>!eitherBlocked(owner,row.sender)).map(row=>({...person(row.sender,now),createdAt:row.created_at}));
   const outgoing=db.prepare('SELECT recipient,created_at FROM mobile_friend_requests WHERE sender=? ORDER BY created_at DESC').all(owner).filter(row=>!eitherBlocked(owner,row.recipient)).map(row=>({...person(row.recipient,now),createdAt:row.created_at}));
-  const conversations=friends.flatMap(player=>{const peer=db.prepare('SELECT owner FROM mobile_social_players WHERE code=?').get(player.code).owner;const latest=db.prepare('SELECT * FROM mobile_private_messages WHERE (sender=? AND recipient=?) OR (sender=? AND recipient=?) ORDER BY id DESC LIMIT 1').get(owner,peer,peer,owner);return latest?[{peer:player,lastMessage:messageView(latest,owner,now),unread:unread(owner,peer)}]:[];}).sort((a,b)=>b.lastMessage.id-a.lastMessage.id);
+  const conversations=friends.flatMap((player,index)=>{const peer=friendRows[index].peer;const latest=db.prepare('SELECT * FROM mobile_private_messages WHERE (sender=? AND recipient=?) OR (sender=? AND recipient=?) ORDER BY id DESC LIMIT 1').get(owner,peer,peer,owner);return latest?[{peer:player,lastMessage:messageView(latest,owner,now),unread:unread(owner,peer)}]:[];}).sort((a,b)=>b.lastMessage.id-a.lastMessage.id);
   const blocked=db.prepare('SELECT peer FROM mobile_social_blocks WHERE owner=? ORDER BY created_at DESC').all(owner).map(row=>person(row.peer,now));
   return {self:person(owner,now),friends,requests:{incoming,outgoing},conversations,blocked,unread:conversations.reduce((count,item)=>count+item.unread,0),serverTime:now};
  }

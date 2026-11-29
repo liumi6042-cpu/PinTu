@@ -22,6 +22,7 @@ export const TEST_GROUPS = {
   board: [
     {file: 'tests/mobile-board-mistouch.test.mjs', ts: true},
     {file: 'tests/mobile-board-sharpness.test.mjs', ts: true},
+    {file: 'tests/multiplayer-lag-optimizations.test.mjs', ts: true},
     {file: 'tests/mobile-room-mistouch-app.test.mjs', ts: true},
     {file: 'tests/mobile-room-client.test.mjs', ts: true},
     {file: 'tests/mobile-drag-cancel.test.mjs', ts: true},
@@ -81,11 +82,13 @@ export const TEST_GROUPS = {
   server: [
     {file: 'tests/mobile-service.test.mjs', ts: false},
     {file: 'tests/mobile-read-caches.test.mjs', ts: false},
+    {file: 'tests/mobile-server-lag-perf.test.mjs', ts: false},
     {file: 'tests/mobile-request-prune.test.mjs', ts: false},
     {file: 'tests/mobile-room-action-receipts.test.mjs', ts: false},
     {file: 'tests/mobile-solo-batch.test.mjs', ts: false},
     {file: 'tests/mobile-cheers.test.mjs', ts: false},
     {file: 'tests/room-realtime-cheers.test.mjs', ts: false},
+    {file: 'tests/multiplayer-lag-optimizations.test.mjs', ts: true},
   ],
   h5: [
     {file: 'tests/h5-gateway.test.mjs', ts: false},

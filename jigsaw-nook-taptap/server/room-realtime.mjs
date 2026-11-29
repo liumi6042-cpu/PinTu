@@ -30,7 +30,12 @@ export function createRoomRealtimeHub(options){
  const refresh=async(peer,kind)=>{
   if(!peer.context||peer.ws.readyState!==1)return;
   try{
-   if(kind.room){counters.roomReads++;const data=await readRoom(peer.context,peer.since);if(peer.ws.readyState!==1)return;if(Number.isSafeInteger(data?.revision))peer.since=data.revision;send(peer,{type:'room',data});}
+   if(kind.room){
+    counters.roomReads++;const data=await readRoom(peer.context,peer.since);if(peer.ws.readyState!==1)return;
+    const alreadyAcked=peer.ackedRevision!==null&&Number.isSafeInteger(data?.revision)&&data.revision<=peer.ackedRevision&&data.kind==='delta'&&!data.groups?.length&&!data.removed?.length;
+    if(Number.isSafeInteger(data?.revision))peer.since=data.revision;
+    if(!alreadyAcked)send(peer,{type:'room',data});
+   }
    if(kind.cursors){counters.cursorReads++;const data=await readCursors(peer.context);send(peer,{type:'cursors',data});}
    if(kind.cheers&&typeof options.readCheers==='function'){counters.cheerReads++;const data=await options.readCheers(peer.context,peer.cheerSince);peer.cheerSince=data.cursor;if(data.cheers.length)send(peer,{type:'cheers',data});}
   }catch(error){reject(peer,error);}
@@ -63,7 +68,7 @@ export function createRoomRealtimeHub(options){
  };
  server.on('upgrade',upgrade);
  wss.on('connection',(ws,request,address)=>{
-  const peer={ws,request,address,context:null,since:null,cheerSince:null,chain:Promise.resolve(),alive:true,window:Date.now(),count:0,cursors:0,cheers:0,actions:0,actionCapabilities:undefined,queued:0,queuedActions:0};peers.add(peer);counters.connections++;
+  const peer={ws,request,address,context:null,since:null,ackedRevision:null,cheerSince:null,chain:Promise.resolve(),alive:true,window:Date.now(),count:0,cursors:0,cheers:0,actions:0,actionCapabilities:undefined,queued:0,queuedActions:0};peers.add(peer);counters.connections++;
   const admission=setTimeout(()=>{if(!peer.context)reject(peer,fault(408,'SUBSCRIBE_REQUIRED','请先订阅房间'));},options.subscribeTimeoutMs??5000);admission.unref();
   ws.on('pong',()=>{peer.alive=true;});
   ws.on('error',()=>{});
@@ -111,6 +116,10 @@ export function createRoomRealtimeHub(options){
        const result=await options.writeAction(peer.context,{id:input.id,clientId:input.clientId,gestureId:input.gestureId,ordinal:input.ordinal,action:input.action,...(input.since!==undefined?{since:input.since}:{})});
        if(!Number.isInteger(result?.status)||result.status<200||result.status>599||!Object.hasOwn(result,'data'))throw Error('Invalid action reply');
        actionResult(result.status,result.data);
+       if(result.status>=200&&result.status<300&&Number.isSafeInteger(result.data?.revision)){
+        if(peer.since===null||result.data.revision>peer.since)peer.since=result.data.revision;
+        if(peer.ackedRevision===null||result.data.revision>peer.ackedRevision)peer.ackedRevision=result.data.revision;
+       }
       }catch(error){actionResult(error.status>=400&&error.status<=599?error.status:500,{code:error.code??'ACTION_ERROR',error:error.status?error.message:'动作暂时无法处理'});}
       return;
      }

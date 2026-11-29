@@ -102,9 +102,9 @@ export function createWebPlatform(input:PlatformConfig,canvas:HTMLCanvasElement)
  const storageMemory=new Map<string,string>();
  // Every pointer, touch and wheel position is divided by the same zoom used for the viewport.
  let uiSize=readUiSize(),scale=uiScale(uiSize);const resizeListeners=new Set<()=>void>();
- let cachedCanvasRect:DOMRect|null=null;
- const readCanvasRect=(fresh=false)=>{if(fresh||!cachedCanvasRect)cachedCanvasRect=canvas.getBoundingClientRect();return cachedCanvasRect;};
- const invalidateCanvasRect=()=>{cachedCanvasRect=null;};
+ let cachedCanvasRect:DOMRect|null=null,cachedCanvasRectWin='';
+ const readCanvasRect=(fresh=false)=>{const win=window.innerWidth+'x'+window.innerHeight;if(fresh||!cachedCanvasRect||cachedCanvasRectWin!==win){cachedCanvasRect=canvas.getBoundingClientRect();cachedCanvasRectWin=win;}return cachedCanvasRect;};
+ const invalidateCanvasRect=()=>{cachedCanvasRect=null;cachedCanvasRectWin='';};
  let shareDiagnostic='尚未尝试分享',shareLog:string[]=[],shareStarted=Date.now();
  let shareController:AbortController|undefined;
  const tap=()=>config.id==='taptap'?(window as unknown as {tap?:TapHost}).tap:undefined;
@@ -155,7 +155,7 @@ export function createWebPlatform(input:PlatformConfig,canvas:HTMLCanvasElement)
  const tapPcHost=()=>config.id==='taptap'&&isTapPcHost({host:tap() as {getSystemInfoSync?:()=>unknown}|undefined,userAgent:typeof navigator==='undefined'?'':String(navigator.userAgent??''),bridge:(window as {H5GameAPI?:unknown}).H5GameAPI});
  const orientationChoiceAvailable=()=>{const host=tap() as (TapHost&{getSystemInfoSync?:()=>{platform?:unknown}})|undefined;if(typeof host?.setDeviceOrientation!=='function'||tapPcHost())return false;try{return !['windows','mac','macos','pc'].includes(String(host.getSystemInfoSync?.()?.platform??'').toLowerCase());}catch{return false;}};
  const viewport=():Viewport=>{
-  const rect=canvas.getBoundingClientRect();scale=uiScale(uiSize);
+  const rect=readCanvasRect();scale=uiScale(uiSize);
   const width=rect.width||window.innerWidth,height=rect.height||window.innerHeight,view:Viewport={width:width/scale,height:height/scale,dpr:(window.devicePixelRatio||1)*scale,top:0,bottom:0};
   if(config.id==='taptap'){
    try{
