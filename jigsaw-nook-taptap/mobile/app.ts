@@ -1036,9 +1036,9 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
   await this.run(async()=>{const profile=this.client.profile;if(!profile)throw Error('玩家信息尚未就绪，请稍后再试');
    const storageKey='jigsaw:shared:supply-ad:v1:'+this.platform.config.apiBase+':'+profile.code;let pending:any=null;try{pending=JSON.parse(this.platform.storage.get(storageKey)||'null');}catch{}
    // A video already watched is redeemed first, whichever supply it was for.
-   if(!pending?.completed){const name=kind==='energy'?'体力包':'建房券';
+   if(!pending?.completed){const name=kind==='energy'?'体力包':'建房券',stockCap=kind==='energy'?5:3;
     if(kind==='energy'&&this.energyUnlimitedToday)throw Error('今日已解锁无限体力，当日可无限使用体力，无需再看广告');
-    if(profile.supply[kind]>=3)throw Error('库存已满，使用后再领取');
+    if(profile.supply[kind]>=stockCap)throw Error('库存已满，使用后再领取');
     const adResult=await this.watchTapTapAd(name,kind==='energy'?'supply_energy':'supply_create_ticket',{supply_kind:kind});
     const requestId=this.platform.randomId(),challenge=await this.client.post<{rewardToken:string}>('/api/mobile/supply/challenge',{kind,requestId,...(adResult.skipped?{adSkipped:true}:{})},5000);
     pending={kind,requestId,rewardToken:challenge.rewardToken,completed:true,...(adResult.skipped?{adSkipped:true}:{})};
@@ -1053,7 +1053,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
     this.platform.alert?.('今日已看满 '+limit+' 次补满体力包广告，已解锁「今日无限体力」！\n当日拼图不再限制体力，可无限使用（次日 0 点重置），剩余体力包已为你保留。');
    }else if(this.client.profile?.energyAdToday){
     const count=this.energyAdCountToday,limit=this.energyAdLimitToday;
-    this.note('体力包 +1，已存入库存（今日广告 '+count+'/'+limit+'，满 '+limit+' 次今日无限体力）');
+    this.note('体力包 +1，已存入库存（今日广告 '+count+'/'+limit+'，满 '+limit+' 次当日无限体力）');
    }else this.note('体力包 +1，已存入库存');
   });
  }

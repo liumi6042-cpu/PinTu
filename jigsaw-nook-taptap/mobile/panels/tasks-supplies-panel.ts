@@ -57,21 +57,21 @@ export function drawTasksPagePanel(this:AppHost){
     const allLabel=this.onlyLargeTenGifts?.()?'全部开启（每次 20 份）':'全部开启';
     s.button({x,y:y+giftRows*136+4,w:cw,h:38},allLabel,()=>void this.openAllGifts(),{tone:'berrydark',fontSize:14,disabled:this.busy});});
    // 5. 补给
-   const tickets=this.usesCreationTickets,energy=this.energyEnabled,wechat=this.platform.config?.id==='wechat',adLabel=wechat?'观看广告':'观看 TapTap 广告',adCount=this.energyAdCountToday,adLimit=this.energyAdLimitToday;
+   const tickets=this.usesCreationTickets,energy=this.energyEnabled,wechat=this.platform.config?.id==='wechat',adLabel=wechat?'观看广告':'观看 TapTap 广告',adCount=this.energyAdCountToday,adLimit=this.energyAdLimitToday,energyStockMax=5,ticketStockMax=3;
    // Narrow portrait: the energy buttons move to their own row when space beside the title is tight.
-   const energyTitle='补满体力包 '+(p?.supply.energy??0)+'/3',energyLine=unlimited?'今日无限体力生效中 · 当日不限体力':'体力 '+(p?.energy??0)+'/'+(p?.energyCap??0)+' · 今日广告 '+adCount+'/'+adLimit+'（满'+adLimit+'次无限）',energyButtonsW=72+130,energyStacked=energy&&38+Math.max(s.measure(energyTitle,15,800),s.measure(energyLine,12,600))+12+energyButtonsW>colW-32;
+   const energyTitle='补满体力包 '+(p?.supply.energy??0)+'/'+energyStockMax,energyLine=unlimited?'今日无限体力生效中 · 当日不限体力':'体力 '+(p?.energy??0)+'/'+(p?.energyCap??0)+' · 今日广告 '+adCount+'/'+adLimit+'（满'+adLimit+'次当日无限体力）',energyButtonsW=72+130,energyStacked=energy&&38+Math.max(s.measure(energyTitle,15,800),s.measure(energyLine,12,600))+12+energyButtonsW>colW-32;
    if(tickets||energy){supplyY=section(1,'补给',44+(tickets?70:0)+(energy?(energyStacked?106:70):0)+10,(x,y,cw)=>{let ry=y;
-    if(energy){const stock=p?.supply.energy??0,textW=energyStacked?cw-38:cw-50-energyButtonsW;s.icon('lightning',{x,y:ry,w:28,h:38});s.text(energyTitle,x+38,ry+2,15,ink,800,textW);s.text(energyLine,x+38,ry+24,12,unlimited?this.colors.berry:muted,unlimited?700:600,textW);
-     const useOptions={fontSize:13,disabled:this.busy||!p||unlimited||stock===0||(p?.energy??0)>=(p?.energyCap??0)},useLabel=unlimited?'已无限':'使用',energyAdLabel=unlimited?'今日无限体力':stock>=3?'库存已满':adLabel,energyAdDisabled=this.busy||unlimited||stock>=3;
-     if(this.supplyAdAvailable&&!unlimited&&stock<3)this.prepareRewardedAd();
+    if(energy){const stock=p?.supply.energy??0,textW=energyStacked?cw-38:cw-50-energyButtonsW,lineNaturalW=s.measure(energyLine,12,600),lineSize=lineNaturalW>textW?Math.max(10,Math.floor(12*textW/Math.max(1,lineNaturalW)*10)/10):12;s.icon('lightning',{x,y:ry,w:28,h:38});s.text(energyTitle,x+38,ry+2,15,ink,800,textW);s.text(energyLine,x+38,ry+24+Math.round((12-lineSize)/2),lineSize,unlimited?this.colors.berry:muted,unlimited?700:600,textW);
+     const useOptions={fontSize:13,disabled:this.busy||!p||unlimited||stock===0||(p?.energy??0)>=(p?.energyCap??0)},useLabel=unlimited?'已无限':'使用',energyAdLabel=unlimited?'今日无限体力':stock>=energyStockMax?'库存已满':adLabel,energyAdDisabled=this.busy||unlimited||stock>=energyStockMax;
+     if(this.supplyAdAvailable&&!unlimited&&stock<energyStockMax)this.prepareRewardedAd();
      if(energyStacked){const bw=(cw-8)/2,by=ry+50;
       s.button({x,y:by,w:bw,h:34},energyAdLabel,()=>void this.claimSupply('energy'),{tone:'berry',fontSize:12,disabled:energyAdDisabled});
       s.button({x:x+bw+8,y:by,w:bw,h:34},useLabel,()=>void this.useEnergy(),useOptions);ry+=106;}
      else{const bw=72,adW=124;s.button({x:x+cw-bw,y:ry+4,w:bw,h:34},useLabel,()=>void this.useEnergy(),useOptions);
       s.button({x:x+cw-bw-adW-6,y:ry+4,w:adW,h:34},energyAdLabel,()=>void this.claimSupply('energy'),{tone:'berry',fontSize:12,disabled:energyAdDisabled});ry+=70;}}
-    if(tickets){const stock=p?.supply.create??0;s.icon('ticket',{x,y:ry,w:34,h:36});s.text('建房券 '+stock+'/3',x+44,ry+2,15,ink,800,cw-176);s.text('私人房或指定图片时使用',x+44,ry+24,12,muted,600,cw-176);
+    if(tickets){const stock=p?.supply.create??0;s.icon('ticket',{x,y:ry,w:34,h:36});s.text('建房券 '+stock+'/'+ticketStockMax,x+44,ry+2,15,ink,800,cw-176);s.text('私人房或指定图片时使用',x+44,ry+24,12,muted,600,cw-176);
      if(this.supplyAdAvailable)this.prepareRewardedAd();
-     s.button({x:x+cw-124,y:ry+4,w:124,h:34},stock>=3?'库存已满':adLabel,()=>void this.claimSupply('create'),{tone:'berry',fontSize:12,disabled:this.busy||stock>=3||!this.ticketClaimAvailable});}
+     s.button({x:x+cw-124,y:ry+4,w:124,h:34},stock>=ticketStockMax?'库存已满':adLabel,()=>void this.claimSupply('create'),{tone:'berry',fontSize:12,disabled:this.busy||stock>=ticketStockMax||!this.ticketClaimAvailable});}
    });}
    // 6. 邀请好友
    const invitation=data.invitation,invitationTask=data.tasks.find(task=>task.group==='invitation');
@@ -90,14 +90,14 @@ export function drawSuppliesPanel(this:AppHost){
   if(!this.energyEnabled){this.drawWebSupplies();return;}
   const s=this.stage,p=this.client.profile,pad=12,w=s.w-pad*2,landscape=s.w>650&&s.w>s.h,adLabel=this.platform.config?.id==='wechat'?'观看广告':'观看 TapTap 广告',unlimited=this.energyUnlimitedToday,adCount=this.energyAdCountToday,adLimit=this.energyAdLimitToday;let y=this.bodyTop-this.scroll+4;
   this.scrolled(()=>{const cw=landscape?(w-12)/2:w,ch=218,start=y;
-   for(const [index,[kind,title,description,art,smallArt]]of ([['energy','补满体力包',unlimited?'今日已解锁无限体力，当日拼图不耗体力':'今日广告 '+adCount+'/'+adLimit+'（满'+adLimit+'次今日无限体力）','supplyEnergy','lightning'],['create','建房券','指定图片或私人房间','supplyTicket','ticket']] as const).entries()){
+   for(const [index,[kind,title,description,art,smallArt]]of ([['energy','补满体力包',unlimited?'今日已解锁无限体力，当日拼图不耗体力':'今日广告 '+adCount+'/'+adLimit+'（满'+adLimit+'次当日无限体力）','supplyEnergy','lightning'],['create','建房券','指定图片或私人房间','supplyTicket','ticket']] as const).entries()){
     const x=pad+(landscape?index*(cw+12):0),cy=start+(landscape?0:index*(ch+12)),r={x,y:cy,w:cw,h:ch},imageW=Math.min(110,Math.floor(cw*.32)),imageR={x:x+10,y:cy+10,w:imageW,h:126};s.panel(r);s.clip(imageR,()=>{const edge=Math.max(imageR.w,imageR.h);s.icon(art,{x:imageR.x+(imageR.w-edge)/2,y:imageR.y+(imageR.h-edge)/2,w:edge,h:edge});});
-    const dx=x+imageW+20,dw=cw-imageW-32,small=cw<330,stock=p?.supply[kind]??0,energyBlocked=kind==='energy'&&unlimited;
+    const dx=x+imageW+20,dw=cw-imageW-32,small=cw<330,stock=p?.supply[kind]??0,stockCap=kind==='energy'?5:3,energyBlocked=kind==='energy'&&unlimited;
     s.icon(smallArt,{x:dx,y:cy+15,w:22,h:26});s.text(title,dx+28,cy+20,small?16:19,this.colors.ink,700,dw-28);
     this.paragraph(description,dx,cy+52,dw,12,energyBlocked?this.colors.berry:this.colors.ink);
-    s.ctx.fillStyle=s.color('#f8e8d8');s.ctx.fillRect(dx,cy+103,dw,28);s.text('库存 '+stock+'/3',dx+8,cy+109,14,this.colors.ink,700,dw-16);
-    if(this.supplyAdAvailable&&!energyBlocked&&stock<3)this.prepareRewardedAd();
-    s.button({x:x+12,y:cy+150,w:cw-24,h:43},energyBlocked?'今日无限体力':stock>=3?'库存已满':adLabel,()=>void this.claimSupply(kind),{tone:'berry',fontSize:14,disabled:this.busy||energyBlocked||stock>=3});
+    s.ctx.fillStyle=s.color('#f8e8d8');s.ctx.fillRect(dx,cy+103,dw,28);s.text('库存 '+stock+'/'+stockCap,dx+8,cy+109,14,this.colors.ink,700,dw-16);
+    if(this.supplyAdAvailable&&!energyBlocked&&stock<stockCap)this.prepareRewardedAd();
+    s.button({x:x+12,y:cy+150,w:cw-24,h:43},energyBlocked?'今日无限体力':stock>=stockCap?'库存已满':adLabel,()=>void this.claimSupply(kind),{tone:'berry',fontSize:14,disabled:this.busy||energyBlocked||stock>=stockCap});
    }y=start+(landscape?ch:2*ch+12)+12;
    s.panel({x:pad,y,w,h:40},'linen');s.icon('store',{x:pad+10,y:y+5,w:31,h:28});s.text('已购图包可免费创建公开房间。',pad+49,y+14,11,this.colors.ink,700,w-92);s.icon('sprig',{x:s.w-pad-31,y:y+11,w:22,h:20});y+=52;
    const inventory={x:pad,y,w,h:100};s.panel(inventory);s.icon('bag',{x:pad+13,y:y+11,w:17,h:18},this.colors.ink);s.text('我的库存',pad+37,y+12,18,this.colors.ink,700);s.ctx.fillStyle=s.color('#dfbdad');s.ctx.fillRect(pad+9,y+38,w-18,1);

@@ -46,7 +46,7 @@ test('codes are normalized (case, spaces, dashes, full-width) and generated with
  assert.equal(parseBeijingTime('2026-12-31',{end:true}),Date.parse('2026-12-31T23:59:59.999+08:00'));
  assert.equal(parseBeijingTime('2026-11-03 20:00'),Date.parse('2026-11-03T20:00:00+08:00'));
  assert.throws(()=>parseBeijingTime('2026-02-30'));assert.throws(()=>parseBeijingTime('tomorrow'));
- assert.throws(()=>readRedeemRewards({}));assert.throws(()=>readRedeemRewards({coins:-1}));assert.throws(()=>readRedeemRewards({energyPacks:4}));
+ assert.throws(()=>readRedeemRewards({}));assert.throws(()=>readRedeemRewards({coins:-1}));assert.throws(()=>readRedeemRewards({energyPacks:6}));
  assert.throws(()=>readRedeemRewards({gems:5}));assert.throws(()=>readRedeemRewards({decorations:['a','a']}));assert.throws(()=>readRedeemRewards({decorations:['a',{id:'a',ifOwned:{fragments:1}}]}));
  assert.throws(()=>readRedeemRewards({decorations:[{id:'a',ifOwned:{}}]}));assert.throws(()=>readRedeemRewards({decorations:[{id:'a',ifOwned:{energy:5}}]}));assert.throws(()=>readRedeemRewards({decorations:[{id:'a',extra:1}]}));
  assert.deepEqual(readRedeemRewards({fragments:20,coins:0,decorations:['b',{id:'a',ifOwned:{fragments:20,coins:0}}]}),{fragments:20,decorations:['b',{id:'a',ifOwned:{fragments:20}}]});
@@ -150,11 +150,11 @@ test('ten failed attempts an hour lock an account out of redeeming, then it reco
  assert.equal(f.ok(a,'GOOD8888').redeemed.coins,1,'the first failures left the window');
 });
 
-test('every reward type: coins and 碎片 through the ledger, energy above the cap, packs up to 3, decorations with owned fallbacks',t=>{
+test('every reward type: coins and 碎片 through the ledger, energy above the cap, packs up to 5, decorations with owned fallbacks',t=>{
  const dir=tempDir(t),databasePath=join(dir,'mobile.sqlite');
  const f=fixture(t,[
   {code:'ALLREWARD',rewards:{coins:50,fragments:7,energy:200,energyPacks:2,decorations:['cat-paw',{id:'cream-bow',ifOwned:{coins:30}},'berry-spark','gone-thing']}},
-  {code:'MOREPACKS',rewards:{energyPacks:3,decorations:['cream-bow',{id:'cat-paw',ifOwned:{coins:5,fragments:20}},{id:'honey-star',ifOwned:{fragments:4}}]}},
+  {code:'MOREPACKS',rewards:{energyPacks:5,decorations:['cream-bow',{id:'cat-paw',ifOwned:{coins:5,fragments:20}},{id:'honey-star',ifOwned:{fragments:4}}]}},
  ],{databasePath}),a=person();
  const before=f.profile(a);
  const {redeemed,profile}=f.ok(a,'ALLREWARD');
@@ -167,12 +167,12 @@ test('every reward type: coins and 碎片 through the ledger, energy above the c
  const decorations=f.collection(a).decorations;
  assert.equal(decorations.find(item=>item.id==='cat-paw')?.owned,true);assert.equal(decorations.find(item=>item.id==='cream-bow')?.owned,true);
  const more=f.ok(a,'MOREPACKS').redeemed;
- assert.deepEqual([more.energyPacks,more.energyPacksSkipped],[1,2]);
+ assert.deepEqual([more.energyPacks,more.energyPacksSkipped],[3,2]);
  // Owned -> fallback; a retired decoration also falls back; a plain id already owned just reports it.
  assert.deepEqual(more.decorations.map(item=>[item.id,item.status,item.fallback]),[['cream-bow','owned',undefined],['cat-paw','owned',{coins:5,fragments:20}],['honey-star','unavailable',{coins:0,fragments:4}]]);
  assert.deepEqual([more.coins,more.fragments],[5,24]);
  const after=f.profile(a);
- assert.equal(after.supply.energy,3);assert.equal(after.collection.coins,55);assert.equal(after.collection.fragments,31);
+ assert.equal(after.supply.energy,5);assert.equal(after.collection.coins,55);assert.equal(after.collection.fragments,31);
  // Each code pays coins and 碎片 as one ledger entry, like every other wallet source.
  const db=new DatabaseSync(databasePath,{readOnly:true});t.after(()=>db.close());
  assert.deepEqual(db.prepare("SELECT source,coins,fragments FROM mobile_collection_ledger WHERE owner=? AND source LIKE 'redeem:%' ORDER BY source").all(a).map(row=>({...row})),[{source:'redeem:ALLREWARD',coins:50,fragments:7},{source:'redeem:MOREPACKS',coins:5,fragments:24}]);

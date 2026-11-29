@@ -4,6 +4,9 @@ import {DEFAULT_GAME_SETTINGS} from './game-settings.mjs';
 export const MOBILE_COUNTS=[48,108,300,500];
 export const COMPLETION_POOLS={48:10,108:25,300:60,500:100};
 export const ENERGY_AD_DAILY_LIMIT=5;
+export const ENERGY_SUPPLY_MAX=5;
+export const CREATE_TICKET_MAX=3;
+export const supplyCap=kind=>kind==='energy'?ENERGY_SUPPLY_MAX:CREATE_TICKET_MAX;
 export const xpForLevel=(level,settings=DEFAULT_GAME_SETTINGS)=>level<=10?settings.progression.earlyXp[Math.max(0,level-1)]:Math.min(settings.progression.laterXpMaximum,settings.progression.earlyXp[9]+settings.progression.laterXpStep*(level-10));
 export const energyCap=(level,settings=DEFAULT_GAME_SETTINGS)=>Math.min(settings.energy.maximumCap,settings.energy.baseCap+settings.energy.capPerLevel*level);
 // null counts all history; a timestamp limits eligibility to qualifications at/after it.
