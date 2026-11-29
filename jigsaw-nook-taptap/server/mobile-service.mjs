@@ -155,7 +155,7 @@ export function createMobileService(options={}){
  let requestEnergyEmpty=null;
  // Only remember persisted bytes for this transaction. Every new request still
  // reads SQLite, including changes committed by another service instance.
- let requestProfileData=null,requestRoomChanges=null,requestCursorUndo=null,requestInviteBonuses=null;
+ let requestProfileData=null,requestRoomChanges=null,requestCursorUndo=null,requestInviteBonuses=null,requestSavedRooms=null;
  const readInviteCapBonus=owner=>{
   if(!energyEnabled)return {count:0,maximum:0};
   if(requestInviteBonuses?.has(owner))return requestInviteBonuses.get(owner);
@@ -285,7 +285,7 @@ export function createMobileService(options={}){
  // TapTap players open 500-piece tables from level 10; anyone may still join one.
  const pieceLevels=web?{}:{500:10},pieceLevel=pieces=>pieceLevels[pieces]??0;
  const readRoom=roomId=>{const row=db.prepare('SELECT data,closed_at FROM mobile_rooms WHERE id=?').get(roomId);if(!row||row.closed_at)fail(404,'ROOM_NOT_FOUND','房间不存在或已关闭');const room=JSON.parse(row.data);if(!web&&room.diagnostic!==true)room.persistent=true;room.playerLimit=seatLimit(room);return room;};
- const saveRoom=room=>{if(!web&&room.diagnostic!==true)room.persistent=true;const result=db.prepare('INSERT INTO mobile_rooms VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET completed_at=excluded.completed_at,closed_at=excluded.closed_at,data=excluded.data').run(room.id,room.ownerId,room.visibility,room.mobilePieces,room.createdAt,room.completedAt,room.closedAt??null,JSON.stringify(room));touchRoomLists(room);markRoom(room.id);return result;};
+ const saveRoom=(room,{listChanged=true,markKind={room:true,cursors:true}}={})=>{if(!web&&room.diagnostic!==true)room.persistent=true;const result=db.prepare('INSERT INTO mobile_rooms VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET completed_at=excluded.completed_at,closed_at=excluded.closed_at,data=excluded.data').run(room.id,room.ownerId,room.visibility,room.mobilePieces,room.createdAt,room.completedAt,room.closedAt??null,JSON.stringify(room));if(listChanged)touchRoomLists(room);if(markKind)markRoom(room.id,markKind);if(requestSavedRooms)requestSavedRooms.set(room.id,room.closedAt?null:room);return result;};
  const pruneRoomCursors=room=>{
   rememberCursors(room.id);const state=cursorState(room.id);
   if(room.closedAt){state.clear();db.prepare('DELETE FROM mobile_cursors WHERE room_id=?').run(room.id);return;}
@@ -339,11 +339,17 @@ export function createMobileService(options={}){
  function cursorMembers(room,now){return room.members.filter(m=>m.lastSeen>0).map(m=>{const extra=m.guestId?memberCard(room,m,now):null;return {playerId:m.id,name:m.name,color:m.color,level:extra?extra.level:readProfile(m.guestId,now).level,decoration:extra?extra.decoration:collection.equipped(m.guestId)};});}
  function cursorsView(room,now,members=cursorMembers(room,now),refresh=false){return {cursors:[...cursorState(room.id,refresh)].flatMap(([playerId,value])=>{const member=members.find(m=>m.playerId===playerId);return value.point&&member?[{...value.point,...member,updatedAt:now,positionUpdatedAt:value.updatedAt}]:[];}),serverTime:now};}
  function realtimeAuthorize(context){
-  realtimeCounters.authorizations++;const now=clock(),room=readSharedRoom(context.roomId);requireArtworkClient(room,context);
-  context.rawIdentity??=context.identity;context.identity=resolveIdentity(context.rawIdentity);
+  const now=clock(),currentKey=readKey();
+  if(context.authKey===currentKey&&context.authIdentity===context.identity&&context.authToken===context.authorization&&context.authSnapshot===context.artworkSnapshot&&context.room?.id===context.roomId&&context.member&&context.member.lastSeen>0&&now-(context.authAt??0)<2000)return context;
+  realtimeCounters.authorizations++;
+  const room=readSharedRoom(context.roomId);requireArtworkClient(room,context);
+  if(context.rawIdentity===undefined||(context.authIdentity!==undefined&&context.identity!==context.authIdentity))context.rawIdentity=context.identity;
+  context.identity=resolveIdentity(context.rawIdentity);
   const member=authorize(room,context,now);
   if(member.lastSeen<=0)fail(409,'ROOM_ADMISSION_REQUIRED','请先重新连接房间');
-  context.room=room;context.member=member;context.cursorMembers=cursorMembers(room,now);context.version=roomVersions.get(room.id)??0;return context;
+  context.room=room;context.member=member;context.cursorMembers=cursorMembers(room,now);context.version=roomVersions.get(room.id)??0;
+  context.authKey=currentKey;context.authIdentity=context.identity;context.authToken=context.authorization;context.authSnapshot=context.artworkSnapshot;context.authAt=now;
+  return context;
  }
  const diagnosticTransport=Symbol('room-action-transport'),diagnosticConnections=new WeakMap(),openActionConnections=new Set();
  const diagnosticError=(error,context)=>({status:error.status??500,data:{...(context?.room?.diagnostic===true?{diagnostic:true}:{}),error:error.status?error.message:'房间动作暂时不可用',code:error.code??'DIAGNOSTIC_ACTION_FAILED',...(error.profile?{profile:error.profile}:{}),diagnosticTiming:{serverMs:0}}});
@@ -912,7 +918,7 @@ export function createMobileService(options={}){
    if(starter)p.starterSelectionAvailable=false;else if(needsTicket)p.supply.create--;saveRoom(room);events.record(p.id,'room-create',room.id,{mode,pieces,visibility},now);if(level)events.record(p.id,'level-start',room.id,{levelId:level.id,pieces},now);return join(room,p,{},now,request);
   });
   const match=/^\/api\/rooms\/([a-f0-9]{32})(?:\/(join|cursors|cheers|chat|assistance|management|continuation|invitation|tap-preview))?$/.exec(path);
-  if(!match)fail(404,'NOT_FOUND','接口不存在');const room=readRoom(match[1]),part=match[2];
+  if(!match)fail(404,'NOT_FOUND','接口不存在');const preloadedRoom=request[diagnosticTransport]?.room;const room=preloadedRoom&&preloadedRoom.id===match[1]?preloadedRoom:readRoom(match[1]),part=match[2];
   if(room.diagnostic===true&&(room.ownerId!==p.id||!diagnosticAllowed(p.id)))fail(403,'DIAGNOSTIC_FORBIDDEN','该测试房间仅对指定账号开放');
   if(part!=='management'&&method!=='DELETE'&&!(method==='POST'&&!part&&input.type==='leave'))requireArtworkClient(room,request);
   if(part==='join'&&method==='POST')return join(room,p,input,now,request);
@@ -970,7 +976,11 @@ export function createMobileService(options={}){
   if(input.type==='drop'&&!requestKey(input.requestId))fail(400,'REQUEST_ID_REQUIRED','拼合操作缺少有效请求编号');
   const requestInput=input;
   const act=(input=requestInput,actOptions={})=>{
-   const before=structuredClone(room.puzzle.groups),oldContrib=room.achievements?.contributors?.[p.id]?.count??0;
+   const isGroupTopologyOp=input.type==='drop'||input.type==='shuffle'||input.type==='batch';
+   const isLightDragOp=input.type==='claim'||input.type==='move'||input.type==='release';
+   const before=isGroupTopologyOp?structuredClone(room.puzzle.groups):null,oldContrib=room.achievements?.contributors?.[p.id]?.count??0;
+   const wasStarted=room.startedAt!==null,wasOnline=now-member.lastSeen<engine.ONLINE_MS;
+   const prevGroup=input.type==='move'?room.puzzle.groups.find(g=>g.id===input.groupId):null,prevDx=prevGroup?.dx,prevDy=prevGroup?.dy;
    room.mobileContributionXp??=Object.fromEntries(Object.entries(room.achievements?.contributors??{}).map(([owner,value])=>[owner,value.count]));
    member.name=p.name;engine.applyAction(room,member,input,now);
    if(input.type==='claim'&&tapPreview.allowed(room))room.leases[input.groupId].previewId=id();
@@ -984,9 +994,23 @@ export function createMobileService(options={}){
     mobileContribution=grantContribution(room,p,{requestId:input.requestId,groupId:input.groupId,beforeGroups:before},now);
     recordPlayerSnaps(room,p.id,before,input.groupId);
    }
-   room.revision++;engine.recordRoomChange(room,before);settle(room,now,p);
+   room.revision++;
+   if(before)engine.recordRoomChange(room,before);
+   else if(input.type==='move'){
+    const moved=!!prevGroup&&(prevGroup.dx!==prevDx||prevGroup.dy!==prevDy);
+    room.syncHistory=[...(room.syncHistory||[]),{revision:room.revision,changed:moved?[prevGroup.id]:[],removed:[]}].slice(-96);
+   }else{
+    room.syncHistory=[...(room.syncHistory||[]),{revision:room.revision,changed:[],removed:[]}].slice(-96);
+   }
+   settle(room,now,p);
    if(actOptions.deferSave)return mobileContribution?{mobileContribution}:{};
-   saveRoom(room);if(input.type==='leave')pruneRoomCursors(room);saveProfile(p);return {...snapshotView(room,now,since,p.id),profile:profileView(p,now),...(mobileContribution?{mobileContribution}:{})};
+   const listChanged=input.type==='leave'||!wasOnline||(input.type==='claim'&&!wasStarted)||(input.type==='heartbeat'&&input.historyJoin===true)||(isGroupTopologyOp&&(added>0||room.completedAt!==null));
+   const markKind={room:true,cursors:input.type==='leave'};
+   if(request[diagnosticTransport]?.deferSave)request[diagnosticTransport].saveHint={listChanged,markKind};
+   else saveRoom(room,{listChanged,markKind});
+   if(input.type==='leave')pruneRoomCursors(room);
+   if(!isLightDragOp)saveProfile(p);
+   return {...snapshotView(room,now,since,p.id),...(isLightDragOp?{}:{profile:profileView(p,now)}),...(mobileContribution?{mobileContribution}:{})};
   };
   // Only drops affect growth: avoid writing permanent receipts for heartbeat/move polling.
   if(input.type==='batch')return soloBatch({room,member,p,input,now,since,act});
@@ -1074,14 +1098,32 @@ export function createMobileService(options={}){
     return {status:200,data:{player:{code:playerCard[1],name:profile.name,level:profile.level,decoration:collection.equipped(peer.owner)},stats:{...collection.playerStats(peer.owner,now),roomContribution},relationship:peer.relationship}};
    }
    social.guard(request,input,url,now);
-   db.exec('BEGIN IMMEDIATE');requestProfileData=new Map();requestRoomChanges=new Map();requestCursorUndo=new Map();requestInviteBonuses=new Map();
-   try{const p=readProfile(request.identity,now);if(needsName(p))p.name=randomName(p.id);saveProfile(p);social.touch(p.id,now);tuanziSide('activity',()=>tuanzi.activity(p.id,now));const transport=request[diagnosticTransport];
-    const execute=(action,since)=>{const before=structuredClone(p);try{return route(request,p,{...action,...(since!==undefined?{since}:{})},new URL('/api/rooms/'+transport.context.roomId,'http://mobile.invalid'),now);}catch(error){for(const key of Object.keys(p))delete p[key];Object.assign(p,before);throw error;}};
+   db.exec('BEGIN IMMEDIATE');requestProfileData=new Map();requestRoomChanges=new Map();requestCursorUndo=new Map();requestInviteBonuses=new Map();requestSavedRooms=new Map();
+   try{
+    const transport=request[diagnosticTransport],isMoveAction=(transport?.input?.action?.type??input?.type)==='move';
+    const p=readProfile(request.identity,now);if(needsName(p))p.name=randomName(p.id);
+    if(!isMoveAction){saveProfile(p);social.touch(p.id,now);tuanziSide('activity',()=>tuanzi.activity(p.id,now));}
+    const execute=(action,since,preloadedRoom)=>{
+     const before=action.type==='drop'?structuredClone(p):null;
+     const subRequest=preloadedRoom?{...request,[diagnosticTransport]:{...transport,room:preloadedRoom,deferSave:true}}:request;
+     try{
+      const data=route(subRequest,p,{...action,...(since!==undefined?{since}:{})},new URL('/api/rooms/'+transport.context.roomId,'http://mobile.invalid'),now);
+      return preloadedRoom?{__actionResult:true,data,saveHint:subRequest[diagnosticTransport].saveHint}:data;
+     }catch(error){if(before){for(const key of Object.keys(p))delete p[key];Object.assign(p,before);}throw error;}
+    };
     const actionResult=transport?(transport.disconnect?diagnosticActions.disconnect(transport.context,transport.connectionId,execute):diagnosticActions.write(transport.context,transport.input,transport.connectionId,execute)):null;
-    const data=actionResult?actionResult.data:route(request,p,input,url,now);if(data?.room?.puzzle)requireArtworkClient(data.room,request);saveProfile(p);db.exec('COMMIT');commitEpoch++;if(requestEnergyEmpty)events.record(...requestEnergyEmpty);for(const [roomId,kind]of requestRoomChanges){if(kind.room)roomVersions.set(roomId,(roomVersions.get(roomId)??0)+1);for(const listener of roomListeners)listener(roomId,kind);}if(data?.diagnostic===true||transport){if(transport?.context.room.diagnostic===true)data.diagnostic=true;data.diagnosticTiming={serverMs:Math.max(0,performance.now()-handlingAt)};}return {status:actionResult?.status??(request.method==='POST'&&url.pathname==='/api/rooms'?201:200),data};}
+    const data=actionResult?actionResult.data:route(request,p,input,url,now);if(data?.room?.puzzle)requireArtworkClient(data.room,request);if(!isMoveAction)saveProfile(p);db.exec('COMMIT');commitEpoch++;
+    if(requestSavedRooms.size){
+     const cacheKey=readKey();
+     for(const [roomId,savedRoom]of requestSavedRooms){
+      if(savedRoom){sharedRooms.delete(roomId);sharedRoomObjects.add(savedRoom);sharedRooms.set(roomId,{key:cacheKey,room:savedRoom});if(sharedRooms.size>256)sharedRooms.delete(sharedRooms.keys().next().value);}
+      else sharedRooms.delete(roomId);
+     }
+    }
+    if(requestEnergyEmpty)events.record(...requestEnergyEmpty);for(const [roomId,kind]of requestRoomChanges){if(kind.room)roomVersions.set(roomId,(roomVersions.get(roomId)??0)+1);for(const listener of roomListeners)listener(roomId,kind);}if(data?.diagnostic===true||transport){if(transport?.context.room.diagnostic===true)data.diagnostic=true;data.diagnosticTiming={serverMs:Math.max(0,performance.now()-handlingAt)};}return {status:actionResult?.status??(request.method==='POST'&&url.pathname==='/api/rooms'?201:200),data};}
    catch(error){db.exec('ROLLBACK');dropReadCaches();if(requestEnergyEmpty)events.record(...requestEnergyEmpty);for(const [roomId,state]of requestCursorUndo)cursorRooms.set(roomId,state);throw error;}
   }catch(error){return {status:error.status??500,data:{error:error.status?error.message:'独立拼图服务暂时不可用',code:error.code??(error.status?'ROOM_ERROR':'INTERNAL_ERROR'),...(error.profile?{profile:error.profile}:{}),...(error.freeRemaining?{freeRemaining:error.freeRemaining}:{}),...(error.ownedRooms?{ownedRooms:error.ownedRooms}:{}),...(error.requiredLevel?{requiredLevel:error.requiredLevel}:{}),...(error.phrases?{phrases:error.phrases}:{})}};}
-  finally{requestRelease=undefined;requestEnergyEmpty=null;requestProfileData=null;requestRoomChanges=null;requestCursorUndo=null;requestInviteBonuses=null;}
+  finally{requestRelease=undefined;requestEnergyEmpty=null;requestProfileData=null;requestRoomChanges=null;requestCursorUndo=null;requestInviteBonuses=null;requestSavedRooms=null;}
  }
  return {handle,bindTapTap,realtime,capabilities,contentStatus(){const selected=managedContent?.read()??null;return {contentReleaseId:selected?.releaseId??null};},startDaily(){dailyContent?.start();},pruneRequests,close(){clearTimeout(requestPruneStart);clearInterval(requestPruneTimer);clearTimeout(requestPruneStep);clearInterval(cursorTimer);clearInterval(cheerTimer);cheerRooms.clear();cheerRates.clear();flushCursors();tapPreview.clear();roomListeners.clear();dailyContent?.close();db.close();},mode:'mobile-v3-isolated'};
 }
