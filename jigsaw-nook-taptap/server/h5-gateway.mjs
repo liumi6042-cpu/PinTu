@@ -191,6 +191,15 @@ export function createH5Gateway(options){
       }
       if(url.pathname.startsWith('/h5/assets/')&&request.method==='GET'){
         const asset='/'+url.pathname.slice('/h5/assets/'.length);
+        // Remote on-demand Tuanzi 2.0 full-res postcards & thumbnails (keeps TapTap/H5 zip ~8.2 MB slimmer!)
+        const tuanziMatch=/^\/tuanzi-v2\/postcards\/((?:thumbs\/)?[a-z0-9-]+\.webp)$/.exec(asset);
+        if(tuanziMatch){
+          const pcBase=resolve(import.meta.dirname,'../prototype/tuanzi-v2/assets/postcards');
+          const pcFile=resolve(pcBase,tuanziMatch[1]);
+          if(!pcFile.startsWith(pcBase+sep)||!existsSync(pcFile)||!statSync(pcFile).isFile()){json(response,404,{error:'明信片图片不存在'});return;}
+          response.writeHead(200,{'Content-Type':'image/webp','Cache-Control':'public, max-age=86400','Cross-Origin-Resource-Policy':'cross-origin','X-Content-Type-Options':'nosniff'});
+          response.end(readFileSync(pcFile));return;
+        }
         if(!options.assetPaths?.includes(asset)){json(response,404,{error:'资源不存在'});return;}
         if(options.mobileService){
           if(!options.assetDir){json(response,404,{error:'独立资源未配置'});return;}
@@ -304,13 +313,13 @@ export function createH5Gateway(options){
       }
       if(url.pathname.startsWith('/tuanzi-v2/')&&request.method==='GET'){
         const candidates=[resolve(import.meta.dirname,'../outputs/shared-web/tuanzi-v2'),resolve(import.meta.dirname,'../prototype/tuanzi-v2')];
-        const base=candidates.find(dir=>existsSync(dir));
-        if(base){
-          const relative=decodeURIComponent(url.pathname.slice('/tuanzi-v2/'.length))||'index.html';
+        const relative=decodeURIComponent(url.pathname.slice('/tuanzi-v2/'.length))||'index.html';
+        for(const base of candidates){
+          if(!existsSync(base))continue;
           const file=resolve(base,relative);
           if(file.startsWith(base+sep)&&existsSync(file)&&statSync(file).isFile()){
             const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.png':'image/png','.webp':'image/webp','.jpg':'image/jpeg','.svg':'image/svg+xml','.woff2':'font/woff2'};
-            response.writeHead(200,{'Content-Type':types[extname(file)]||'application/octet-stream','Cache-Control':extname(file)==='.webp'?'public, max-age=3600':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'});
+            response.writeHead(200,{'Content-Type':types[extname(file)]||'application/octet-stream','Cache-Control':extname(file)==='.webp'?'public, max-age=3600':'no-store','Cross-Origin-Resource-Policy':'cross-origin','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'});
             response.end(readFileSync(file));return;
           }
         }

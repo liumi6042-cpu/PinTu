@@ -157,6 +157,14 @@ export class GameClient{
   // The CDN contains public catalog pictures only; authenticated/private routes
   // and other origin resources must not accidentally move to public storage.
   if(/^puzzles\/[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(relative))return this.platform.config.assetBase.replace(/\/$/,'')+'/'+relative;
+  if(/^tuanzi-v2\/assets\/postcards\/(?:thumbs\/)?[a-z0-9-]+\.webp$/.test(relative)){
+   const file=relative.slice('tuanzi-v2/assets/postcards/'.length);
+   if(file==='cn-hangzhou.webp'||file.indexOf('thumbs/')===0){
+    if(typeof document!=='undefined'&&document.baseURI){try{return new URL(relative,document.baseURI).href;}catch{}}
+    return '/'+relative;
+   }
+   return this.platform.config.assetBase.replace(/\/$/,'')+'/tuanzi-v2/postcards/'+file;
+  }
   if(/^tuanzi-v2\/[a-zA-Z0-9/._-]+$/.test(relative)){
    if(typeof document!=='undefined'&&document.baseURI){try{return new URL(relative,document.baseURI).href;}catch{}}
    return '/'+relative;

@@ -1,6 +1,6 @@
 import {build} from 'esbuild';
 import {legacyApiProblems} from './legacy-api-check.mjs';
-import {readFileSync,mkdirSync,copyFileSync,writeFileSync,readdirSync,statSync,existsSync,unlinkSync,realpathSync} from 'node:fs';
+import {readFileSync,mkdirSync,copyFileSync,writeFileSync,readdirSync,statSync,existsSync,unlinkSync,rmSync,realpathSync} from 'node:fs';
 import {resolve,join,dirname,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
@@ -95,16 +95,26 @@ for(const [platform,out]of Object.entries(outputs)){
   // Landscape is requested at startup by mobile/entry-web.ts instead.
   const title=platform==='web'?'拼图小窝 · 桌面体验':config.gameName;
   writeFileSync(join(out,'index.html'),'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><meta name="theme-color" content="#fdf6ed"><title>'+title+'</title><style>*{-webkit-tap-highlight-color:transparent}html,body,canvas{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}textarea,input{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#fdf6ed}canvas{width:100%;height:100%;display:block;touch-action:none}</style></head><body><canvas id="game" aria-label="'+title+'"></canvas><script src="game.js"></script></body></html>\n');
-  // Bundle 「团子去旅行 2.0」 storybook minigame (6 scenes + 50 China postcards + 24/48p workbench) into TapTap & Desktop Web builds (never WeChat 4 MiB main pkg).
+  // Bundle 「团子去旅行 2.0」 storybook minigame into TapTap & Desktop Web builds (never WeChat 4 MiB main pkg).
+  // Package diet: keep lightweight 320x214 postcard thumbnails + starter cn-hangzhou.webp locally;
+  // full-res 1536x1024 postcards stream lazily on demand from assetBase/tuanzi-v2/postcards/*.webp (~8.2 MB slimmer!).
   const tuanziSrc=join(root,'prototype/tuanzi-v2'),tuanziOut=join(out,'tuanzi-v2');
   const tuanziRuntimeFiles=['index.html','styles.css','app.js','engine.js','catalog.js','puzzle.js','particles.js','audio.js'];
+  const TUANZI_LOCAL_FULL_POSTCARDS=new Set(['cn-hangzhou.webp']);
   if(existsSync(tuanziSrc)){
    for(const file of tuanziRuntimeFiles){const from=join(tuanziSrc,file);if(existsSync(from))copy(from,join(tuanziOut,file));}
-   const copyTree=(srcDir,dstDir)=>{
+   const outPostcardsDir=join(tuanziOut,'assets/postcards');
+   if(existsSync(outPostcardsDir))rmSync(outPostcardsDir,{recursive:true,force:true});
+   const copyTree=(srcDir,dstDir,relPrefix='')=>{
     for(const item of readdirSync(srcDir,{withFileTypes:true})){
+     const rel=relPrefix?relPrefix+'/'+item.name:item.name;
      const from=join(srcDir,item.name),to=join(dstDir,item.name);
-     if(item.isDirectory())copyTree(from,to);
-     else copy(from,to);
+     if(item.isDirectory()){
+      copyTree(from,to,rel);
+     }else{
+      if(relPrefix==='postcards'&&item.name.endsWith('.webp')&&!TUANZI_LOCAL_FULL_POSTCARDS.has(item.name))continue;
+      copy(from,to);
+     }
     }
    };
    if(existsSync(join(tuanziSrc,'assets')))copyTree(join(tuanziSrc,'assets'),join(tuanziOut,'assets'));

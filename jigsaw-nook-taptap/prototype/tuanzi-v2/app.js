@@ -33,6 +33,44 @@ if (isEmbedMode) {
   if (hostBridge?.host && !window.jigsawHost) window.jigsawHost = hostBridge.host;
 }
 
+const LOCAL_STARTER_POSTCARDS = new Set(['cn-hangzhou.webp']);
+const prefetchedPostcardUrls = new Set();
+
+function postcardFilename(tplOrSrc) {
+  const raw = typeof tplOrSrc === 'string' ? tplOrSrc : (tplOrSrc?.src || '');
+  const m = /assets\/postcards\/(?:thumbs\/)?([a-z0-9-]+\.webp)$/i.exec(raw);
+  return m ? m[1] : '';
+}
+
+/** 轻量 320×214 缩略图（永远随包本地秒开，用于 50 张华夏集与列表） */
+function resolvePostcardThumbUrl(tplOrSrc) {
+  const file = postcardFilename(tplOrSrc);
+  if (!file) return typeof tplOrSrc === 'string' ? tplOrSrc : (tplOrSrc?.src || '');
+  return `./assets/postcards/thumbs/${file}`;
+}
+
+/** 高清 1536×1024 原图（仅在点开拼图/大图详情时从服务端 assetBase 按需懒加载，新手首张杭州仍本地秒开） */
+function resolvePostcardFullUrl(tplOrSrc) {
+  const file = postcardFilename(tplOrSrc);
+  if (!file) return typeof tplOrSrc === 'string' ? tplOrSrc : (tplOrSrc?.src || '');
+  if (LOCAL_STARTER_POSTCARDS.has(file) || !hostBridge?.assetBase) {
+    return `./assets/postcards/${file}`;
+  }
+  return `${String(hostBridge.assetBase).replace(/\/$/, '')}/tuanzi-v2/postcards/${file}`;
+}
+
+function prefetchPostcardFull(tpl) {
+  const url = resolvePostcardFullUrl(tpl);
+  if (!url || prefetchedPostcardUrls.has(url)) return;
+  prefetchedPostcardUrls.add(url);
+  try {
+    const pre = new Image();
+    pre.crossOrigin = 'anonymous';
+    pre.decoding = 'async';
+    pre.src = url;
+  } catch {}
+}
+
 let cloudSyncTimer = 0;
 let serverClockOffset = 0; // serverNow - Date.now()
 let clockAuthoritative = false;
@@ -650,7 +688,8 @@ function openPuzzleWorkbench(uid, pieceCount = 24, returnScreen = 'mailbox') {
   wb.api = mountWorkbenchPuzzle({
     canvas: $('workbench-canvas'),
     trayEl: $('workbench-tray'),
-    imageSrc: tpl.src,
+    imageSrc: resolvePostcardFullUrl(tpl),
+    fallbackSrc: resolvePostcardThumbUrl(tpl),
     seedKey: `${card.templateId}:${tier.count}`,
     cols: tier.cols,
     rows: tier.rows,
@@ -707,17 +746,18 @@ function openPuzzleWorkbench(uid, pieceCount = 24, returnScreen = 'mailbox') {
 async function openUnlockedInMainGallery(tpl) {
   await flushCloudStateNow(state);
   const galleryPhotoId = `tuanzi-${tpl.id}`;
+  const fullSrc = resolvePostcardFullUrl(tpl);
   if (window.jigsawHost?.openGalleryPhoto) {
     window.jigsawHost.openGalleryPhoto({
       photoId: galleryPhotoId,
       cardId: tpl.id,
       title: tpl.fullTitle || tpl.title,
-      imageSrc: tpl.src,
+      imageSrc: fullSrc,
     });
     return;
   }
   if (window.jigsawHost?.openPuzzle) {
-    window.jigsawHost.openPuzzle({ photoId: tpl.id, title: tpl.fullTitle || tpl.title, imageSrc: tpl.src, pieces: 108 });
+    window.jigsawHost.openPuzzle({ photoId: tpl.id, title: tpl.fullTitle || tpl.title, imageSrc: fullSrc, pieces: 108 });
     return;
   }
   sound.fishChime();
@@ -737,7 +777,7 @@ function renderWorkbenchCompleteModal(wb, tpl) {
       <h3>记忆显影完成！</h3>
       <div class="wb-complete-sub">${tpl.fullTitle || tpl.title} · 已盖「${tpl.postmark || '拾光镇'}」邮戳</div>
       <div class="wb-complete-photo">
-        <img src="${tpl.src}" alt="${tpl.title}" />
+        <img src="${resolvePostcardFullUrl(tpl)}" alt="${tpl.title}" onerror="this.onerror=null;this.src='${resolvePostcardThumbUrl(tpl)}'" />
       </div>
       <div class="wb-reward-strip">
         ${res.reward > 0
@@ -1734,6 +1774,9 @@ function renderMailboxBook(el) {
     const cardIdx = cards.findIndex(c => c.uid === card.uid);
     const chinaStats = getChinaCollectionStats(state);
     const unlockedMore = card.developed || (state.unlockedMainGallery || []).includes(card.templateId);
+    const cardThumbSrc = resolvePostcardThumbUrl(tpl);
+    const cardFullSrc = resolvePostcardFullUrl(tpl);
+    if (!card.developed) prefetchPostcardFull(tpl);
     el.innerHTML = `
       ${topTabs}
       <div class="book-scroll">
@@ -1749,7 +1792,7 @@ function renderMailboxBook(el) {
         <div class="pc-stage-card">
           <img class="pc-tape" src="./assets/uikit/washi-tape.webp" alt="" />
           <div class="pc-photo-frame ${card.developed ? '' : 'undeveloped'}">
-            <img src="${tpl.src}" alt="${tpl.title}" />
+            <img src="${card.developed ? cardFullSrc : cardThumbSrc}" alt="${tpl.title}" decoding="async" onerror="this.onerror=null;this.src='${cardThumbSrc}'" />
             ${card.developed ? '' : `
               <div class="pc-mist-overlay">
                 <strong style="font-size:17px;">记忆尚未显影</strong>
@@ -2034,7 +2077,7 @@ function renderScrapbookBook(el) {
               return `
                 <button class="craft-btn china-card ${item.developed ? 'developed' : 'misty'}" data-china-open="${item.owned.uid}" data-china-dev="${item.developed ? '1' : '0'}">
                   <div class="cc-photo-wrap">
-                    <img src="${t.src}" alt="${t.fullTitle}" />
+                    <img src="${resolvePostcardThumbUrl(t)}" loading="lazy" decoding="async" alt="${t.fullTitle}" />
                     <span class="cc-postmark">${t.postmark}</span>
                     ${item.developed ? '' : '<span class="cc-mist-tag">24片显影 +30币</span>'}
                   </div>
@@ -2125,12 +2168,12 @@ function renderScrapbookBook(el) {
         <div class="clipped-spread">
           <img class="brass-clip-overlay" src="./assets/uikit/paperclip.webp" alt="" />
           <div class="scrap-photo left">
-            <img src="${firstCard.src}" alt="" />
+            <img src="${resolvePostcardThumbUrl(firstCard)}" loading="lazy" decoding="async" alt="" />
             <span>${firstCard.seasonTag} · ${firstCard.postmark}</span>
           </div>
           <div class="scrap-photo right">
             ${secondCard
-              ? `<img src="${secondCard.src}" alt="" /><span>${secondCard.seasonTag} · ${secondCard.postmark}</span>`
+              ? `<img src="${resolvePostcardThumbUrl(secondCard)}" loading="lazy" decoding="async" alt="" /><span>${secondCard.seasonTag} · ${secondCard.postmark}</span>`
               : `<div class="empty-photo">下一段季节<br/>等待启程</div><span>跨季留白位</span>`}
           </div>
         </div>

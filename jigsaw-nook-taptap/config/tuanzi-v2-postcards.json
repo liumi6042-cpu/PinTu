@@ -6,7 +6,7 @@
     "category": "团子明信片",
     "regionLabel": "江南水乡",
     "src": "/tuanzi-v2/assets/postcards/cn-hangzhou.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-hangzhou.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-hangzhou.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -18,7 +18,7 @@
     "category": "团子明信片",
     "regionLabel": "江南水乡",
     "src": "/tuanzi-v2/assets/postcards/cn-suzhou.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-suzhou.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-suzhou.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -30,7 +30,7 @@
     "category": "团子明信片",
     "regionLabel": "巴蜀山水",
     "src": "/tuanzi-v2/assets/postcards/cn-chengdu.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-chengdu.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-chengdu.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -42,7 +42,7 @@
     "category": "团子明信片",
     "regionLabel": "巴蜀山水",
     "src": "/tuanzi-v2/assets/postcards/cn-guilin.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-guilin.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-guilin.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -54,7 +54,7 @@
     "category": "团子明信片",
     "regionLabel": "京华古韵",
     "src": "/tuanzi-v2/assets/postcards/cn-beijing.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-beijing.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-beijing.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -66,7 +66,7 @@
     "category": "团子明信片",
     "regionLabel": "北国冰雪",
     "src": "/tuanzi-v2/assets/postcards/cn-harbin.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-harbin.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-harbin.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -78,7 +78,7 @@
     "category": "团子明信片",
     "regionLabel": "巴蜀山水",
     "src": "/tuanzi-v2/assets/postcards/cn-dali.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-dali.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-dali.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -90,7 +90,7 @@
     "category": "团子明信片",
     "regionLabel": "岭南山海",
     "src": "/tuanzi-v2/assets/postcards/cn-xiamen.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-xiamen.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-xiamen.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -102,7 +102,7 @@
     "category": "团子明信片",
     "regionLabel": "江南水乡",
     "src": "/tuanzi-v2/assets/postcards/cn-shanghai.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-shanghai.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-shanghai.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -114,7 +114,7 @@
     "category": "团子明信片",
     "regionLabel": "江南水乡",
     "src": "/tuanzi-v2/assets/postcards/cn-nanjing.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-nanjing.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-nanjing.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -126,7 +126,7 @@
     "category": "团子明信片",
     "regionLabel": "江南水乡",
     "src": "/tuanzi-v2/assets/postcards/cn-wuzhen.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-wuzhen.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-wuzhen.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -138,7 +138,7 @@
     "category": "团子明信片",
     "regionLabel": "江南水乡",
     "src": "/tuanzi-v2/assets/postcards/cn-huangshan.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-huangshan.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-huangshan.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -150,7 +150,7 @@
     "category": "团子明信片",
     "regionLabel": "江南水乡",
     "src": "/tuanzi-v2/assets/postcards/cn-wuyuan.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-wuyuan.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-wuyuan.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -162,7 +162,7 @@
     "category": "团子明信片",
     "regionLabel": "江南水乡",
     "src": "/tuanzi-v2/assets/postcards/cn-yangzhou.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-yangzhou.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-yangzhou.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -174,7 +174,7 @@
     "category": "团子明信片",
     "regionLabel": "江南水乡",
     "src": "/tuanzi-v2/assets/postcards/cn-hongcun.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-hongcun.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-hongcun.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -186,7 +186,7 @@
     "category": "团子明信片",
     "regionLabel": "京华古韵",
     "src": "/tuanzi-v2/assets/postcards/cn-greatwall.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-greatwall.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-greatwall.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -198,7 +198,7 @@
     "category": "团子明信片",
     "regionLabel": "京华古韵",
     "src": "/tuanzi-v2/assets/postcards/cn-xian.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-xian.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-xian.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -210,7 +210,7 @@
     "category": "团子明信片",
     "regionLabel": "京华古韵",
     "src": "/tuanzi-v2/assets/postcards/cn-luoyang.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-luoyang.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-luoyang.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -222,7 +222,7 @@
     "category": "团子明信片",
     "regionLabel": "京华古韵",
     "src": "/tuanzi-v2/assets/postcards/cn-pingyao.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-pingyao.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-pingyao.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -234,7 +234,7 @@
     "category": "团子明信片",
     "regionLabel": "京华古韵",
     "src": "/tuanzi-v2/assets/postcards/cn-tianjin.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-tianjin.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-tianjin.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -246,7 +246,7 @@
     "category": "团子明信片",
     "regionLabel": "京华古韵",
     "src": "/tuanzi-v2/assets/postcards/cn-datong.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-datong.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-datong.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -258,7 +258,7 @@
     "category": "团子明信片",
     "regionLabel": "京华古韵",
     "src": "/tuanzi-v2/assets/postcards/cn-kaifeng.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-kaifeng.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-kaifeng.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -270,7 +270,7 @@
     "category": "团子明信片",
     "regionLabel": "北国冰雪",
     "src": "/tuanzi-v2/assets/postcards/cn-changbaishan.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-changbaishan.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-changbaishan.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -282,7 +282,7 @@
     "category": "团子明信片",
     "regionLabel": "北国冰雪",
     "src": "/tuanzi-v2/assets/postcards/cn-xuexiang.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-xuexiang.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-xuexiang.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -294,7 +294,7 @@
     "category": "团子明信片",
     "regionLabel": "北国冰雪",
     "src": "/tuanzi-v2/assets/postcards/cn-wusong.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-wusong.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-wusong.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -306,7 +306,7 @@
     "category": "团子明信片",
     "regionLabel": "北国冰雪",
     "src": "/tuanzi-v2/assets/postcards/cn-hulunbuir.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-hulunbuir.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-hulunbuir.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -318,7 +318,7 @@
     "category": "团子明信片",
     "regionLabel": "北国冰雪",
     "src": "/tuanzi-v2/assets/postcards/cn-mohe.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-mohe.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-mohe.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -330,7 +330,7 @@
     "category": "团子明信片",
     "regionLabel": "北国冰雪",
     "src": "/tuanzi-v2/assets/postcards/cn-shenyang.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-shenyang.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-shenyang.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -342,7 +342,7 @@
     "category": "团子明信片",
     "regionLabel": "巴蜀山水",
     "src": "/tuanzi-v2/assets/postcards/cn-chongqing.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-chongqing.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-chongqing.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -354,7 +354,7 @@
     "category": "团子明信片",
     "regionLabel": "巴蜀山水",
     "src": "/tuanzi-v2/assets/postcards/cn-jiuzhaigou.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-jiuzhaigou.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-jiuzhaigou.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -366,7 +366,7 @@
     "category": "团子明信片",
     "regionLabel": "巴蜀山水",
     "src": "/tuanzi-v2/assets/postcards/cn-lijiang.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-lijiang.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-lijiang.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -378,7 +378,7 @@
     "category": "团子明信片",
     "regionLabel": "巴蜀山水",
     "src": "/tuanzi-v2/assets/postcards/cn-fenghuang.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-fenghuang.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-fenghuang.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -390,7 +390,7 @@
     "category": "团子明信片",
     "regionLabel": "巴蜀山水",
     "src": "/tuanzi-v2/assets/postcards/cn-zhangjiajie.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-zhangjiajie.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-zhangjiajie.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -402,7 +402,7 @@
     "category": "团子明信片",
     "regionLabel": "巴蜀山水",
     "src": "/tuanzi-v2/assets/postcards/cn-huangguoshu.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-huangguoshu.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-huangguoshu.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -414,7 +414,7 @@
     "category": "团子明信片",
     "regionLabel": "西北雪域",
     "src": "/tuanzi-v2/assets/postcards/cn-lhasa.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-lhasa.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-lhasa.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -426,7 +426,7 @@
     "category": "团子明信片",
     "regionLabel": "西北雪域",
     "src": "/tuanzi-v2/assets/postcards/cn-dunhuang.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-dunhuang.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-dunhuang.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -438,7 +438,7 @@
     "category": "团子明信片",
     "regionLabel": "西北雪域",
     "src": "/tuanzi-v2/assets/postcards/cn-qinghai.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-qinghai.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-qinghai.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -450,7 +450,7 @@
     "category": "团子明信片",
     "regionLabel": "西北雪域",
     "src": "/tuanzi-v2/assets/postcards/cn-chaka.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-chaka.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-chaka.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -462,7 +462,7 @@
     "category": "团子明信片",
     "regionLabel": "西北雪域",
     "src": "/tuanzi-v2/assets/postcards/cn-kanas.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-kanas.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-kanas.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -474,7 +474,7 @@
     "category": "团子明信片",
     "regionLabel": "西北雪域",
     "src": "/tuanzi-v2/assets/postcards/cn-sailimu.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-sailimu.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-sailimu.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -486,7 +486,7 @@
     "category": "团子明信片",
     "regionLabel": "西北雪域",
     "src": "/tuanzi-v2/assets/postcards/cn-zhangye.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-zhangye.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-zhangye.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -498,7 +498,7 @@
     "category": "团子明信片",
     "regionLabel": "西北雪域",
     "src": "/tuanzi-v2/assets/postcards/cn-linzhi.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-linzhi.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-linzhi.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -510,7 +510,7 @@
     "category": "团子明信片",
     "regionLabel": "岭南山海",
     "src": "/tuanzi-v2/assets/postcards/cn-qingdao.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-qingdao.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-qingdao.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -522,7 +522,7 @@
     "category": "团子明信片",
     "regionLabel": "岭南山海",
     "src": "/tuanzi-v2/assets/postcards/cn-guangzhou.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-guangzhou.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-guangzhou.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -534,7 +534,7 @@
     "category": "团子明信片",
     "regionLabel": "岭南山海",
     "src": "/tuanzi-v2/assets/postcards/cn-sanya.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-sanya.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-sanya.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -546,7 +546,7 @@
     "category": "团子明信片",
     "regionLabel": "岭南山海",
     "src": "/tuanzi-v2/assets/postcards/cn-hongkong.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-hongkong.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-hongkong.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -558,7 +558,7 @@
     "category": "团子明信片",
     "regionLabel": "岭南山海",
     "src": "/tuanzi-v2/assets/postcards/cn-macau.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-macau.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-macau.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -570,7 +570,7 @@
     "category": "团子明信片",
     "regionLabel": "岭南山海",
     "src": "/tuanzi-v2/assets/postcards/cn-taipei.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-taipei.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-taipei.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -582,7 +582,7 @@
     "category": "团子明信片",
     "regionLabel": "岭南山海",
     "src": "/tuanzi-v2/assets/postcards/cn-wuhan.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-wuhan.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-wuhan.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -594,7 +594,7 @@
     "category": "团子明信片",
     "regionLabel": "岭南山海",
     "src": "/tuanzi-v2/assets/postcards/cn-taishan.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cn-taishan.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cn-taishan.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -606,7 +606,7 @@
     "category": "团子明信片",
     "regionLabel": "奶奶小店门口",
     "src": "/tuanzi-v2/assets/postcards/grandma-shop.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/grandma-shop.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/grandma-shop.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -618,7 +618,7 @@
     "category": "团子明信片",
     "regionLabel": "雾湖码头",
     "src": "/tuanzi-v2/assets/postcards/misty-lake.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/misty-lake.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/misty-lake.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -630,7 +630,7 @@
     "category": "团子明信片",
     "regionLabel": "旧书巷",
     "src": "/tuanzi-v2/assets/postcards/rainy-bookshop.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/rainy-bookshop.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/rainy-bookshop.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -642,7 +642,7 @@
     "category": "团子明信片",
     "regionLabel": "星空营地",
     "src": "/tuanzi-v2/assets/postcards/starry-camp.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/starry-camp.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/starry-camp.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -654,7 +654,7 @@
     "category": "团子明信片",
     "regionLabel": "早餐街",
     "src": "/tuanzi-v2/assets/postcards/breakfast-street.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/breakfast-street.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/breakfast-street.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -666,7 +666,7 @@
     "category": "团子明信片",
     "regionLabel": "云上邮局",
     "src": "/tuanzi-v2/assets/postcards/cloud-post.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/cloud-post.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/cloud-post.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"
@@ -678,7 +678,7 @@
     "category": "团子明信片",
     "regionLabel": "月光水族馆",
     "src": "/tuanzi-v2/assets/postcards/moon-aquarium.webp",
-    "thumbSrc": "/tuanzi-v2/assets/postcards/moon-aquarium.webp",
+    "thumbSrc": "/tuanzi-v2/assets/postcards/thumbs/moon-aquarium.webp",
     "width": 1536,
     "height": 1024,
     "tuanziOrigin": "通过「团子去旅行」收到团子寄回的明信片并完成24片显影解锁"

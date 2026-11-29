@@ -6,6 +6,16 @@ export const PUZZLE_TIERS = {
   48: { count: 48, cols: 8, rows: 6, label: '48 片进阶', rewardCoins: 50, rewardTickets: 1 },
 };
 
+const WORKBENCH_IMAGE_CACHE = new Map();
+function rememberCachedImage(url, image) {
+  if (!url || !image) return;
+  if (WORKBENCH_IMAGE_CACHE.size >= 12) {
+    const oldest = WORKBENCH_IMAGE_CACHE.keys().next().value;
+    if (oldest) WORKBENCH_IMAGE_CACHE.delete(oldest);
+  }
+  WORKBENCH_IMAGE_CACHE.set(url, image);
+}
+
 function mulberry32(seed) {
   let a = seed >>> 0;
   return () => {
@@ -87,6 +97,7 @@ export function mountWorkbenchPuzzle({
   canvas,
   trayEl,
   imageSrc,
+  fallbackSrc = '',
   seedKey = 'default',
   cols = 6,
   rows = 4,
@@ -565,22 +576,48 @@ export function mountWorkbenchPuzzle({
       ctx.restore();
     }
 
+    if (!imgReady) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(116, 74, 42, 0.72)';
+      ctx.font = '600 13px "Noto Serif SC", "PingFang SC", serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('正在按需显影高清明信片……', board.x + board.w * 0.5, board.y + board.h * 0.5);
+      ctx.restore();
+    }
+
     ctx.restore();
     rafId = requestAnimationFrame(renderLoop);
   }
 
-  // 加载明信片原图并构建异形切片缓存
+  // 按需加载远程高清明信片原图（带内存缓存 + 本地缩略图兜底），构建异形切片缓存
   recomputeLayout();
-  img = new Image();
-  img.crossOrigin = 'anonymous';
-  img.onload = () => {
+  const onImageReady = (loadedImg, cacheKey) => {
     if (destroyed) return;
+    img = loadedImg;
+    if (cacheKey) rememberCachedImage(cacheKey, loadedImg);
     imgReady = true;
     buildPieceSprites();
     renderTray();
     notifyProgress();
   };
-  img.src = imageSrc;
+  const cachedImg = WORKBENCH_IMAGE_CACHE.get(imageSrc);
+  if (cachedImg && cachedImg.complete && cachedImg.naturalWidth > 0) {
+    onImageReady(cachedImg, null);
+  } else {
+    let triedFallback = false;
+    const loader = new Image();
+    loader.crossOrigin = 'anonymous';
+    loader.onload = () => onImageReady(loader, triedFallback ? null : imageSrc);
+    loader.onerror = () => {
+      if (destroyed) return;
+      if (!triedFallback && fallbackSrc && fallbackSrc !== imageSrc) {
+        triedFallback = true;
+        loader.src = fallbackSrc;
+      }
+    };
+    loader.src = imageSrc;
+  }
   rafId = requestAnimationFrame(renderLoop);
 
   /** 自动飞入归位 N 块（优先边角块，用于免费提示 / 激励视频提示） */

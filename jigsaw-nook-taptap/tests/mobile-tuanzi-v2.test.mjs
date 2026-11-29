@@ -120,7 +120,7 @@ test('Developed Tuanzi postcards unlock exclusively in owner gallery, allow free
  const lobby=f.okAs(guest,'/api/lobby?limit=16');
  const listed=lobby.rooms.find(r=>r.id===created.room.id);
  assert.ok(listed,'owner public Tuanzi room should appear in public lobby');
- assert.equal(listed.thumbSrc,'/tuanzi-v2/assets/postcards/cn-hangzhou.webp');
+ assert.equal(listed.thumbSrc,'/tuanzi-v2/assets/postcards/thumbs/cn-hangzhou.webp');
  assert.match(listed.tuanziOrigin,/团子去旅行/);
 
  const joined=f.okAs(guest,'/api/rooms/'+created.room.id+'/join',{requestId:reqId()});
@@ -245,4 +245,36 @@ test('Tuanzi 2.0 rewarded ads enforce server challenge/redeem/cancel, Beijing da
  const webCh=webF.call('/api/mobile/tuanzi-v2/ad/challenge',{placement:'gachaFree',requestId:webF.reqId()});
  assert.equal(webCh.status,503);
  assert.equal(webCh.data.code,'ADS_UNAVAILABLE');
+});
+
+test('H5 gateway serves remote Tuanzi 2.0 full-res postcards & thumbs lazily with CORP/CORS headers and blocks traversal',async t=>{
+ const {createH5Gateway}=await import('../server/h5-gateway.mjs');
+ const dir=mkdtempSync(join(tmpdir(),'tuanzi-v2-gw-'));
+ const service=createMobileService({databasePath:join(dir,'mobile.sqlite'),adEnabled:true});
+ const gw=createH5Gateway({upstream:'http://127.0.0.1',databasePath:join(dir,'sessions.sqlite'),mobileService:service,allowedOrigins:['http://127.0.0.1:3213'],assetPaths:[]});
+ t.after(async()=>{await new Promise(r=>gw.close(r));rmSync(dir,{recursive:true,force:true});});
+ await new Promise(r=>gw.listen(0,'127.0.0.1',r));
+ const {port}=gw.address();
+ const base=`http://127.0.0.1:${port}`;
+
+ // Full-res non-starter China postcard streams remotely from /h5/assets/tuanzi-v2/postcards/*.webp
+ const fullRes=await fetch(`${base}/h5/assets/tuanzi-v2/postcards/cn-beijing.webp`,{headers:{Origin:'http://127.0.0.1:3213'}});
+ assert.equal(fullRes.status,200);
+ assert.equal(fullRes.headers.get('content-type'),'image/webp');
+ assert.equal(fullRes.headers.get('cross-origin-resource-policy'),'cross-origin');
+ assert.equal(fullRes.headers.get('access-control-allow-origin'),'http://127.0.0.1:3213');
+ const fullBytes=await fullRes.arrayBuffer();
+ assert.ok(fullBytes.byteLength>50000,'full-res postcard should be high-res WebP');
+
+ // Lightweight thumbnail is much smaller than full-res
+ const thumbRes=await fetch(`${base}/h5/assets/tuanzi-v2/postcards/thumbs/cn-beijing.webp`);
+ assert.equal(thumbRes.status,200);
+ const thumbBytes=await thumbRes.arrayBuffer();
+ assert.ok(thumbBytes.byteLength>2000&&thumbBytes.byteLength<fullBytes.byteLength/3,'thumbnail must be much smaller than full-res');
+
+ // Path traversal and invalid filenames are strictly rejected with 404
+ const bad1=await fetch(`${base}/h5/assets/tuanzi-v2/postcards/%2e%2e/cat/tuanzi-nap.webp`);
+ assert.equal(bad1.status,404);
+ const bad2=await fetch(`${base}/h5/assets/tuanzi-v2/postcards/not-a-real-card.webp`);
+ assert.equal(bad2.status,404);
 });

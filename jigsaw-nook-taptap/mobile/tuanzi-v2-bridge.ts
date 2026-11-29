@@ -34,6 +34,7 @@ export type TuanziAdClaims={
 };
 
 interface HostBridgeGlobal{
+ assetBase:string;
  loadState:()=>Promise<{ok?:boolean;state?:unknown;coins?:number;serverNow?:number;adClaims?:TuanziAdClaims;adEligible?:boolean;playerName?:string;owner?:string}>;
  saveState:(state:unknown)=>Promise<{ok?:boolean;coins?:number;serverNow?:number;adClaims?:TuanziAdClaims;unlockedImageIds?:string[]}>;
  wallet:{
@@ -114,8 +115,12 @@ export class TuanziV2Controller{
  resolveAssetUrl(relPath:string):string{
   if(!relPath)return '';
   if(/^https?:\/\//i.test(relPath))return relPath;
+  const clean=relPath.replace(/^\.\//,'').replace(/^\/+/,'');
+  const pcMatch=/^(?:tuanzi-v2\/)?assets\/postcards\/((?:thumbs\/)?[a-z0-9-]+\.webp)$/.exec(clean);
+  if(pcMatch&&pcMatch[1]!=='cn-hangzhou.webp'&&pcMatch[1].indexOf('thumbs/')!==0){
+   return this.platform.config.assetBase.replace(/\/$/,'')+'/tuanzi-v2/postcards/'+pcMatch[1];
+  }
   const base=resolvePackageBase();
-  const clean=relPath.replace(/^\.\//,'');
   const prefixed=clean.indexOf('tuanzi-v2/')===0?clean:'tuanzi-v2/'+clean;
   try{return new URL(prefixed,base).href;}catch{return '/'+prefixed;}
  }
@@ -176,6 +181,7 @@ export class TuanziV2Controller{
   if(!this.available||this.overlay)return false;
   const hostWindow=window as unknown as {__JIGSAW_TUANZI_BRIDGE__?:HostBridgeGlobal};
   hostWindow.__JIGSAW_TUANZI_BRIDGE__={
+   assetBase:this.platform.config.assetBase.replace(/\/$/,''),
    loadState:async()=>{
     const data=await this.client.json<{ok?:boolean;state?:unknown;coins?:number;serverNow?:number;adClaims?:TuanziAdClaims;adEligible?:boolean;playerName?:string}>('/api/mobile/tuanzi-v2/state');
     if(typeof data?.serverNow==='number'&&Number.isFinite(data.serverNow))this.serverClockOffset=data.serverNow-Date.now();
