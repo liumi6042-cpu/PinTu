@@ -2,8 +2,9 @@ import type {RoomSnapshot} from './room-engine';
 import type {RealtimeActionInput,RealtimeActionReply,RealtimeRoomStream} from './room-realtime';
 
 type Position={dx:number;dy:number};
-type Gesture={id:number;gestureId:string;seq:number;granted:boolean;ending:boolean;canceled:boolean;latest:Position|null;timer:ReturnType<typeof setTimeout>|null;lastMoveAt:number;movePending:number;generation:number;finished:Promise<void>;finish:()=>void;grant:(ok:boolean)=>void};
-type Hooks={randomId:()=>string;now:()=>number;revision:()=>number;receive:(reply:RealtimeActionReply,input:RealtimeActionInput)=>void;profile?:(data:any)=>void;error:(error:Error&{status?:number;code?:string})=>void;reconcile:()=>Promise<void>;cancel:(id?:number)=>void;timing:(action:string,started:number,status?:number,serverMs?:number)=>void};
+export type CapturedPipelineDrop={id:number;dx:number;dy:number};
+type Gesture={id:number;gestureId:string;seq:number;granted:boolean;ending:boolean;canceled:boolean;latest:Position|null;dropTarget:Position|null;timer:ReturnType<typeof setTimeout>|null;lastMoveAt:number;movePending:number;generation:number;finished:Promise<void>;finish:()=>void;grant:(ok:boolean)=>void};
+type Hooks={randomId:()=>string;now:()=>number;revision:()=>number;receive:(reply:RealtimeActionReply,input:RealtimeActionInput)=>void;profile?:(data:any)=>void;error:(error:Error&{status?:number;code?:string;capturedDrops?:CapturedPipelineDrop[]})=>void;reconcile:()=>Promise<void>;cancel:(id?:number)=>void;timing:(action:string,started:number,status?:number,serverMs?:number)=>void};
 
 /** Capability-gated ordered writes. Sending is independent of acknowledgement;
  * no predicted connection/reward is created and no sent action is replayed. */
@@ -29,7 +30,7 @@ export class DiagnosticDragPipeline{
   if(!this.activated){this.activated=true;this.clientId=this.hooks.randomId();this.ordinal=0;}
   let grant!:(ok:boolean)=>void,finish!:()=>void;
   const granted=new Promise<boolean>(resolve=>{grant=resolve;}),finished=new Promise<void>(resolve=>{finish=resolve;});
-  const gesture:Gesture={id,gestureId:this.hooks.randomId(),seq:0,granted:false,ending:false,canceled:false,latest:null,timer:null,lastMoveAt:-Infinity,movePending:0,generation:this.generation,finished,finish,grant};
+  const gesture:Gesture={id,gestureId:this.hooks.randomId(),seq:0,granted:false,ending:false,canceled:false,latest:null,dropTarget:null,timer:null,lastMoveAt:-Infinity,movePending:0,generation:this.generation,finished,finish,grant};
   this.gestures.add(gesture);this.latest.set(id,gesture);this.active=gesture;this.send(gesture,{type:'claim',groupId:id});return granted;
  }
  move(id:number,dx:number,dy:number){const gesture=this.latest.get(id);if(!gesture||gesture.ending||gesture.canceled)return;gesture.latest={dx,dy};this.flushMove(gesture);}
@@ -45,7 +46,7 @@ export class DiagnosticDragPipeline{
   this.send(gesture,{type:'move',groupId:gesture.id,...position,seq},()=>{gesture.movePending--;this.flushMove(gesture);});
  }
  drop(id:number,dx:number,dy:number){const gesture=this.latest.get(id);if(!gesture||gesture.ending)return gesture?.finished??Promise.resolve();
-  const started=this.hooks.now();this.hooks.timing('drop-start',started);this.end(gesture);this.hooks.timing('drop-queue',started);
+  const started=this.hooks.now();this.hooks.timing('drop-start',started);gesture.dropTarget={dx,dy};this.end(gesture);this.hooks.timing('drop-queue',started);
   this.send(gesture,{type:'drop',groupId:id,dx,dy,seq:++gesture.seq},()=>{},started);return gesture.finished;
  }
  release(id:number){const gesture=this.latest.get(id);if(!gesture||gesture.ending)return;this.end(gesture);this.send(gesture,{type:'release',groupId:id});}
@@ -67,14 +68,31 @@ export class DiagnosticDragPipeline{
    }
   }).catch(error=>{
    if(this.stopped||generation!==this.generation)return;
-   this.hooks.timing(action.type,started,0);this.recovering=true;this.invalidate();this.hooks.error(Object.assign(Error('操作连接中断，正在读取已保存位置'),{code:(error as {code?:string})?.code??'ACTION_CONNECTION_LOST'}));
+   const capturedDrops=this.pendingDrops();
+   this.hooks.timing(action.type,started,0);this.recovering=true;this.invalidate();this.hooks.error(Object.assign(Error('操作连接中断，正在读取已保存位置'),{code:(error as {code?:string})?.code??'ACTION_CONNECTION_LOST',...(capturedDrops.length?{capturedDrops}:{})}));
    this.stream.resetActions?.();void this.reconcile();
   }).finally(after);
  }
- private reject(gesture:Gesture,error:Error&{status?:number;code?:string}){
+ private pendingDrops():CapturedPipelineDrop[]{
+  const drops:CapturedPipelineDrop[]=[];
+  for(const gesture of this.gestures)if(!gesture.canceled&&gesture.dropTarget)drops.push({id:gesture.id,dx:gesture.dropTarget.dx,dy:gesture.dropTarget.dy});
+  return drops;
+ }
+ /** Reset pipeline state when handing off to local disconnected play, returning any unacknowledged drops. */
+ discardForLocal():CapturedPipelineDrop[]{
+  const drops=this.pendingDrops();
+  this.generation++;this.recovering=false;this.activated=false;
+  for(const gesture of this.gestures){gesture.canceled=true;gesture.dropTarget=null;gesture.grant(false);this.stream.preview?.clearMove(gesture.id);this.end(gesture);gesture.finish();}
+  this.gestures.clear();this.latest.clear();this.active=null;this.stream.resetActions?.();
+  return drops;
+ }
+ private reject(gesture:Gesture,error:Error&{status?:number;code?:string;capturedDrops?:CapturedPipelineDrop[]}){
+  const transient=(error.status??0)>=500||error.status===429||error.status===408;
+  const capturedDrops=transient?this.pendingDrops():[];
   const latest=this.latest.get(gesture.id)===gesture;gesture.canceled=true;gesture.grant(false);if(latest)this.hooks.cancel(gesture.id);this.finish(gesture);
   const protocolError=['DIAGNOSTIC_ACTION_ORDER','DIAGNOSTIC_CLIENT_CONFLICT','INVALID_ACTION_INPUT','ACTION_BACKPRESSURE','ACTION_RATE_LIMIT'].includes(error.code??'');
   if(protocolError||error.status===401||error.status===403&&error.code!=='ENERGY_EMPTY'||error.status===410||error.status===429||(error.status??0)>=500){this.recovering=true;this.invalidate();this.stream.resetActions?.();}
+  if(capturedDrops.length)error.capturedDrops=capturedDrops;
   this.hooks.error(error);
   void this.reconcile();
  }

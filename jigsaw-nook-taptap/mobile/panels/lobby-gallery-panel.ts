@@ -108,10 +108,16 @@ export function drawLobbyStartupPanel(this:AppHost){
   const s=this.stage,left=12,width=Math.min(1120,s.w-24),x=(s.w-width)/2,y=this.bodyTop+8;
   s.icon('piece',{x,y,w:28,h:28});s.text('拼图大厅',x+36,y+2,23,this.colors.ink,800,width-42);
   if(this.startupError||this.client.authRequired){
-   const w=Math.min(440,width),cx=x+(width-w)/2,cy=y+60;this.extent=250;
+   const w=Math.min(440,width),cx=x+(width-w)/2,cy=y+60;
    const by=this.paragraph(this.client.authRequired?'登录网站账号，即可继续使用已有进度与收藏。':this.startupError,cx+left,cy,w-24,15)+20;
-   const offline=!!this.offline.catalog&&!this.formalWeb,retry=()=>void this.start();if(offline)s.button({x:cx+12,y:by,w:w-24,h:40},'离线拼图',()=>this.enterOffline(),{tone:'berry'});s.button({x:cx+12,y:by+(offline?50:0),w:w-24,h:40},'重新连接',retry,{tone:offline?'cream':'berry'});
-   if(this.formalWeb){s.button({x:cx+12,y:by+50,w:w-24,h:38},'登录 / 注册',()=>this.openWeb('account'));this.drawWebLinks(cx+12,by+108,w-24);}else{let next=by+(offline?104:54);if(this.platform.config.tapAuthorizationTest){s.button({x:cx+12,y:next,w:w-24,h:40},this.authorizationTesting?'取消昵称授权测试':'重新走昵称授权',()=>void this.reauthorizeNickname(),{disabled:this.busy&&!this.authorizationTesting});next+=54;next=this.paragraph(this.platform.tapIdentityDiagnostics?.()??'昵称授权自测',cx+12,next,w-24,11)+20;}if(this.platform.config.buildVersion)s.text('版本 '+this.platform.config.buildVersion,cx+12,next,11,this.colors.muted,500,w-24);}return;
+   const cached=!this.client.authRequired?this.cachedOfflineRooms():[];
+   const offline=!!this.offline.catalog&&!this.formalWeb,retry=()=>void this.start();
+   let btnY=by;
+   if(cached.length){const first=cached[0];s.button({x:cx+12,y:btnY,w:w-24,h:40},'离线继续「'+(first.snapshot.title||'上次拼图')+'」',()=>void this.run(()=>this.resumeCachedRoom(first.roomId)),{tone:'gold'});btnY+=50;}
+   if(offline){s.button({x:cx+12,y:btnY,w:w-24,h:40},'离线拼图',()=>this.enterOffline(),{tone:'berry'});btnY+=50;}
+   s.button({x:cx+12,y:btnY,w:w-24,h:40},'重新连接',retry,{tone:offline||cached.length?'cream':'berry'});btnY+=50;
+   this.extent=Math.max(250,btnY-this.bodyTop+100);
+   if(this.formalWeb){s.button({x:cx+12,y:btnY,w:w-24,h:38},'登录 / 注册',()=>this.openWeb('account'));this.drawWebLinks(cx+12,btnY+58,w-24);}else{let next=btnY+4;if(this.platform.config.tapAuthorizationTest){s.button({x:cx+12,y:next,w:w-24,h:40},this.authorizationTesting?'取消昵称授权测试':'重新走昵称授权',()=>void this.reauthorizeNickname(),{disabled:this.busy&&!this.authorizationTesting});next+=54;next=this.paragraph(this.platform.tapIdentityDiagnostics?.()??'昵称授权自测',cx+12,next,w-24,11)+20;}if(this.platform.config.buildVersion)s.text('版本 '+this.platform.config.buildVersion,cx+12,next,11,this.colors.muted,500,w-24);}return;
   }
   s.text('正在读取房间与玩家信息…',x,y+43,13,this.colors.muted,500,width);
   const columns=this.desktop?Math.max(3,Math.min(4,Math.floor(width/240))):s.w>=640?3:2,gap=12,cw=(width-gap*(columns-1))/columns,h=Math.min(205,cw*.72+48),top=y+79;
@@ -162,8 +168,28 @@ export function drawDailyHeroPanel(this:AppHost,r:Rect,compact:boolean){
   if(badge&&hasImage){const bw=s.measure(badge,12,800)+22,bx=r.x+r.w-14-bw,by=r.y+14;s.frame({x:bx,y:by,w:bw,h:26},'panel-gold');s.text(badge,bx+11,by+7,12,ink,800,bw-14);
    if(hint&&imageH>=64){const hw=s.measure(hint,11,600)+18,hx=r.x+r.w-14-hw;s.frame({x:hx,y:by+30,w:hw,h:24},'button-cream-normal');s.text(hint,hx+9,by+36,11,this.colors.muted,600,hw-12);}}
   let y=r.y+(hasImage?imageH+8:0)+(compact?8:10);const x=r.x+14,w=r.w-28,left=this.dailyLeft,leftW=s.measure(left,11,600);
-  const finished=this.dailyFinished?' · 今天已有 '+this.dailyFinished+' 人拼完':'';s.text(this.dailyLabel+(badge&&!hasImage?' · '+badge:'')+finished,x,y,11,this.colors.muted,700,w-leftW-10);s.text(left,x+w-leftW,y,11,this.colors.muted,600);y+=compact?16:18;
-  const title=photo?.title??'正在读取今日拼图…',size=compact?15:22;s.text(title,x,y,size,ink,800,w);y+=size+(compact?6:8);
+  s.text(this.dailyLabel+(badge&&!hasImage?' · '+badge:''),x,y,11,this.colors.muted,700,Math.max(40,w-leftW-10));s.text(left,x+w-leftW,y,11,this.colors.muted,600);y+=compact?16:18;
+  const title=photo?.title??'正在读取今日拼图…',size=compact?15:22;
+  const finishedCount=typeof this.dailyFinished==='number'&&this.dailyFinished>0?this.dailyFinished:0;
+  if(finishedCount){
+   const finishedLabel='已有 '+finishedCount+' 人拼完',badgeFont=compact?10:11,badgeH=compact?18:22,iconSize=compact?0:10,gap=compact?6:8;
+   const badgeTextW=Math.ceil(s.measure(finishedLabel,badgeFont,700)),padLeft=iconSize?iconSize+11:8,padRight=8;
+   const minTitleW=compact?72:108,maxBadgeW=Math.max(0,w-minTitleW-gap);
+   const badgeW=Math.min(badgeTextW+padLeft+padRight,maxBadgeW);
+   if(badgeW>=48){
+    const titleMaxW=Math.max(minTitleW,w-badgeW-gap),naturalTitleW=s.measure(title,size,800);
+    const titleSize=naturalTitleW>titleMaxW?Math.max(compact?12:15,Math.floor(size*titleMaxW/Math.max(1,naturalTitleW))):size;
+    s.text(title,x,y+Math.round((size-titleSize)/2),titleSize,ink,800,titleMaxW);
+    const bx=x+w-badgeW,by=y+Math.round((size-badgeH)/2),accent=typeof s.color==='function'?s.color('#a54860'):this.colors.berry;
+    s.frame({x:bx,y:by,w:badgeW,h:badgeH},'button-cream-selected');
+    const c=s.ctx;if(c){
+     c.save?.();c.globalAlpha=(c.globalAlpha??1)*.1;c.fillStyle=accent;c.fillRect(bx+3,by+3,Math.max(0,badgeW-6),Math.max(0,badgeH-6));c.restore?.();
+     if(iconSize){const ix=Math.round(bx+7),iy=Math.round(by+(badgeH-iconSize)/2);c.save?.();c.fillStyle=accent;c.fillRect(ix+1,iy,iconSize-2,iconSize);c.fillRect(ix,iy+1,iconSize,iconSize-2);c.fillStyle=this.colors.onAccent;c.fillRect(ix+2,iy+5,1,2);c.fillRect(ix+3,iy+6,2,2);c.fillRect(ix+5,iy+5,1,2);c.fillRect(ix+6,iy+4,1,2);c.fillRect(ix+7,iy+3,1,2);c.restore?.();}
+    }
+    s.text(finishedLabel,bx+padLeft,by+Math.round((badgeH-badgeFont)/2),badgeFont,accent,700,Math.max(12,badgeW-padLeft-padRight+2));
+   }else{s.text(title,x,y,size,ink,800,w);}
+  }else{s.text(title,x,y,size,ink,800,w);}
+  y+=size+(compact?6:8);
   const description=(photo as {description?:unknown}|null)?.description;if(!compact&&typeof description==='string'&&description){s.text(description,x,y,12,this.colors.muted,500,w);y+=20;}
   const bh=compact?34:40,primary=Math.round(w*.58);
   s.button({x,y,w:primary,h:bh},'开始拼 · 108 片',()=>this.launchDaily(),{tone:'berrydark',icon:'daily',fontSize:compact?12:14,disabled:busy});
