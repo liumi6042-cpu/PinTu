@@ -140,6 +140,24 @@ export class NookAtmosphere {
     return hit;
   }
 
+  /** 团子小跑出门 / 回家时脚下扬起的柔和手绘小烟尘 */
+  spawnStepDust(x, y, dir = 1) {
+    const count = 4;
+    for (let i = 0; i < count; i++) {
+      this.bursts.push({
+        x: x + (Math.random() - 0.5) * 14,
+        y: y + (Math.random() - 0.5) * 6,
+        vx: -dir * (16 + Math.random() * 24) + (Math.random() - 0.5) * 10,
+        vy: -14 - Math.random() * 22,
+        life: 0,
+        maxLife: 0.55 + Math.random() * 0.25,
+        size: 5 + Math.random() * 5,
+        kind: 'dust',
+        rot: (Math.random() - 0.5) * 0.6,
+      });
+    }
+  }
+
   /** 抚摸团子 / 收小鱼干 / 碰风铃 / 重逢欢庆的局部手绘粒子喷发 */
   spawnBurst(x, y, kind = 'pet') {
     const count = kind === 'reunion' ? 22 : kind === 'chime' ? 10 : 12;
@@ -431,7 +449,15 @@ export class NookAtmosphere {
       ctx.translate(b.x, b.y);
       ctx.rotate(b.rot);
       ctx.globalAlpha = Math.max(0, k);
-      if (b.kind === 'pet') {
+      if (b.kind === 'dust') {
+        // 柔和暖杏色小爪印烟尘云团
+        const grow = 1 + (b.life / b.maxLife) * 0.85;
+        ctx.fillStyle = 'rgba(244, 228, 200, 0.72)';
+        ctx.beginPath();
+        ctx.arc(0, 0, b.size * grow, 0, Math.PI * 2);
+        ctx.arc(b.size * 0.52 * grow, 1.5, b.size * 0.62 * grow, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (b.kind === 'pet') {
         // 小巧手绘暖红爪印/爱心点
         ctx.fillStyle = '#cf6352';
         ctx.beginPath();

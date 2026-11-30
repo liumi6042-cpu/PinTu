@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>团子去旅行 2.0 · 绘本风可玩交互原型</title>
-  <link rel="stylesheet" href="./styles.css?v=20261128j" />
+  <link rel="stylesheet" href="./styles.css?v=20261130k" />
 </head>
 <body>
   <main class="stage-shell">
@@ -30,8 +30,14 @@
           <!-- 窗外精准裁切雪花/细雨/春樱/秋叶 + 屋内动态台灯光晕 + 可拂金尘 -->
           <canvas class="fx-canvas" id="atmosphere-canvas"></canvas>
 
-          <!-- 活态团子动画层（无缝切换 奶奶旧绿领巾 / 云邮局小圆帽 / 冬日红绒围巾 整猫重绘版 + 7 套互动/日常活态动作！） -->
-          <div class="tuanzi-actor pose-nap" id="tuanzi-actor" title="点一点摸摸团子（摸头蹭手、连摸翻肚皮、戳尾巴傲娇）">
+          <!-- 留守绿花坐垫底层（团子起身出门或小跑回家时，坐垫稳稳留在原地绝不消失！） -->
+          <div class="tuanzi-cushion-underlay" id="tuanzi-cushion-underlay" aria-hidden="true">
+            <img src="./assets/cat/tuanzi-note.webp" alt="" />
+          </div>
+
+          <!-- 活态团子动画层（多帧手绘动画：走路出门/挥爪告别/踩奶/歪头眨眼/嚼鱼干/扑羽毛/洗脸/哈欠/揣手手） -->
+          <div class="tuanzi-actor pose-nap" id="tuanzi-actor" title="点一点或滑一滑撸团子（歪头好奇、摸头蹭手、连摸踩奶翻肚皮、戳尾巴傲娇）">
+            <div class="tuanzi-ground-shadow" id="tuanzi-ground-shadow" aria-hidden="true"></div>
             <img class="wand-teaser-fx" id="wand-teaser-fx" src="./assets/icons/feather-wand.webp" alt="" />
             <img id="tuanzi-sprite" src="./assets/cat/tuanzi-nap.webp" alt="团子" />
           </div>

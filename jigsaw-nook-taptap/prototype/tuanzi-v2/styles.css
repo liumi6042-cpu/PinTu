@@ -333,8 +333,40 @@ body.embed-mode .wood-back {
 }
 
 /* =========================================================
-   ANIMATED TUANZI SPRITE LAYER (Live Breathing / Pet / Walk!)
+   ANIMATED TUANZI SPRITE LAYER (Multi-Frame Cel + Cushion Grounding!)
    ========================================================= */
+/* 团子起身走路时留在原地的绿花坐垫底层（绝不凭空消失！） */
+.tuanzi-cushion-underlay {
+  position: absolute;
+  left: 60%;
+  bottom: 150px;
+  width: 242px;
+  transform: translateX(-50%);
+  z-index: 12;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.22s ease;
+}
+.tuanzi-cushion-underlay.show {
+  opacity: 1;
+}
+.tuanzi-cushion-underlay.in-evolved {
+  left: 50.5%;
+  bottom: 184px;
+  width: 232px;
+}
+.tuanzi-cushion-underlay.scene-veranda {
+  left: 54.5%;
+  bottom: 186px;
+  width: 258px;
+}
+.tuanzi-cushion-underlay img {
+  width: 100%;
+  height: auto;
+  display: block;
+  filter: drop-shadow(0 6px 12px rgba(34, 18, 9, 0.30));
+}
+
 .tuanzi-actor {
   position: absolute;
   left: 51%;
@@ -344,16 +376,53 @@ body.embed-mode .wood-back {
   z-index: 14;
   cursor: pointer;
   transform-origin: center bottom;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 .tuanzi-actor.smooth-actor {
-  transition: left 0.4s ease, bottom 0.4s ease, opacity 0.35s ease;
+  transition: left 0.36s ease, bottom 0.36s ease, opacity 0.28s ease;
 }
-.tuanzi-actor img {
+.tuanzi-actor.is-walking {
+  transition: none !important;
+  animation: none !important;
+}
+.tuanzi-actor img#tuanzi-sprite {
   width: 100%;
   height: auto;
   display: block;
   pointer-events: none;
-  filter: drop-shadow(0 8px 14px rgba(34, 18, 9, 0.34));
+  transform-origin: center bottom;
+  filter: drop-shadow(0 8px 14px rgba(34, 18, 9, 0.32));
+}
+.tuanzi-actor.is-walking img#tuanzi-sprite,
+.tuanzi-actor.pose-wave img#tuanzi-sprite {
+  filter: drop-shadow(0 3px 6px rgba(34, 18, 9, 0.22));
+}
+
+/* 团子在木地板上行走 / 挥爪时的自然贴地椭圆柔影 */
+.tuanzi-ground-shadow {
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  width: 72%;
+  height: 18px;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(40, 20, 10, 0.38) 0%, rgba(40, 20, 10, 0.16) 55%, rgba(40, 20, 10, 0) 78%);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+  z-index: -1;
+}
+.tuanzi-actor.is-walking .tuanzi-ground-shadow,
+.tuanzi-actor.pose-wave .tuanzi-ground-shadow {
+  opacity: 1;
+}
+
+/* 切换形态时的轻柔弹性落座过渡（绝不生硬硬切！） */
+.tuanzi-actor.pose-pop img#tuanzi-sprite {
+  animation: catPoseSettle 0.34s cubic-bezier(0.22, 1.35, 0.48, 1);
 }
 
 /* State: Napping on cushion — seamlessly seated over Day 1 green floral cushion */
@@ -425,71 +494,75 @@ body.embed-mode .wood-back {
   width: 174px;
 }
 
-/* State: Trotting away to the right wooden shop door! */
+/* State: Trotting away / waving at the right wooden shop door (JS-driven silky multi-frame walk!) */
 .tuanzi-actor.pose-departing {
-  left: 52%;
+  left: 58%;
   bottom: 162px;
-  width: 184px;
-  animation: catWalkOut 2.6s cubic-bezier(0.32, 0.08, 0.42, 1) forwards;
+  width: 182px;
+}
+.tuanzi-actor.pose-wave {
+  left: 80%;
+  bottom: 192px;
+  width: 168px;
+  animation: catWaveGoodbye 0.9s ease-in-out infinite;
 }
 
 /* State: Trotting happily back home from the right wooden door! */
 .tuanzi-actor.pose-returning {
-  left: 52%;
-  bottom: 152px;
-  width: 192px;
-  animation: catWalkIn 2.2s cubic-bezier(0.22, 0.72, 0.3, 1) forwards;
+  left: 58%;
+  bottom: 162px;
+  width: 186px;
 }
 
 /* State: Day 30 Reunion happy welcome bounce in foreground on rug */
 .tuanzi-actor.pose-reunion {
   left: 47%;
   bottom: 118px;
-  width: 198px;
+  width: 194px;
   animation: catReunionHop 2.1s ease-in-out infinite;
 }
 
 /* Petting bounce overlay */
 .tuanzi-actor.petting img#tuanzi-sprite {
-  animation: catPetSquash 0.52s cubic-bezier(0.24, 1.4, 0.45, 1) !important;
+  animation: catPetSquash 0.48s cubic-bezier(0.22, 1.38, 0.44, 1) !important;
 }
 
-/* ===== 团子 7 套全新互动与日常活态动作（统一贴合各场景坐垫坐标） ===== */
+/* ===== 团子 12 套互动与日常活态动作（全套多帧手绘动画 + 统一贴合各场景坐垫坐标） ===== */
 .tuanzi-actor.pose-purr {
   left: 60.5%;
   bottom: 150px;
   width: 222px;
-  animation: catPurrSway 1.7s ease-in-out infinite;
+  animation: catPurrSway 2.1s ease-in-out infinite;
 }
 .tuanzi-actor.pose-belly {
   left: 60%;
   bottom: 148px;
   width: 262px;
-  animation: catBellyWiggle 1.35s ease-in-out infinite;
+  animation: catBellyWiggle 1.65s ease-in-out infinite;
 }
 .tuanzi-actor.pose-eat {
   left: 60.5%;
   bottom: 150px;
   width: 214px;
-  animation: catMunchBob 0.56s ease-in-out infinite;
+  animation: catMunchBob 0.52s ease-in-out infinite;
 }
 .tuanzi-actor.pose-play {
   left: 60.5%;
   bottom: 150px;
   width: 224px;
-  animation: catPlayPounce 0.68s cubic-bezier(0.32, 0.08, 0.36, 1) infinite;
+  animation: catPlayPounce 0.54s cubic-bezier(0.32, 0.08, 0.36, 1) infinite;
 }
 .tuanzi-actor.pose-grumpy {
   left: 60%;
   bottom: 150px;
   width: 238px;
-  animation: catGrumpyShake 0.45s ease-in-out 2;
+  animation: catGrumpyShake 0.42s ease-in-out 2;
 }
 .tuanzi-actor.pose-groom {
   left: 60.5%;
   bottom: 150px;
-  width: 212px;
-  animation: catGroomNod 2.1s ease-in-out infinite;
+  width: 214px;
+  animation: catGroomNod 1.92s ease-in-out infinite;
 }
 .tuanzi-actor.pose-stretch {
   left: 60%;
@@ -497,18 +570,46 @@ body.embed-mode .wood-back {
   width: 256px;
   animation: catStretchBreath 3.2s ease-in-out infinite;
 }
+.tuanzi-actor.pose-knead {
+  left: 60.5%;
+  bottom: 150px;
+  width: 222px;
+  animation: catKneadPulse 0.86s ease-in-out infinite;
+}
+.tuanzi-actor.pose-curious {
+  left: 60.5%;
+  bottom: 150px;
+  width: 216px;
+  animation: catCuriousBreath 3.2s ease-in-out infinite;
+}
+.tuanzi-actor.pose-yawn {
+  left: 60.5%;
+  bottom: 150px;
+  width: 212px;
+  animation: catYawnSwell 2.6s ease-in-out infinite;
+}
+.tuanzi-actor.pose-loaf {
+  left: 60%;
+  bottom: 148px;
+  width: 256px;
+  animation: catBreathe 4.0s ease-in-out infinite;
+}
 
 /* Evolved snow room alignment for all interactive & idle poses */
 .tuanzi-actor.in-evolved.pose-purr,
 .tuanzi-actor.in-evolved.pose-eat,
 .tuanzi-actor.in-evolved.pose-play,
-.tuanzi-actor.in-evolved.pose-groom {
+.tuanzi-actor.in-evolved.pose-groom,
+.tuanzi-actor.in-evolved.pose-knead,
+.tuanzi-actor.in-evolved.pose-curious,
+.tuanzi-actor.in-evolved.pose-yawn {
   left: 50.5%;
   bottom: 186px;
   width: 206px;
 }
 .tuanzi-actor.in-evolved.pose-belly,
-.tuanzi-actor.in-evolved.pose-stretch {
+.tuanzi-actor.in-evolved.pose-stretch,
+.tuanzi-actor.in-evolved.pose-loaf {
   left: 50.5%;
   bottom: 184px;
   width: 238px;
@@ -523,13 +624,17 @@ body.embed-mode .wood-back {
 .tuanzi-actor.scene-veranda.pose-purr,
 .tuanzi-actor.scene-veranda.pose-eat,
 .tuanzi-actor.scene-veranda.pose-play,
-.tuanzi-actor.scene-veranda.pose-groom {
+.tuanzi-actor.scene-veranda.pose-groom,
+.tuanzi-actor.scene-veranda.pose-knead,
+.tuanzi-actor.scene-veranda.pose-curious,
+.tuanzi-actor.scene-veranda.pose-yawn {
   left: 54.5%;
   bottom: 188px;
   width: 224px;
 }
 .tuanzi-actor.scene-veranda.pose-belly,
-.tuanzi-actor.scene-veranda.pose-stretch {
+.tuanzi-actor.scene-veranda.pose-stretch,
+.tuanzi-actor.scene-veranda.pose-loaf {
   left: 54.5%;
   bottom: 186px;
   width: 262px;
@@ -556,46 +661,66 @@ body.embed-mode .wood-back {
 }
 .tuanzi-actor .wand-teaser-fx.active {
   opacity: 1;
-  animation: wandWave 0.88s ease-in-out infinite;
+  animation: wandWave 0.54s ease-in-out infinite;
 }
 
+@keyframes catPoseSettle {
+  0% { transform: scale(0.95, 1.05); }
+  55% { transform: scale(1.03, 0.975); }
+  100% { transform: scale(1, 1); }
+}
 @keyframes catPurrSway {
-  0%, 100% { transform: translateX(-50%) rotate(0deg) scale(1); }
-  35% { transform: translateX(-50%) rotate(-2.4deg) scale(1.02, 0.99); }
-  70% { transform: translateX(-50%) rotate(2.2deg) scale(1.015, 0.995); }
+  0%, 100% { transform: translateX(-50%) scale(1, 1); }
+  50% { transform: translateX(-50%) scale(1.024, 0.98) translateY(1px); }
 }
 @keyframes catBellyWiggle {
-  0%, 100% { transform: translateX(-50%) rotate(0deg) scale(1); }
-  25% { transform: translateX(-50%) rotate(-3.2deg) translateY(-2px); }
-  75% { transform: translateX(-50%) rotate(3.2deg) translateY(-2px); }
+  0%, 100% { transform: translateX(-50%) rotate(0deg) scale(1, 1); }
+  25% { transform: translateX(-50%) rotate(-1.8deg) scale(1.018, 0.99); }
+  75% { transform: translateX(-50%) rotate(1.8deg) scale(1.018, 0.99); }
 }
 @keyframes catMunchBob {
   0%, 100% { transform: translateX(-50%) scale(1, 1); }
-  45% { transform: translateX(-50%) scale(1.03, 0.97); }
+  50% { transform: translateX(-50%) scale(1.026, 0.976); }
 }
 @keyframes catPlayPounce {
   0%, 100% { transform: translateX(-50%) translateY(0) scale(1, 1); }
-  35% { transform: translateX(-50%) translateY(-10px) scale(0.98, 1.035); }
-  65% { transform: translateX(-50%) translateY(1px) scale(1.03, 0.97); }
+  45% { transform: translateX(-50%) translateY(-6px) scale(0.985, 1.025); }
+  75% { transform: translateX(-50%) translateY(1px) scale(1.02, 0.985); }
 }
 @keyframes catGrumpyShake {
   0%, 100% { transform: translateX(-50%) rotate(0deg); }
-  25% { transform: translateX(calc(-50% - 3px)) rotate(-2.5deg); }
-  75% { transform: translateX(calc(-50% + 3px)) rotate(2.5deg); }
+  25% { transform: translateX(calc(-50% - 2.5px)) rotate(-1.8deg); }
+  75% { transform: translateX(calc(-50% + 2.5px)) rotate(1.8deg); }
 }
 @keyframes catGroomNod {
   0%, 100% { transform: translateX(-50%) scale(1, 1); }
-  40% { transform: translateX(-50%) scale(1.015, 0.988) rotate(-1deg); }
-  75% { transform: translateX(-50%) scale(1.005, 0.996) rotate(0.6deg); }
+  50% { transform: translateX(-50%) scale(1.015, 0.988); }
 }
 @keyframes catStretchBreath {
   0%, 100% { transform: translateX(-50%) scale(1, 1); }
-  50% { transform: translateX(-50%) scale(1.035, 0.985); }
+  45% { transform: translateX(-50%) scale(1.045, 0.97); }
+}
+@keyframes catKneadPulse {
+  0%, 100% { transform: translateX(-50%) scale(1, 1); }
+  50% { transform: translateX(-50%) scale(1.025, 0.976) translateY(1.5px); }
+}
+@keyframes catCuriousBreath {
+  0%, 100% { transform: translateX(-50%) scale(1, 1) rotate(0deg); }
+  50% { transform: translateX(-50%) scale(1.016, 0.99) rotate(1.1deg); }
+}
+@keyframes catYawnSwell {
+  0%, 100% { transform: translateX(-50%) scale(1, 1); }
+  42% { transform: translateX(-50%) scale(0.98, 1.045) translateY(-2px); }
+  75% { transform: translateX(-50%) scale(1.02, 0.985); }
+}
+@keyframes catWaveGoodbye {
+  0%, 100% { transform: translateX(-50%) translateY(0) rotate(0deg) scale(0.88); }
+  35% { transform: translateX(-50%) translateY(-4px) rotate(-2.2deg) scale(0.90); }
+  70% { transform: translateX(-50%) translateY(-2px) rotate(1.8deg) scale(0.89); }
 }
 @keyframes wandWave {
-  0%, 100% { transform: rotate(-16deg) translate(0, 0); }
-  35% { transform: rotate(10deg) translate(12px, -8px); }
-  70% { transform: rotate(-4deg) translate(-8px, -12px); }
+  0%, 100% { transform: rotate(-18deg) translate(-8px, -2px); }
+  50% { transform: rotate(14deg) translate(22px, -10px); }
 }
 
 .scarf-badge { display: none; }

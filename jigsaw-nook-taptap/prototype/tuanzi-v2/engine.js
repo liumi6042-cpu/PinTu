@@ -745,21 +745,21 @@ export function playWithWand(prevState) {
   return { state, ok: true, bonusFish, dayCount: nextCount };
 }
 
-/** 根据现实北京时段自然轮换团子在家的生活姿态（不再永远只睡觉：白天会伸懒腰、舔爪理毛、打盹） */
+/** 根据现实北京时段自然轮换团子在家的丰富生活姿态（伸懒腰、打哈欠、舔爪洗脸、歪头好奇、揣手手、踩奶、打盹） */
 export function getHomeIdlePose(state, nowMs = state?.now) {
   const ts = Number(nowMs) || state?.now || DEFAULT_START_TS;
   const cal = getCalendarInfo(ts);
   // 深夜 22:00 ~ 05:59 安稳打盹
   if (cal.hour >= 22 || cal.hour < 6) return 'nap';
-  // 每 10 分钟平滑轮换一次日常小动作
+  // 每 10 分钟时段基准轮换（实机停留期间还会由自主生活循环更自然地切换）
   const slot = Math.floor(ts / (10 * 60 * 1000)) % 6;
   if (cal.hour >= 6 && cal.hour < 11) {
-    return ['stretch', 'groom', 'nap', 'stretch', 'groom', 'nap'][slot];
+    return ['stretch', 'yawn', 'groom', 'curious', 'knead', 'nap'][slot];
   }
   if (cal.hour >= 11 && cal.hour < 18) {
-    return ['nap', 'groom', 'stretch', 'nap', 'groom', 'nap'][slot];
+    return ['loaf', 'groom', 'knead', 'nap', 'curious', 'stretch'][slot];
   }
-  return ['groom', 'nap', 'stretch', 'groom', 'nap', 'groom'][slot];
+  return ['knead', 'loaf', 'groom', 'yawn', 'nap', 'curious'][slot];
 }
 
 /** 区分摸团子的部位（尾巴/屁股傲娇彩蛋 vs 肚皮深撸 vs 摸头蹭手） */
@@ -769,11 +769,11 @@ export function classifyPetZone(relX, relY, pose = 'nap') {
   if (pose === 'belly' && x >= 0.30 && x <= 0.78 && y >= 0.32 && y <= 0.78) {
     return 'belly';
   }
-  if (pose === 'purr' || pose === 'play' || pose === 'eat') {
+  if (pose === 'purr' || pose === 'play' || pose === 'eat' || pose === 'curious' || pose === 'knead') {
     if (x <= 0.24 && y >= 0.36) return 'tail';
     return 'head';
   }
-  // 趴睡/伸懒腰/理毛/傲娇时，点尾巴或后臀区触发傲娇飞机耳
+  // 趴睡/揣手手/伸懒腰/打哈欠/理毛/傲娇时，点尾巴或后臀区触发傲娇飞机耳
   if (x >= 0.72 && y >= 0.38) return 'tail';
   return 'head';
 }
