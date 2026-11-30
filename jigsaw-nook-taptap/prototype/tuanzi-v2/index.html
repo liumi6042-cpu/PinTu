@@ -142,6 +142,18 @@
             <span id="tuanzi-ribbon-text"></span>
           </div>
 
+          <!-- 新手前 3 分钟非阻塞轻气泡引导（零遮罩，随时可点 × 收起） -->
+          <div class="onboarding-bubble" id="onboarding-bubble" style="display:none;" role="status" aria-live="polite">
+            <div class="ob-left">
+              <span class="ob-step" id="onboarding-step">小贴士 1/4</span>
+              <span class="ob-text" id="onboarding-text"></span>
+            </div>
+            <div class="ob-actions">
+              <button class="craft-btn ob-cta" id="onboarding-cta">去看看</button>
+              <button class="craft-btn ob-close" id="onboarding-close" title="收起提示" aria-label="收起提示">×</button>
+            </div>
+          </div>
+
           <!-- 地毯上的手写状态轻语 -->
           <div class="rug-whisper" id="rug-whisper">午后的阳光暖烘烘的，团子正在垫子上打盹。</div>
 
@@ -170,7 +182,13 @@
               <span class="medallion-label">信箱</span>
             </button>
             <button class="craft-btn medallion" data-open="scrapbook">
-              <div class="medallion-disc"><img src="./assets/icons/journal.webp" alt="手账" /></div>
+              <div class="medallion-disc">
+                <img src="./assets/icons/journal.webp" alt="手账" />
+                <div class="wax-dot" id="scrapbook-badge" style="display:none;">
+                  <img src="./assets/uikit/wax-paw.webp" alt="" />
+                  <span id="scrapbook-badge-num">1</span>
+                </div>
+              </div>
               <span class="medallion-label">手账</span>
             </button>
           </nav>
@@ -240,6 +258,8 @@
           <img src="./assets/uikit/paper-ribbon.webp" alt="" />
           <span id="bag-whisper">放一份口粮进布包，团子就会出门旅行</span>
         </div>
+
+        <div class="bag-forecast-card" id="bag-forecast-card" style="display:none;"></div>
 
         <div class="tray-items" id="bag-tray"></div>
 

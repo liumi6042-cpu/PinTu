@@ -5,8 +5,8 @@ import {
 } from './catalog.js';
 import {
   advanceRealClock, applyMainGameInboxItems, buyItem, claimAdChinaWish, claimAdGachaTicket, claimAdPuzzleDouble, claimAdPuzzleHint,
-  claimAdSillDouble, claimAdTripRush, claimReunionGift, claimSill, clearDust, clearWorkbenchProgress, completePostcard, createInitialState,
-  equipDecor, feedSnack, getAdRemaining, getChinaCollectionStats, getDerivedView, getNextSillMs, getSillPortions, getTripCountdown,
+  claimAdSillDouble, claimAdTripRush, claimChinaRegionMilestone, claimReunionGift, claimSill, clearDust, clearWorkbenchProgress, completePostcard, createInitialState,
+  dismissOnboarding, equipDecor, feedSnack, getAdRemaining, getBagRouteForecast, getChinaCollectionStats, getChinaRegionMilestones, getDerivedView, getNextSillMs, getOnboardingCue, getSillPortions, getTotalClaimableMilestones, getTripCountdown,
   getWorkbenchProgress, packBag, replyLetter, saveWorkbenchProgress, sendOffNow, setSceneOverride, setTreatDish, simulateTo, spinGacha,
   syncServerAdClaims, syncWalletCoins, togglePantrySlot,
 } from './engine.js';
@@ -72,6 +72,7 @@ function prefetchPostcardFull(tpl) {
 }
 
 let cloudSyncTimer = 0;
+let localEditEpoch = 0;
 let serverClockOffset = 0; // serverNow - Date.now()
 let clockAuthoritative = false;
 let debugTimeShiftMs = 0; // standalone prototype debug-dock manual offset only (always 0 in embed mode)
@@ -168,6 +169,7 @@ function loadState() {
 }
 
 function saveState(nextState) {
+  localEditEpoch += 1;
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(nextState)); } catch {}
   reportHostSummary(nextState);
   if (hostBridge?.saveState) {
@@ -208,6 +210,7 @@ function applyClockCatchupResult(res, { animate = true } = {}) {
 
 async function hydrateFromHostCloud() {
   if (!hostBridge?.loadState) return;
+  const startEpoch = localEditEpoch;
   try {
     const remote = await hostBridge.loadState();
     lastHostClockRefreshAt = Date.now();
@@ -215,25 +218,28 @@ async function hydrateFromHostCloud() {
     const authNow = getLiveNow();
     let needsSync = false;
 
-    if (remote?.state && remote.state.version === 4) {
-      state = remote.state;
-      // 防御历史演示存档落在未来时间（> authNow + 2min）：重置基准到服务器当前时间
-      if (typeof state.now === 'number' && state.now > authNow + 2 * 60 * 1000) {
-        state = { ...state, now: authNow, lastActiveAt: authNow, lastSimAt: authNow };
-        needsSync = true;
-      } else {
-        const catchup = advanceRealClock(state, authNow);
-        if (catchup.changed) {
-          state = catchup.state;
+    // 若拉取云端存档期间玩家已做了本地交互，绝不用旧云端存档覆盖玩家刚刚的操作
+    if (localEditEpoch === startEpoch) {
+      if (remote?.state && remote.state.version === 4) {
+        state = remote.state;
+        // 防御历史演示存档落在未来时间（> authNow + 2min）：重置基准到服务器当前时间
+        if (typeof state.now === 'number' && state.now > authNow + 2 * 60 * 1000) {
+          state = { ...state, now: authNow, lastActiveAt: authNow, lastSimAt: authNow };
           needsSync = true;
-          if (catchup.returned) setTimeout(() => playReturnAnimation(), 260);
-          else if (catchup.postcardArrived) setTimeout(() => { sound.fishChime(); showToast('团子在旅途中寄回了一张新明信片！'); }, 260);
+        } else {
+          const catchup = advanceRealClock(state, authNow);
+          if (catchup.changed) {
+            state = catchup.state;
+            needsSync = true;
+            if (catchup.returned) setTimeout(() => playReturnAnimation(), 260);
+            else if (catchup.postcardArrived) setTimeout(() => { sound.fishChime(); showToast('团子在旅途中寄回了一张新明信片！'); }, 260);
+          }
         }
+      } else {
+        // 新玩家在主游戏首次进入：直接按服务器真实日期与四季开启小窝
+        state = createInitialState(authNow);
+        needsSync = true;
       }
-    } else {
-      // 新玩家在主游戏首次进入：直接按服务器真实日期与四季开启小窝
-      state = createInitialState(authNow);
-      needsSync = true;
     }
 
     if (remote?.adClaims) {
@@ -1174,6 +1180,34 @@ function renderNook() {
   } else {
     $('mail-badge').style.display = 'none';
   }
+
+  // 手账里程碑可领奖角标
+  const msSummary = getTotalClaimableMilestones(state);
+  const scrapBadge = $('scrapbook-badge');
+  if (scrapBadge) {
+    if (msSummary.total > 0) {
+      scrapBadge.style.display = 'flex';
+      $('scrapbook-badge-num').textContent = String(msSummary.total);
+    } else {
+      scrapBadge.style.display = 'none';
+    }
+  }
+
+  // 新手前 3 分钟非阻塞轻气泡引导
+  const obEl = $('onboarding-bubble');
+  if (obEl) {
+    const cue = decorMode ? null : getOnboardingCue(state);
+    if (cue) {
+      obEl.style.display = 'flex';
+      obEl.classList.toggle('at-top', state.status === 'away');
+      obEl.dataset.target = cue.target;
+      $('onboarding-step').textContent = `新手引导 ${cue.step}/${cue.total}`;
+      $('onboarding-text').textContent = cue.text;
+      $('onboarding-cta').textContent = `${cue.ctaLabel} ›`;
+    } else {
+      obEl.style.display = 'none';
+    }
+  }
 }
 
 /* =========================================================
@@ -1586,6 +1620,30 @@ function renderBagScreen() {
           ? '已装好口粮，可再添一件器物或心愿信物试试化学反应'
           : '先放一份口粮进布包，再配器物会触发意外旅途故事';
 
+    const whisperWrap = whisperEl?.parentElement;
+    const fcEl = $('bag-forecast-card');
+    if (fcEl) {
+      if (state.status === 'away') {
+        if (whisperWrap) whisperWrap.style.display = 'flex';
+        fcEl.style.display = 'none';
+      } else {
+        if (whisperWrap) whisperWrap.style.display = 'none';
+        const fc = getBagRouteForecast(state, state.pack);
+        fcEl.style.display = 'flex';
+        const regionChips = fc.regions.length
+          ? `<div class="bf-chips">${fc.regions.map(r => `<span class="bf-chip ${fc.mode === 'wish_guaranteed' || fc.mode === 'synergy' ? 'gold' : ''}">${r.label}${typeof r.unseenCount === 'number' && r.total ? ` · 待收集 ${r.unseenCount}` : ''}</span>`).join('')}</div>`
+          : '';
+        fcEl.innerHTML = `
+          <div class="bf-top">
+            <span class="bf-head">${fc.headline}</span>
+            ${fc.durationLabel ? `<span class="bf-dur">${fc.durationLabel}</span>` : ''}
+          </div>
+          ${regionChips}
+          <div class="bf-tip">${fc.hintTip}</div>
+        `;
+      }
+    }
+
     const order = ['fish', 'onigiri', 'bento', 'osmanthus', 'camera', 'umbrella', 'token-apang', 'wish-grandma'];
     trayEl.innerHTML = order.map(id => {
       const item = ITEMS[id];
@@ -1618,6 +1676,8 @@ function renderBagScreen() {
     sendBtn.style.opacity = state.status === 'away' || !state.pack.food ? '0.5' : '1';
     sendBtn.querySelector('span').textContent = state.status === 'away' ? '团子正在旅途中' : '装好，送它出门';
   } else if (bagSubTab === 'pantry') {
+    if (whisperEl?.parentElement) whisperEl.parentElement.style.display = 'flex';
+    if ($('bag-forecast-card')) $('bag-forecast-card').style.display = 'none';
     pocketsEl.innerHTML = state.pantry.map((fid, idx) => {
       const item = fid ? ITEMS[fid] : null;
       return `
@@ -1666,6 +1726,8 @@ function renderBagScreen() {
     sendBtn.querySelector('span').textContent = '放好备粮回小窝';
   } else {
     // 窗台招待碟
+    if (whisperEl?.parentElement) whisperEl.parentElement.style.display = 'flex';
+    if ($('bag-forecast-card')) $('bag-forecast-card').style.display = 'none';
     const cur = state.treatDish ? ITEMS[state.treatDish] : null;
     pocketsEl.innerHTML = `
       <div></div>
@@ -2106,6 +2168,8 @@ function renderScrapbookBook(el) {
     const pct = Math.round((stats.collected / stats.total) * 100);
     const wishedTpl = state.nextGuaranteedCardId ? POSTCARD_POOL[state.nextGuaranteedCardId] : null;
     const wishAdRem = getAdRemaining(state, 'chinaWish');
+    const msView = getChinaRegionMilestones(state, chinaRegionFilter);
+    const allMs = getTotalClaimableMilestones(state);
 
     el.innerHTML = `
       ${topTabs}
@@ -2131,11 +2195,35 @@ function renderScrapbookBook(el) {
           const cnt = r.id === 'all'
             ? `${stats.collected}/${stats.total}`
             : `${stats.items.filter(it => it.tpl.chinaRegion === r.id && it.collected).length}/${stats.items.filter(it => it.tpl.chinaRegion === r.id).length}`;
-          return `<button class="craft-btn cr-pill ${chinaRegionFilter === r.id ? 'active' : ''}" data-creg="${r.id}">${r.label} ${cnt}</button>`;
+          const hasReward = (allMs.byRegion[r.id] || 0) > 0;
+          return `<button class="craft-btn cr-pill ${chinaRegionFilter === r.id ? 'active' : ''} ${hasReward ? 'has-reward' : ''}" data-creg="${r.id}">${r.label} ${cnt}</button>`;
         }).join('')}
       </div>
 
       <div class="book-scroll">
+        <div class="china-milestone-strip">
+          <div class="cms-head">
+            <span>${msView.regionLabel} · 集邮阶段奖励</span>
+            <span class="cms-sub">当前已集 ${msView.collected}/${msView.total} 城</span>
+          </div>
+          <div class="cms-grid">
+            ${msView.tiers.map(tier => `
+              <div class="cm-card ${tier.claimable ? 'claimable' : tier.claimed ? 'claimed' : ''}">
+                <div class="cm-top">
+                  <span class="cm-title">${tier.title}</span>
+                  <span class="cm-prog">${Math.min(msView.collected, tier.target)}/${tier.target}</span>
+                </div>
+                <div class="cm-reward">+${tier.coins}金币 · +${tier.tickets}副券</div>
+                ${tier.claimable
+                  ? `<button class="craft-btn cm-btn ready" data-claim-ms="${tier.id}">领取奖励</button>`
+                  : tier.claimed
+                    ? `<div class="cm-btn done">已领 · ${tier.seal}</div>`
+                    : `<div class="cm-btn">差 ${tier.target - msView.collected} 城解锁</div>`}
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
         <div class="china-album-grid">
           ${filtered.map(item => {
             const t = item.tpl;
@@ -2182,6 +2270,17 @@ function renderScrapbookBook(el) {
         chinaRegionFilter = btn.dataset.creg;
         sound.paperTurn();
         renderScrapbookBook(el);
+      });
+    });
+    el.querySelectorAll('[data-claim-ms]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const res = claimChinaRegionMilestone(state, btn.dataset.claimMs);
+        if (!res.ok) return showToast(res.reason);
+        sound.celebrate();
+        atmosphere.spawnBurst(195, 360, 'reunion');
+        commit(res.state);
+        if (res.coinDelta && res.ledgerSource) void pushMainWalletDelta(res.ledgerSource, res.coinDelta);
+        showToast(`达成「${res.title}」：+${res.coins}金币、+${res.tickets}副券！`, 3600);
       });
     });
     el.querySelectorAll('[data-china-open]').forEach(btn => {
@@ -2687,6 +2786,31 @@ document.querySelectorAll('#decor-tabs .d-tab').forEach(btn => {
 
 // 奶奶的黄铜摇奖匣入口与摇把交互
 $('btn-open-gacha').addEventListener('click', () => setScreen('gacha'));
+
+// 新手前 3 分钟轻气泡引导快捷跳转与手动收起
+$('onboarding-cta')?.addEventListener('click', () => {
+  const target = $('onboarding-bubble')?.dataset.target;
+  if (target === 'sill') {
+    $('btn-sill')?.click();
+  } else if (target === 'mailbox') {
+    const undeveloped = (state.postcards || []).find(c => !c.developed && POSTCARD_POOL[c.templateId]?.isChina);
+    if (undeveloped) {
+      openPuzzleWorkbench(undeveloped.uid, 24, 'nook');
+    } else {
+      mailSubTab = 'postcards';
+      setScreen('mailbox');
+    }
+  } else if (target === 'bag') {
+    bagSubTab = 'bag';
+    setScreen('bag');
+  } else if (target === 'gacha') {
+    setScreen('gacha');
+  }
+});
+$('onboarding-close')?.addEventListener('click', () => {
+  sound.paperTurn();
+  commit(dismissOnboarding(state));
+});
 $('btn-gacha-crank').addEventListener('click', () => triggerGachaDraw(1));
 $('btn-gacha-1').addEventListener('click', () => triggerGachaDraw(1));
 $('btn-gacha-5').addEventListener('click', () => triggerGachaDraw(5));
@@ -3027,8 +3151,13 @@ if (hostBridge?.loadState) {
 }
 startLiveClock();
 window.addEventListener('focus', () => {
-  if (hostBridge?.loadState) void hydrateFromHostCloud();
-  else {
+  if (hostBridge?.loadState) {
+    if (cloudSyncTimer) {
+      void flushCloudStateNow(state);
+    } else if (Date.now() - lastHostClockRefreshAt > 5000) {
+      void hydrateFromHostCloud();
+    }
+  } else {
     void refreshMainWallet();
     tickRealClock(true);
   }

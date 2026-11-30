@@ -15,19 +15,25 @@ import {
   claimAdPuzzleDouble,
   claimAdSillDouble,
   claimAdTripRush,
+  claimChinaRegionMilestone,
   claimReunionGift,
   claimSill,
   clearDust,
   clearWorkbenchProgress,
   completePostcard,
   createInitialState,
+  dismissOnboarding,
   equipDecor,
   feedSnack,
   formatCountdownCn,
   getAdRemaining,
+  getBagRouteForecast,
   getChinaCollectionStats,
+  getChinaRegionMilestones,
   getDerivedView,
   getNextSillMs,
+  getOnboardingCue,
+  getTotalClaimableMilestones,
   getTripCountdown,
   getWorkbenchProgress,
   packBag,
@@ -474,4 +480,70 @@ test('applyMainGameInboxItems credits tickets, logs expedition boosts, adds visi
   assert.equal(replay.totalTickets, 0);
   assert.equal(replay.state.tickets, first.state.tickets);
   assert.equal(replay.state.memories.filter(m => m.id === 'mem-guest-103').length, 1);
+});
+
+test('6-region China milestones unlock & claim idempotently, bag forecast steers destinations, and 4-step onboarding advances cleanly', () => {
+  // 1. Fresh state onboarding starts at step 1 (sill), advances through mailbox -> bag -> gacha -> null
+  let s = createInitialState();
+  assert.equal(getOnboardingCue(s)?.target, 'sill');
+  s = claimSill(s).state;
+  assert.equal(getOnboardingCue(s)?.target, 'mailbox');
+  s = completePostcard(s, s.postcards[0].uid, 24).state;
+  assert.equal(getOnboardingCue(s)?.target, 'bag');
+  s = packBag(s, { food: 'onigiri', tool: 'camera', wish: null });
+  s = sendOffNow(s).state;
+  assert.equal(getOnboardingCue(s)?.target, 'gacha');
+  const dismissed = dismissOnboarding(s);
+  assert.equal(getOnboardingCue(dismissed), null);
+
+  // 2. Bag route forecast reacts to empty bag, food affinity, synergy combo, and wish override
+  const emptyFc = getBagRouteForecast(createInitialState(), { food: null, tool: null, wish: null });
+  assert.equal(emptyFc.mode, 'empty');
+  const osmFc = getBagRouteForecast(createInitialState(), { food: 'osmanthus', tool: null, wish: null });
+  assert.equal(osmFc.mode, 'forecast');
+  assert.ok(osmFc.regions.length >= 1 && osmFc.previewCities.length >= 1);
+  assert.match(osmFc.durationLabel, /8~14/);
+  const synFc = getBagRouteForecast(createInitialState(), { food: 'osmanthus', tool: 'camera', wish: null });
+  assert.equal(synFc.mode, 'synergy');
+  assert.match(synFc.headline, /成都/);
+  const wishState = { ...createInitialState(), nextGuaranteedCardId: 'cn-beijing' };
+  const wishFc = getBagRouteForecast(wishState, { food: 'onigiri', tool: null, wish: null });
+  assert.equal(wishFc.mode, 'wish_guaranteed');
+  assert.match(wishFc.headline, /故宫/);
+
+  // 3. 6-region milestones track collected counts, light up claimables, award coins/tickets, and block duplicate claims
+  let mState = createInitialState();
+  assert.equal(getTotalClaimableMilestones(mState).total, 0);
+  // Add 2 more Jiangnan cities (already has cn-hangzhou -> 3 Jiangnan & 3 total!)
+  mState.postcards.push(
+    { uid: 'pc-sz', templateId: 'cn-suzhou', arrivedAt: mState.now, read: true, developed: true },
+    { uid: 'pc-nj', templateId: 'cn-nanjing', arrivedAt: mState.now, read: true, developed: true },
+  );
+  const summary = getTotalClaimableMilestones(mState);
+  assert.equal(summary.byRegion.jiangnan, 1);
+  assert.equal(summary.byRegion.all, 1);
+  assert.equal(summary.total, 2);
+
+  const jnView = getChinaRegionMilestones(mState, 'jiangnan');
+  assert.equal(jnView.collected, 3);
+  assert.equal(jnView.total, 9);
+  assert.equal(jnView.tiers[0].claimable, true);
+  assert.equal(jnView.tiers[1].claimable, false);
+
+  const coinsBefore = mState.coins;
+  const ticketsBefore = mState.tickets;
+  const claimed = claimChinaRegionMilestone(mState, 'jiangnan:3');
+  assert.equal(claimed.ok, true);
+  assert.equal(claimed.coins, 40);
+  assert.equal(claimed.tickets, 1);
+  assert.equal(claimed.ledgerSource, 'tuanzi:milestone:jiangnan:3');
+  assert.equal(claimed.state.coins, coinsBefore + 40);
+  assert.equal(claimed.state.tickets, ticketsBefore + 1);
+
+  // Duplicate claim is blocked cleanly
+  const dup = claimChinaRegionMilestone(claimed.state, 'jiangnan:3');
+  assert.equal(dup.ok, false);
+  // Locked tier (9/9) is blocked cleanly
+  const locked = claimChinaRegionMilestone(claimed.state, 'jiangnan:9');
+  assert.equal(locked.ok, false);
 });

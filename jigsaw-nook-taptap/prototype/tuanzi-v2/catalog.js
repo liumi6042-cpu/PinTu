@@ -367,6 +367,60 @@ export const CHINA_REGIONS = [
   { id: 'coast_south', label: '山海' },
 ];
 
+export const CHINA_REGION_MILESTONES = {
+  all: {
+    regionLabel: '华夏全集',
+    tiers: [
+      { id: 'all:3', target: 3, coins: 50, tickets: 1, title: '初游三城', seal: '初踏行记' },
+      { id: 'all:15', target: 15, coins: 100, tickets: 2, title: '锦绣十五城', seal: '四方旅猫' },
+      { id: 'all:30', target: 30, coins: 160, tickets: 3, title: '万里三十城', seal: '山河行者' },
+      { id: 'all:50', target: 50, coins: 300, tickets: 5, title: '五十城全集齐', seal: '九州宗师' },
+    ],
+  },
+  jiangnan: {
+    regionLabel: '江南水乡',
+    tiers: [
+      { id: 'jiangnan:3', target: 3, coins: 40, tickets: 1, title: '初识烟雨', seal: '江南小客' },
+      { id: 'jiangnan:9', target: 9, coins: 120, tickets: 2, title: '江南九城集满', seal: '烟雨江南客' },
+    ],
+  },
+  north_ancient: {
+    regionLabel: '京华古韵',
+    tiers: [
+      { id: 'north_ancient:3', target: 3, coins: 40, tickets: 1, title: '红墙初探', seal: '京华访客' },
+      { id: 'north_ancient:8', target: 8, coins: 120, tickets: 2, title: '京华八城集满', seal: '古都拾光人' },
+    ],
+  },
+  northeast: {
+    regionLabel: '北国冰雪',
+    tiers: [
+      { id: 'northeast:3', target: 3, coins: 40, tickets: 1, title: '踏雪寻铃', seal: '林海旅猫' },
+      { id: 'northeast:7', target: 7, coins: 120, tickets: 2, title: '北国七城集满', seal: '雪原行旅猫' },
+    ],
+  },
+  southwest: {
+    regionLabel: '巴蜀山水',
+    tiers: [
+      { id: 'southwest:3', target: 3, coins: 40, tickets: 1, title: '竹林听雨', seal: '山水闲客' },
+      { id: 'southwest:9', target: 9, coins: 120, tickets: 2, title: '巴蜀九城集满', seal: '云岭茶客' },
+    ],
+  },
+  northwest: {
+    regionLabel: '丝路西北',
+    tiers: [
+      { id: 'northwest:3', target: 3, coins: 40, tickets: 1, title: '丝路启程', seal: '风沙行者' },
+      { id: 'northwest:8', target: 8, coins: 120, tickets: 2, title: '西北八城集满', seal: '大漠星辉客' },
+    ],
+  },
+  coast_south: {
+    regionLabel: '岭南山海',
+    tiers: [
+      { id: 'coast_south:3', target: 3, coins: 40, tickets: 1, title: '椰风初遇', seal: '海风旅猫' },
+      { id: 'coast_south:9', target: 9, coins: 120, tickets: 2, title: '山海九城集满', seal: '听海踏浪猫' },
+    ],
+  },
+};
+
 export const CHINA_POSTCARD_IDS = [
   'cn-hangzhou',
   'cn-suzhou',
