@@ -1551,15 +1551,19 @@ function renderInSituDecorLayers(activeScene, hideCenterCushionPatch = false) {
     // 当团子正坐在经典绿花坐垫上用坐垫一体姿态时，隐藏底层绿花贴片避免双层重叠；团子起身溜达或换南瓜/云朵垫时立刻显现！
     if (slot.id === 'cushion' && hideCenterCushionPatch && itemId === 'cushion-floral') continue;
 
-    const topPct = b.top + (item.yOffset || 0);
+    // 支持按单件道具自定义精细高度（锚点在底部时自动保持底面严格贴紧桌面/窗台/书架板！）
+    const hPct = item.heightOverride ? Math.min(b.height, item.heightOverride) : b.height;
+    const baseTop = slot.anchor === 'bottom' ? (b.top + b.height - hPct) : b.top;
+    const topPct = baseTop + (item.yOffset || 0);
     const anchorCls = slot.anchor === 'top' ? 'anchor-top' : slot.anchor === 'center' ? 'anchor-center' : 'anchor-bottom';
     const extraCls = [
       slot.category === 'rug' ? 'is-rug' : '',
       slot.category === 'cushion' ? 'is-cushion' : '',
+      slot.category === 'window' ? 'is-hanging' : '',
       item.isApang ? 'is-apang-cat' : '',
     ].filter(Boolean).join(' ');
     patchHtml.push(
-      `<img class="decor-patch ${anchorCls} ${extraCls}" src="${item.patch}" alt="${item.name}" style="left:${b.left}%; top:${topPct}%; width:${b.width}%; height:${b.height}%; z-index:${slot.z || 4};" />`
+      `<img class="decor-patch ${anchorCls} ${extraCls}" src="${item.patch}" alt="${item.name}" style="left:${b.left}%; top:${topPct}%; width:${b.width}%; height:${hPct}%; z-index:${slot.z || 4};" />`
     );
   }
   layersEl.innerHTML = patchHtml.join('');

@@ -237,6 +237,7 @@ body.embed-mode .wood-back {
 }
 #room-bg-day30 {
   z-index: 2;
+  pointer-events: none;
 }
 .nook-plate-canvas .plate-base {
   position: absolute;
@@ -258,12 +259,21 @@ body.embed-mode .wood-back {
   display: block;
   object-fit: contain;
   pointer-events: none;
-  filter: drop-shadow(0 4px 6px rgba(34, 18, 9, 0.28));
+  filter: drop-shadow(0 2px 2.5px rgba(34, 18, 9, 0.36)) drop-shadow(0 5px 8px rgba(34, 18, 9, 0.16));
   transition: opacity 0.22s ease;
 }
 .decor-patch.anchor-bottom { object-position: center bottom; }
 .decor-patch.anchor-top { object-position: center top; }
 .decor-patch.anchor-center { object-position: center center; }
+.decor-patch.is-hanging {
+  filter: drop-shadow(0 3px 5px rgba(24, 12, 5, 0.28));
+  transform-origin: center top;
+  animation: hangingSway 5.2s ease-in-out infinite;
+}
+@keyframes hangingSway {
+  0%, 100% { transform: rotate(-1.2deg); }
+  50% { transform: rotate(1.2deg); }
+}
 .decor-patch.is-rug {
   filter: drop-shadow(0 2px 5px rgba(38, 20, 8, 0.22));
 }
@@ -421,6 +431,12 @@ body.embed-mode .wood-back {
 }
 .nook-stage.decor-mode .decor-slots-overlay {
   pointer-events: auto;
+}
+.nook-stage.decor-mode .windchime-hotspot,
+.nook-stage.decor-mode .musicbox-hotspot,
+.nook-stage.decor-mode .apang-hotspot,
+.nook-stage.decor-mode .tuanzi-actor {
+  pointer-events: none;
 }
 .slot-frame {
   position: absolute;
