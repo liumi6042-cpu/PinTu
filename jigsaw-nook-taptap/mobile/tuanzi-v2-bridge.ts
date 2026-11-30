@@ -6,10 +6,30 @@ export type TuanziV2Summary={
  total:number;
  developed:number;
  unread:number;
+ pendingInboxCount?:number;
+ guestThanksCount?:number;
  isAway:boolean;
  returnAt?:number|null;
  postcardAt?:number|null;
  loaded:boolean;
+};
+
+export type TuanziInboxItem={
+ id:number;
+ kind:'trip_boost'|'guest_thanks'|string;
+ roomId:string;
+ createdAt:number;
+ mode?:string;
+ boostMs?:number;
+ tickets?:number;
+ coins?:number;
+ guestName?:string;
+ cardId?:string;
+ cardTitle?:string;
+ roomTitle?:string;
+ pieces?:number;
+ arrivedNow?:boolean;
+ message?:string;
 };
 
 export type TuanziMainPuzzleRequest={
@@ -35,8 +55,9 @@ export type TuanziAdClaims={
 
 interface HostBridgeGlobal{
  assetBase:string;
- loadState:()=>Promise<{ok?:boolean;state?:unknown;coins?:number;serverNow?:number;adClaims?:TuanziAdClaims;adEligible?:boolean;playerName?:string;owner?:string}>;
+ loadState:()=>Promise<{ok?:boolean;state?:unknown;coins?:number;serverNow?:number;adClaims?:TuanziAdClaims;pendingInbox?:TuanziInboxItem[];adEligible?:boolean;playerName?:string;owner?:string}>;
  saveState:(state:unknown)=>Promise<{ok?:boolean;coins?:number;serverNow?:number;adClaims?:TuanziAdClaims;unlockedImageIds?:string[]}>;
+ claimInbox:(ids:number[])=>Promise<{ok?:boolean;claimedIds?:number[];pendingInbox?:TuanziInboxItem[];coins?:number;serverNow?:number}>;
  wallet:{
   read:()=>Promise<{ok?:boolean;coins?:number;serverNow?:number;owner?:string}>;
   apply:(source:string,delta:number)=>Promise<{ok?:boolean;coins?:number;delta?:number}>;
@@ -140,9 +161,13 @@ export class TuanziV2Controller{
   if(!force&&this.summary.loaded&&this.loadedOwner===ownerKey)return;
   const run=(async()=>{
    try{
-    const data=await this.client.json<{ok?:boolean;state?:any;coins?:number;serverNow?:number}>('/api/mobile/tuanzi-v2/state');
+    const data=await this.client.json<{ok?:boolean;state?:any;coins?:number;serverNow?:number;pendingInbox?:TuanziInboxItem[]}>('/api/mobile/tuanzi-v2/state');
     if(typeof data?.serverNow==='number'&&Number.isFinite(data.serverNow))this.serverClockOffset=data.serverNow-Date.now();
     this.loadedOwner=ownerKey;
+    const inbox=Array.isArray(data?.pendingInbox)?data.pendingInbox:[];
+    const pendingInboxCount=inbox.length;
+    let guestThanksCount=0;
+    for(const item of inbox)if(item&&item.kind==='guest_thanks')guestThanksCount++;
     if(data&&data.state&&Array.isArray(data.state.postcards)){
      const cards=data.state.postcards as Array<{templateId?:string;read?:boolean;developed?:boolean}>;
      const chinaSet=new Set<string>();
@@ -162,9 +187,9 @@ export class TuanziV2Controller{
      const arrivedPending=Boolean(trip&&typeof trip.postcardAt==='number'&&serverNow>=trip.postcardAt&&!trip.cardSent);
      const returnAt=trip&&typeof trip.returnAt==='number'?trip.returnAt:null;
      const postcardAt=trip&&typeof trip.postcardAt==='number'?trip.postcardAt:null;
-     this.summary={collected:chinaSet.size,total:50,developed:devSet.size,unread:unread+(arrivedPending?1:0),isAway:Boolean(trip),returnAt,postcardAt,loaded:true};
+     this.summary={collected:chinaSet.size,total:50,developed:devSet.size,unread:unread+(arrivedPending?1:0)+pendingInboxCount,pendingInboxCount,guestThanksCount,isAway:Boolean(trip),returnAt,postcardAt,loaded:true};
     }else{
-     this.summary={collected:0,total:50,developed:0,unread:0,isAway:false,returnAt:null,postcardAt:null,loaded:true};
+     this.summary={collected:0,total:50,developed:0,unread:pendingInboxCount,pendingInboxCount,guestThanksCount,isAway:false,returnAt:null,postcardAt:null,loaded:true};
     }
     this.hooks.onChange();
    }catch{
@@ -183,13 +208,24 @@ export class TuanziV2Controller{
   hostWindow.__JIGSAW_TUANZI_BRIDGE__={
    assetBase:this.platform.config.assetBase.replace(/\/$/,''),
    loadState:async()=>{
-    const data=await this.client.json<{ok?:boolean;state?:unknown;coins?:number;serverNow?:number;adClaims?:TuanziAdClaims;adEligible?:boolean;playerName?:string}>('/api/mobile/tuanzi-v2/state');
+    const data=await this.client.json<{ok?:boolean;state?:unknown;coins?:number;serverNow?:number;adClaims?:TuanziAdClaims;pendingInbox?:TuanziInboxItem[];adEligible?:boolean;playerName?:string}>('/api/mobile/tuanzi-v2/state');
     if(typeof data?.serverNow==='number'&&Number.isFinite(data.serverNow))this.serverClockOffset=data.serverNow-Date.now();
     return {...data,owner:this.client.profile?.code||'player'};
    },
    saveState:async(state:unknown)=>{
     const data=await this.client.post<{ok?:boolean;coins?:number;serverNow?:number;adClaims?:TuanziAdClaims;unlockedImageIds?:string[]}>('/api/mobile/tuanzi-v2/sync',{state});
     if(typeof data?.serverNow==='number'&&Number.isFinite(data.serverNow))this.serverClockOffset=data.serverNow-Date.now();
+    return data;
+   },
+   claimInbox:async(ids:number[])=>{
+    const data=await this.client.post<{ok?:boolean;claimedIds?:number[];pendingInbox?:TuanziInboxItem[];coins?:number;serverNow?:number}>('/api/mobile/tuanzi-v2/inbox/claim',{ids});
+    if(typeof data?.serverNow==='number'&&Number.isFinite(data.serverNow))this.serverClockOffset=data.serverNow-Date.now();
+    const rest=Array.isArray(data?.pendingInbox)?data.pendingInbox:[];
+    let guestThanksCount=0;
+    for(const item of rest)if(item&&item.kind==='guest_thanks')guestThanksCount++;
+    this.summary={...this.summary,pendingInboxCount:rest.length,guestThanksCount};
+    void this.client.refresh().catch(()=>{});
+    this.hooks.onChange();
     return data;
    },
    wallet:{

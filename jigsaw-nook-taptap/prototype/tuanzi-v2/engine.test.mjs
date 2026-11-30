@@ -7,6 +7,7 @@ import { classifyTrayGesture, findClusterMerge } from './puzzle.js';
 import {
   DEFAULT_START_TS,
   advanceRealClock,
+  applyMainGameInboxItems,
   beijingDayKey,
   buyItem,
   claimAdChinaWish,
@@ -415,4 +416,62 @@ test('workbench progress auto-save/resume, mobile tray anti-mistouch gesture, an
   const done = completePostcard(s, uid, 24);
   assert.equal(getWorkbenchProgress(done.state, uid, 24), null);
   assert.equal(getWorkbenchProgress(clearWorkbenchProgress(s, uid, 24), uid, 24), null);
+});
+
+test('applyMainGameInboxItems credits tickets, logs expedition boosts, adds visitor thank-you memories, and deduplicates replays', () => {
+  const base = createInitialState();
+  const baseTickets = base.tickets || 0;
+  const items = [
+    {
+      id: 101,
+      kind: 'trip_boost',
+      mode: 'expedite',
+      boostMs: 3600000,
+      tickets: 0,
+      roomTitle: '秋日书桌',
+      createdAt: base.now + 60000,
+    },
+    {
+      id: 102,
+      kind: 'trip_boost',
+      mode: 'ticket',
+      boostMs: 0,
+      tickets: 1,
+      roomTitle: '湖畔小屋',
+      createdAt: base.now + 120000,
+    },
+    {
+      id: 103,
+      kind: 'guest_thanks',
+      mode: 'guest_thanks',
+      coins: 15,
+      tickets: 1,
+      guestName: '小橘猫',
+      cardId: 'cn-hangzhou',
+      cardTitle: '杭州 · 西湖秋月',
+      pieces: 108,
+      createdAt: base.now + 180000,
+    },
+  ];
+
+  const first = applyMainGameInboxItems(base, items);
+  assert.equal(first.changed, true);
+  assert.deepEqual(first.claimedIds, [101, 102, 103]);
+  assert.equal(first.totalTickets, 2);
+  assert.equal(first.totalCoins, 15);
+  assert.equal(first.expeditedCount, 1);
+  assert.equal(first.guestNotes.length, 1);
+  assert.equal(first.state.tickets, baseTickets + 2);
+  assert.equal(first.state.memories[0].id, 'mem-guest-103');
+  assert.match(first.state.memories[0].title, /小橘猫/);
+  assert.match(first.state.memories[0].summary, /杭州 · 西湖秋月/);
+  assert.match(first.summaryToast, /小橘猫/);
+  assert.match(first.summaryToast, /提速 1 小时/);
+
+  // Replaying the exact same inbox items is strictly idempotent (no duplicate tickets or memories)
+  const replay = applyMainGameInboxItems(first.state, items);
+  assert.equal(replay.changed, false);
+  assert.equal(replay.totalTickets, 0);
+  assert.equal(replay.state.tickets, first.state.tickets);
+  assert.equal(replay.state.memories.filter(m => m.id === 'mem-guest-103').length, 1);
 });

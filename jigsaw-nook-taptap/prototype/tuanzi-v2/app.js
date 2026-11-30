@@ -4,7 +4,7 @@ import {
   ITEMS, NPCS, PET_WHISPERS, POSTCARD_POOL, ROOM_SCENES, ROOM_SCENE_MAP, SOUVENIRS,
 } from './catalog.js';
 import {
-  advanceRealClock, buyItem, claimAdChinaWish, claimAdGachaTicket, claimAdPuzzleDouble, claimAdPuzzleHint,
+  advanceRealClock, applyMainGameInboxItems, buyItem, claimAdChinaWish, claimAdGachaTicket, claimAdPuzzleDouble, claimAdPuzzleHint,
   claimAdSillDouble, claimAdTripRush, claimReunionGift, claimSill, clearDust, clearWorkbenchProgress, completePostcard, createInitialState,
   equipDecor, feedSnack, getAdRemaining, getChinaCollectionStats, getDerivedView, getNextSillMs, getSillPortions, getTripCountdown,
   getWorkbenchProgress, packBag, replyLetter, saveWorkbenchProgress, sendOffNow, setSceneOverride, setTreatDish, simulateTo, spinGacha,
@@ -121,6 +121,8 @@ function reportHostSummary(nextState) {
       total: china.total,
       developed: china.developed,
       unread,
+      pendingInboxCount: 0,
+      guestThanksCount: 0,
       isAway,
       returnAt: isAway ? (nextState.trip.returnAt || null) : null,
       postcardAt: isAway ? (nextState.trip.postcardAt || null) : null,
@@ -130,15 +132,15 @@ function reportHostSummary(nextState) {
 }
 
 function flushCloudStateNow(nextState) {
-  if (!hostBridge?.saveState || !nextState) return Promise.resolve();
+  if (!hostBridge?.saveState || !nextState) return Promise.resolve(false);
   clearTimeout(cloudSyncTimer);
   cloudSyncTimer = 0;
   try {
     return Promise.resolve(hostBridge.saveState(nextState))
-      .then(handleCloudSyncResult)
-      .catch(handleCloudSyncError);
+      .then(res => { handleCloudSyncResult(res); return true; })
+      .catch(err => { handleCloudSyncError(err); return false; });
   } catch {
-    return Promise.resolve();
+    return Promise.resolve(false);
   }
 }
 
@@ -241,10 +243,33 @@ async function hydrateFromHostCloud() {
       walletMeta = { linked: true, owner: remote.owner || 'host', linkedMainProfile: true };
       state = syncWalletCoins(state, remote.coins);
     }
+    let inboxClaimIds = [];
+    let inboxToast = '';
+    if (Array.isArray(remote?.pendingInbox) && remote.pendingInbox.length > 0) {
+      const applied = applyMainGameInboxItems(state, remote.pendingInbox);
+      state = applied.state;
+      inboxClaimIds = applied.claimedIds;
+      inboxToast = applied.summaryToast;
+      if (applied.changed) needsSync = true;
+    }
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
     reportHostSummary(state);
     renderAll();
-    if (needsSync) void flushCloudStateNow(state);
+    if (inboxToast) {
+      setTimeout(() => {
+        sound.windchime();
+        showToast(inboxToast, 4200);
+      }, 360);
+    }
+    let syncedOk = true;
+    if (needsSync) {
+      syncedOk = await flushCloudStateNow(state);
+    }
+    if (syncedOk && inboxClaimIds.length > 0 && hostBridge?.claimInbox) {
+      try {
+        await hostBridge.claimInbox(inboxClaimIds);
+      } catch {}
+    }
   } catch {}
 }
 
@@ -349,11 +374,11 @@ function syncCanvasSize() {
 window.addEventListener('resize', syncCanvasSize);
 setTimeout(syncCanvasSize, 40);
 
-function showToast(text) {
+function showToast(text, ms = 2500) {
   $('toast-text').textContent = text;
   $('toast-ribbon').classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => $('toast-ribbon').classList.remove('show'), 2500);
+  toastTimer = setTimeout(() => $('toast-ribbon').classList.remove('show'), ms);
 }
 
 function showCatRibbon(text, ms = 3400) {

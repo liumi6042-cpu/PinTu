@@ -13,11 +13,11 @@ function fixture(t,serviceOptions={}){
  let service=make();
  t.after(()=>{service.close();rmSync(dir,{recursive:true,force:true});});
  const owner=randomBytes(32).toString('hex');
- const callAs=(identity,url,body,method)=>service.handle({identity,url,method:method??(body===undefined?'GET':'POST'),body,artworkSnapshot:true});
- const okAs=(identity,url,body,method)=>{const r=callAs(identity,url,body,method);assert.ok([200,201].includes(r.status),JSON.stringify(r).slice(0,300));return r.data;};
- const call=(url,body,method)=>callAs(owner,url,body,method);
- const ok=(url,body,method)=>okAs(owner,url,body,method);
- return {owner,call,ok,callAs,okAs,reqId:()=>randomBytes(16).toString('hex'),newPlayer:()=>randomBytes(32).toString('hex'),restart:()=>{service.close();service=make();},advance:ms=>{now+=ms;}};
+ const callAs=(identity,url,body,method,extra={})=>service.handle({identity,url,method:method??(body===undefined?'GET':'POST'),body,artworkSnapshot:true,...extra});
+ const okAs=(identity,url,body,method,extra={})=>{const r=callAs(identity,url,body,method,extra);assert.ok([200,201].includes(r.status),JSON.stringify(r).slice(0,300));return r.data;};
+ const call=(url,body,method,extra={})=>callAs(owner,url,body,method,extra);
+ const ok=(url,body,method,extra={})=>okAs(owner,url,body,method,extra);
+ return {owner,call,ok,callAs,okAs,reqId:()=>randomBytes(16).toString('hex'),newPlayer:()=>randomBytes(32).toString('hex'),restart:()=>{service.close();service=make();},advance:ms=>{now+=ms;},now:()=>now};
 }
 
 test('Tuanzi 2.0 state persists across restarts and shares main-game collection wallet coins idempotently',t=>{
@@ -277,4 +277,131 @@ test('H5 gateway serves remote Tuanzi 2.0 full-res postcards & thumbs lazily wit
  assert.equal(bad1.status,404);
  const bad2=await fetch(`${base}/h5/assets/tuanzi-v2/postcards/not-a-real-card.webp`);
  assert.equal(bad2.status,404);
+});
+
+test('Main-game room completions accelerate away Tuanzi trips or grant tickets (3/day cap), and guests finishing Tuanzi postcard rooms reward owners with coins & thank-you notes',async t=>{
+ const ownerId=randomBytes(32).toString('hex');
+ let now=Date.parse('2026-11-28T01:00:00+08:00');
+ const dir=mkdtempSync(join(tmpdir(),'tuanzi-v2-link-')),databasePath=join(dir,'mobile.sqlite');
+ const service=createMobileService({now:()=>now,randomInt:min=>min,databasePath,diagnosticAccountIds:[ownerId],tapTap:{exchangeCode:async()=>({openid:'diag-tuanzi-owner'})}});
+ t.after(()=>{service.close();rmSync(dir,{recursive:true,force:true});});
+ const bound=await service.bindTapTap({identity:ownerId,code:'tuanzi-diag-code',nickname:'团子房主'});
+ assert.equal(bound.status,200);
+ const reqId=()=>randomBytes(16).toString('hex');
+ const callAs=(identity,url,body,method,extra={})=>service.handle({identity,url,method:method??(body===undefined?'GET':'POST'),body,artworkSnapshot:true,...extra});
+ const okAs=(identity,url,body,method,extra={})=>{const r=callAs(identity,url,body,method,extra);assert.ok([200,201].includes(r.status),JSON.stringify(r).slice(0,300));return r.data;};
+
+ const solveRoom=(actors,roomTicket)=>{
+  let current=roomTicket.room,step=0;
+  while(current.completedAt===null){
+   const g=current.puzzle.groups.find(item=>!item.locked);
+   assert.ok(g,'expected unlocked group');
+   const actor=actors[step%actors.length];
+   const headers={authorization:'Bearer '+actor.token};
+   okAs(actor.id,'/api/rooms/'+current.id,{type:'claim',groupId:g.id,requestId:reqId()},'POST',headers);
+   current=okAs(actor.id,'/api/rooms/'+current.id,{type:'drop',groupId:g.id,dx:0,dy:0,seq:step+1,requestId:reqId()},'POST',headers);
+   step++;
+  }
+  return current;
+ };
+
+ // 1. Owner starts with Tuanzi AWAY (4h trip) and unlocked cn-hangzhou postcard
+ const departedAt=now-10*60*1000;
+ const origPostcardAt=now+2*3600*1000;
+ const origReturnAt=now+4*3600*1000;
+ okAs(ownerId,'/api/mobile/tuanzi-v2/sync',{
+  state:{
+   version:4,
+   now,
+   status:'away',
+   trip:{departedAt,postcardAt:origPostcardAt,returnAt:origReturnAt,cardSent:false,templateId:'cn-hangzhou'},
+   postcards:[{uid:'pc-hz',templateId:'cn-hangzhou',developed:true}],
+   unlockedMainGallery:['cn-hangzhou'],
+   tickets:2,
+  },
+ });
+
+ // 2. Diagnostic rooms NEVER emit Tuanzi boosts or touch trip returnAt
+ const diagTicket=okAs(ownerId,'/api/mobile/diagnostics/room',{requestId:reqId()});
+ const diagDone=solveRoom([{id:ownerId,token:diagTicket.token}],diagTicket);
+ assert.equal(diagDone.mobileResult,undefined);
+ assert.equal(okAs(ownerId,'/api/mobile/tuanzi-v2/state').state.trip.returnAt,origReturnAt);
+ assert.deepEqual(okAs(ownerId,'/api/mobile/tuanzi-v2/state').pendingInbox,[]);
+
+ // 3. Owner completes main-game room #1 while Tuanzi is AWAY -> expedites trip by 1h immediately + adds expedite inbox item
+ const r1=okAs(ownerId,'/api/rooms',{mode:'random',pieces:48,visibility:'public',requestId:reqId()});
+ const done1=solveRoom([{id:ownerId,token:r1.token}],r1);
+ assert.equal(done1.mobileResult.tuanziBonus.mode,'expedite');
+ assert.equal(done1.mobileResult.tuanziBonus.boostMs,3600000);
+ const stAfter1=okAs(ownerId,'/api/mobile/tuanzi-v2/state');
+ assert.equal(stAfter1.state.trip.returnAt,origReturnAt-3600000,'returnAt pulled 1 hour earlier');
+ assert.equal(stAfter1.state.trip.postcardAt,origPostcardAt-3600000,'postcardAt pulled 1 hour earlier');
+ assert.equal(stAfter1.pendingInbox.length,1);
+ assert.equal(stAfter1.pendingInbox[0].kind,'trip_boost');
+ assert.equal(stAfter1.pendingInbox[0].mode,'expedite');
+
+ // 4. Switch Tuanzi to HOME; completing room #2 and #3 on same Beijing day grants +1 ticket each; room #4 hits daily cap (3/day)
+ now+=3*3600*1000;
+ okAs(ownerId,'/api/mobile/tuanzi-v2/sync',{
+  state:{
+   version:4,
+   now,
+   status:'home',
+   trip:null,
+   postcards:[{uid:'pc-hz',templateId:'cn-hangzhou',developed:true}],
+   unlockedMainGallery:['cn-hangzhou'],
+   tickets:2,
+  },
+ });
+ const r2=okAs(ownerId,'/api/rooms',{mode:'random',pieces:48,visibility:'public',requestId:reqId()});
+ const done2=solveRoom([{id:ownerId,token:r2.token}],r2);
+ assert.equal(done2.mobileResult.tuanziBonus.mode,'ticket');
+ assert.equal(done2.mobileResult.tuanziBonus.tickets,1);
+
+ now+=3*3600*1000;
+ const r3=okAs(ownerId,'/api/rooms',{mode:'random',pieces:48,visibility:'public',requestId:reqId()});
+ const done3=solveRoom([{id:ownerId,token:r3.token}],r3);
+ assert.equal(done3.mobileResult.tuanziBonus.mode,'ticket');
+
+ now+=3*3600*1000;
+ const r4=okAs(ownerId,'/api/rooms',{mode:'random',pieces:48,visibility:'public',requestId:reqId()});
+ const done4=solveRoom([{id:ownerId,token:r4.token}],r4);
+ assert.equal(done4.mobileResult.tuanziBonus,undefined,'4th main-game completion on same Beijing day is capped at 3/day');
+
+ // 5. Owner opens a public Tuanzi postcard room (cn-hangzhou, 48p); a GUEST joins & completes it!
+ //    -> Owner receives +15 coins directly in main-game wallet + a guest_thanks inbox note (+1 ticket),
+ //    -> Guest sees guestThankedOwner=true in their mobileResult AND also earns their own ticket boost!
+ const guestId=randomBytes(32).toString('hex');
+ const ownerCoinsBefore=okAs(ownerId,'/api/mobile/tuanzi-v2/state').coins;
+ const pcRoom=okAs(ownerId,'/api/rooms',{mode:'selected',imageId:'tuanzi-cn-hangzhou',pieces:48,visibility:'public',requestId:reqId()});
+ const guestJoin=okAs(guestId,'/api/rooms/'+pcRoom.room.id+'/join',{requestId:reqId()});
+ const guestDone=solveRoom([{id:guestId,token:guestJoin.token}],guestJoin);
+ assert.equal(guestDone.mobileResult.guestThankedOwner,true);
+ assert.equal(guestDone.mobileResult.tuanziBonus.mode,'ticket','guest without Tuanzi save still receives +1 ticket boost');
+
+ const ownerAfterGuest=okAs(ownerId,'/api/mobile/tuanzi-v2/state');
+ assert.equal(ownerAfterGuest.coins,ownerCoinsBefore+15,'owner wallet credited +15 coins immediately');
+ const guestNote=ownerAfterGuest.pendingInbox.find(item=>item.kind==='guest_thanks');
+ assert.ok(guestNote,'owner should receive a visitor thank-you note in Tuanzi inbox');
+ assert.equal(guestNote.coins,15);
+ assert.equal(guestNote.tickets,1);
+ assert.equal(guestNote.cardId,'cn-hangzhou');
+ assert.equal(guestNote.pieces,48);
+
+ // 6. Claiming all pending inbox items clears them idempotently
+ const allIds=ownerAfterGuest.pendingInbox.map(item=>item.id);
+ assert.equal(allIds.length,4,'3 trip_boost + 1 guest_thanks');
+ const claimed=okAs(ownerId,'/api/mobile/tuanzi-v2/inbox/claim',{ids:allIds});
+ assert.deepEqual(claimed.claimedIds,allIds);
+ assert.deepEqual(claimed.pendingInbox,[]);
+ // Re-claiming same IDs is an idempotent no-op
+ const reclaimed=okAs(ownerId,'/api/mobile/tuanzi-v2/inbox/claim',{ids:allIds});
+ assert.deepEqual(reclaimed.claimedIds,[]);
+ assert.deepEqual(reclaimed.pendingInbox,[]);
+
+ // 7. Crossing Beijing midnight resets the 3/day main-game boost cap cleanly
+ now+=16*3600*1000;
+ const rNextDay=okAs(ownerId,'/api/rooms',{mode:'random',pieces:48,visibility:'public',requestId:reqId()});
+ const doneNextDay=solveRoom([{id:ownerId,token:rNextDay.token}],rNextDay);
+ assert.equal(doneNextDay.mobileResult.tuanziBonus.mode,'ticket');
 });

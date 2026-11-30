@@ -133,7 +133,12 @@ export function drawTuanziLobbyCardPanel(this:AppHost,r:Rect,compact:boolean){
   const tx=r.x+18+iconSize,tw=Math.max(60,r.w-tx+r.x-bw-14);
   const title=compact?'团子的小窝 · 华夏行记':'团子的小窝 · 华夏行记 50 城';
   let sub=`已集齐 ${sum.collected}/${sum.total} 城 · 显影解锁图库多人建房`;
-  if(sum.unread>0){
+  const guestNotes=sum.guestThanksCount??0,pendingGifts=sum.pendingInboxCount??0;
+  if(guestNotes>0){
+   sub=`收到 ${guestNotes} 张访客谢礼 · 点进查收`;
+  }else if(pendingGifts>0){
+   sub=`主游戏助力礼已送达小窝 · 点进查收`;
+  }else if(sum.unread>0){
    sub=`有 ${sum.unread} 封新来信 · 华夏集 ${sum.collected}/${sum.total} 城`;
   }else if(sum.isAway&&typeof sum.returnAt==='number'){
    const nowMs=typeof this.tuanziV2?.clockNow==='function'?this.tuanziV2.clockNow():Date.now();

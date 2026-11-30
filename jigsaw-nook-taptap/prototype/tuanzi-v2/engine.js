@@ -882,6 +882,109 @@ export function syncServerAdClaims(prevState, serverAdClaims) {
   };
 }
 
+/** 领取主游戏双向联动送达的助力礼与访客谢礼便签（纯函数 + 按 inbox id 去重防重复发放） */
+export function applyMainGameInboxItems(prevState, items) {
+  if (!prevState || !Array.isArray(items) || items.length === 0) {
+    return {
+      state: prevState,
+      changed: false,
+      claimedIds: [],
+      totalTickets: 0,
+      totalCoins: 0,
+      expeditedCount: 0,
+      guestNotes: [],
+      summaryToast: '',
+    };
+  }
+  const state = structuredClone(prevState);
+  const appliedSet = new Set(Array.isArray(state.appliedInboxIds) ? state.appliedInboxIds : []);
+  if (!Array.isArray(state.memories)) state.memories = [];
+  if (!Array.isArray(state.logs)) state.logs = [];
+
+  const claimedIds = [];
+  const guestNotes = [];
+  let totalTickets = 0;
+  let totalCoins = 0;
+  let expeditedCount = 0;
+  let changed = false;
+
+  for (const item of items) {
+    const id = Number(item?.id);
+    if (!Number.isSafeInteger(id) || id <= 0) continue;
+    claimedIds.push(id);
+    if (appliedSet.has(id)) continue;
+    appliedSet.add(id);
+    changed = true;
+
+    const at = typeof item.createdAt === 'number' && Number.isFinite(item.createdAt) ? item.createdAt : (state.now || Date.now());
+    const cal = getCalendarInfo(at);
+    const tickets = Math.max(0, Math.trunc(Number(item.tickets) || 0));
+    const coins = Math.max(0, Math.trunc(Number(item.coins) || 0));
+
+    if (tickets > 0) {
+      state.tickets = (state.tickets || 0) + tickets;
+      totalTickets += tickets;
+    }
+
+    if (item.kind === 'guest_thanks') {
+      totalCoins += coins;
+      const guestName = String(item.guestName || '拼图朋友').slice(0, 24);
+      const cardTitle = String(item.cardTitle || '华夏明信片').slice(0, 40);
+      const pieces = Number(item.pieces) > 0 ? `${Math.trunc(Number(item.pieces))}片` : '';
+      const memId = `mem-guest-${id}`;
+      const summary = `${guestName} 来你开的《${cardTitle}》${pieces}房间一起拼完图，留下 +${coins} 主游戏金币与 +${tickets} 张旅途副券！`;
+      if (!state.memories.some(m => m.id === memId)) {
+        state.memories.unshift({
+          id: memId,
+          at,
+          cnDate: cal.cnDate,
+          title: `访客谢礼便签 · ${guestName}`,
+          summary,
+        });
+      }
+      state.logs = [`[${cal.cnDate}] 收到 ${guestName} 的访客谢礼便签：《${cardTitle}》完局赠 +${coins} 金币、+${tickets} 副券。`, ...state.logs].slice(0, 16);
+      guestNotes.push({ id, guestName, cardTitle, coins, tickets });
+    } else if (item.mode === 'expedite') {
+      expeditedCount += 1;
+      const roomTitle = String(item.roomTitle || '主游戏拼图').slice(0, 40);
+      state.logs = [`[${cal.cnDate}] 完成主游戏《${roomTitle}》助力，团子回程提前 1 小时！`, ...state.logs].slice(0, 16);
+    } else if (tickets > 0) {
+      const roomTitle = String(item.roomTitle || '主游戏拼图').slice(0, 40);
+      state.logs = [`[${cal.cnDate}] 完成主游戏《${roomTitle}》助力，获赠 +${tickets} 张旅途副券。`, ...state.logs].slice(0, 16);
+    }
+  }
+
+  state.appliedInboxIds = [...appliedSet].slice(-60);
+  if (state.memories.length > 60) state.memories = state.memories.slice(0, 60);
+
+  const parts = [];
+  if (guestNotes.length === 1) {
+    const g = guestNotes[0];
+    parts.push(`收到 ${g.guestName} 访客谢礼：+${g.coins}金币、+${g.tickets}副券`);
+  } else if (guestNotes.length > 1) {
+    parts.push(`收到 ${guestNotes.length} 张访客谢礼：+${totalCoins}金币、+${guestNotes.reduce((s, g) => s + g.tickets, 0)}副券`);
+  }
+  const boostTickets = totalTickets - guestNotes.reduce((s, g) => s + g.tickets, 0);
+  if (expeditedCount > 0) {
+    parts.push(`主游戏助力已为团子提速 ${expeditedCount} 小时`);
+  }
+  if (boostTickets > 0) {
+    parts.push(`主游戏完局获赠 +${boostTickets} 张旅途副券`);
+  }
+  const summaryToast = parts.length > 0 ? parts.join('；') : '';
+
+  return {
+    state,
+    changed,
+    claimedIds,
+    totalTickets,
+    totalCoins,
+    expeditedCount,
+    guestNotes,
+    summaryToast,
+  };
+}
+
 /** 广告位 1（P0）：摇奖匣看视频免费领 1 张旅途副券 */
 export function claimAdGachaTicket(prevState, opts = {}) {
   if (!opts.skipCapCheck && getAdRemaining(prevState, 'gachaFree') <= 0) {

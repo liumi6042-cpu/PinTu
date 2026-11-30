@@ -59,6 +59,10 @@ const TUANZI_POSTCARD_LOCKED_TEXT='这张图需通过「团子去旅行」收到
 const TUANZI_CLOCK_SKEW_MS=2*60*1000;
 const TUANZI_V2_AD_LIMITS=Object.freeze({gachaFree:3,puzzleDouble:3,tripRush:2,chinaWish:1,puzzleHint:3,sillDouble:2});
 const TUANZI_V2_AD_MAX_DOUBLE_COINS=120;
+const TUANZI_V2_MAIN_BOOST_MS=60*60*1000;
+const TUANZI_V2_MAIN_BOOST_DAILY=3;
+const TUANZI_V2_GUEST_THANKS_DAILY=5;
+const TUANZI_V2_GUEST_THANKS_COINS=15;
 const tuanziBeijingDay=now=>new Date(now+8*3600000).toISOString().slice(0,10);
 
 /** All state changes execute without await inside one SQLite IMMEDIATE transaction.
@@ -147,7 +151,11 @@ export function createMobileService(options={}){
  CREATE TABLE IF NOT EXISTS mobile_tuanzi_v2_unlocked(owner TEXT NOT NULL,card_id TEXT NOT NULL,unlocked_at INTEGER NOT NULL,PRIMARY KEY(owner,card_id));
  CREATE TABLE IF NOT EXISTS mobile_tuanzi_v2_ad_claims(owner TEXT NOT NULL,day_key TEXT NOT NULL,placement TEXT NOT NULL,request_id TEXT NOT NULL,card_uid TEXT NOT NULL DEFAULT '',meta TEXT NOT NULL DEFAULT '{}',claimed_at INTEGER NOT NULL,PRIMARY KEY(owner,day_key,placement,request_id));
  CREATE INDEX IF NOT EXISTS mobile_tuanzi_v2_ad_claims_day ON mobile_tuanzi_v2_ad_claims(owner,day_key,placement);
- CREATE INDEX IF NOT EXISTS mobile_tuanzi_v2_ad_claims_card ON mobile_tuanzi_v2_ad_claims(owner,placement,card_uid);`);
+ CREATE INDEX IF NOT EXISTS mobile_tuanzi_v2_ad_claims_card ON mobile_tuanzi_v2_ad_claims(owner,placement,card_uid);
+ CREATE TABLE IF NOT EXISTS mobile_tuanzi_v2_inbox(id INTEGER PRIMARY KEY AUTOINCREMENT,owner TEXT NOT NULL,day_key TEXT NOT NULL,kind TEXT NOT NULL,source_key TEXT NOT NULL,room_id TEXT NOT NULL,payload TEXT NOT NULL,created_at INTEGER NOT NULL,claimed_at INTEGER,UNIQUE(owner,kind,source_key));
+ CREATE INDEX IF NOT EXISTS mobile_tuanzi_v2_inbox_owner ON mobile_tuanzi_v2_inbox(owner,claimed_at,created_at);
+ CREATE INDEX IF NOT EXISTS mobile_tuanzi_v2_inbox_day ON mobile_tuanzi_v2_inbox(owner,day_key,kind);
+ CREATE INDEX IF NOT EXISTS mobile_tuanzi_v2_inbox_room ON mobile_tuanzi_v2_inbox(owner,room_id,kind);`);
  const tuanziAdSummary=(owner,now)=>{
   const dayKey=tuanziBeijingDay(now);
   const rows=db.prepare('SELECT placement,COUNT(*) AS used FROM mobile_tuanzi_v2_ad_claims WHERE owner=? AND day_key=? GROUP BY placement').all(owner,dayKey);
@@ -203,6 +211,87 @@ export function createMobileService(options={}){
   const card=TUANZI_V2_BY_ID.get(photoId);
   if(!card)return false;
   return Boolean(db.prepare('SELECT 1 FROM mobile_tuanzi_v2_unlocked WHERE owner=? AND card_id=?').get(owner,card.cardId));
+ };
+ const listUnclaimedTuanziInbox=owner=>db.prepare('SELECT id,kind,room_id,payload,created_at FROM mobile_tuanzi_v2_inbox WHERE owner=? AND claimed_at IS NULL ORDER BY id ASC LIMIT 20').all(owner).map(row=>{
+  let meta={};try{meta=JSON.parse(row.payload);}catch{}
+  return {id:Number(row.id),kind:row.kind,roomId:row.room_id,createdAt:Number(row.created_at),...meta};
+ });
+ const readTuanziRoomBonus=(owner,room)=>{
+  const row=db.prepare("SELECT payload FROM mobile_tuanzi_v2_inbox WHERE owner=? AND room_id=? AND kind='trip_boost' LIMIT 1").get(owner,room.id);
+  let tuanziBonus=null;
+  if(row?.payload){
+   try{
+    const parsed=JSON.parse(row.payload);
+    tuanziBonus={mode:parsed.mode==='expedite'?'expedite':'ticket',boostMs:Number(parsed.boostMs)||0,tickets:Number(parsed.tickets)||0,message:typeof parsed.message==='string'?parsed.message:''};
+   }catch{}
+  }
+  let guestThankedOwner=false;
+  if(room.tuanziPostcard&&room.ownerId&&owner!==room.ownerId){
+   const thanked=db.prepare("SELECT 1 FROM mobile_tuanzi_v2_inbox WHERE owner=? AND room_id=? AND kind='guest_thanks' AND source_key=? LIMIT 1").get(room.ownerId,room.id,'guest:'+room.id+':'+owner);
+   guestThankedOwner=Boolean(thanked);
+  }
+  return {tuanziBonus,guestThankedOwner};
+ };
+ const settleTuanziV2RoomLink=(room,now,current)=>{
+  if(!tuanziEnabled||room.diagnostic===true||!room.completedAt)return;
+  db.exec('SAVEPOINT tuanzi_v2_link');
+  try{
+   const dayKey=tuanziBeijingDay(now);
+   const contributors=Object.entries(room.achievements?.contributors??{}).filter(([,v])=>v&&v.count>0).map(([owner])=>owner);
+   const roomTitle=room.title||photoOf(room)?.title||'主游戏拼图';
+   const pieces=Number(room.mobilePieces)||room.puzzle.cols*room.puzzle.rows;
+   for(const contributor of contributors){
+    const usedToday=Number(db.prepare("SELECT COUNT(*) AS n FROM mobile_tuanzi_v2_inbox WHERE owner=? AND day_key=? AND kind='trip_boost'").get(contributor,dayKey)?.n??0);
+    if(usedToday>=TUANZI_V2_MAIN_BOOST_DAILY)continue;
+    const sourceKey='room:'+room.id;
+    const exists=db.prepare("SELECT 1 FROM mobile_tuanzi_v2_inbox WHERE owner=? AND kind='trip_boost' AND source_key=? LIMIT 1").get(contributor,sourceKey);
+    if(exists)continue;
+    let payload=null;
+    const row=db.prepare('SELECT data FROM mobile_tuanzi_v2_state WHERE owner=?').get(contributor);
+    if(row?.data){
+     let parsed=null;try{parsed=JSON.parse(row.data);}catch{}
+     if(parsed&&parsed.status==='away'&&parsed.trip&&typeof parsed.trip.returnAt==='number'&&parsed.trip.returnAt>now){
+      const beforeReturn=parsed.trip.returnAt;
+      const nextReturnAt=Math.max(now,beforeReturn-TUANZI_V2_MAIN_BOOST_MS);
+      const savedMs=Math.max(0,beforeReturn-nextReturnAt);
+      parsed.trip.returnAt=nextReturnAt;
+      if(!parsed.trip.cardSent&&typeof parsed.trip.postcardAt==='number'){
+       const departedAt=typeof parsed.trip.departedAt==='number'?parsed.trip.departedAt:0;
+       parsed.trip.postcardAt=Math.min(nextReturnAt,Math.max(departedAt,parsed.trip.postcardAt-TUANZI_V2_MAIN_BOOST_MS));
+      }
+      db.prepare('UPDATE mobile_tuanzi_v2_state SET data=?,updated_at=? WHERE owner=?').run(JSON.stringify(parsed),now,contributor);
+      const arrivedNow=nextReturnAt<=now;
+      payload={mode:'expedite',boostMs:savedMs||TUANZI_V2_MAIN_BOOST_MS,tickets:0,coins:0,roomTitle,pieces,arrivedNow,message:arrivedNow?'团子已经提前到家等你啦！':'团子回程提前 1 小时啦！'};
+     }
+    }
+    if(!payload){
+     payload={mode:'ticket',boostMs:0,tickets:1,coins:0,roomTitle,pieces,message:'获赠 +1 张旅途副券，进小窝自动查收'};
+    }
+    db.prepare('INSERT OR IGNORE INTO mobile_tuanzi_v2_inbox(owner,day_key,kind,source_key,room_id,payload,created_at,claimed_at) VALUES(?,?,?,?,?,?,?,NULL)').run(contributor,dayKey,'trip_boost',sourceKey,room.id,JSON.stringify(payload),now);
+   }
+   if(room.tuanziPostcard&&room.ownerId){
+    const cardId=room.tuanziPostcard.cardId||'';
+    const cardTitle=room.tuanziPostcard.title||roomTitle;
+    for(const guestId of contributors){
+     if(guestId===room.ownerId)continue;
+     const thanksToday=Number(db.prepare("SELECT COUNT(*) AS n FROM mobile_tuanzi_v2_inbox WHERE owner=? AND day_key=? AND kind='guest_thanks'").get(room.ownerId,dayKey)?.n??0);
+     if(thanksToday>=TUANZI_V2_GUEST_THANKS_DAILY)break;
+     const sourceKey='guest:'+room.id+':'+guestId;
+     const guestProfile=guestId===current.id?current:readProfile(guestId,now);
+     const guestNameText=guestProfile?.name||DEFAULT_PLAYER_NAME;
+     const payload={mode:'guest_thanks',coins:TUANZI_V2_GUEST_THANKS_COINS,tickets:1,guestName:guestNameText,cardId,cardTitle,pieces,message:`${guestNameText} 在你的《${cardTitle}》房间拼完啦，留下 +${TUANZI_V2_GUEST_THANKS_COINS} 金币与 +1 张旅途副券！`};
+     const inserted=db.prepare('INSERT OR IGNORE INTO mobile_tuanzi_v2_inbox(owner,day_key,kind,source_key,room_id,payload,created_at,claimed_at) VALUES(?,?,?,?,?,?,?,NULL)').run(room.ownerId,dayKey,'guest_thanks',sourceKey,room.id,JSON.stringify(payload),now);
+     if(inserted.changes){
+      const awarded=collection.awardCoins(room.ownerId,'tuanzi-v2:guest-thanks:'+room.id+':'+guestId,TUANZI_V2_GUEST_THANKS_COINS,now);
+      events.record(room.ownerId,'tuanzi-v2-guest-thanks',room.id,{guestId,coins:awarded,cardId},now);
+     }
+    }
+   }
+   db.exec('RELEASE tuanzi_v2_link');
+  }catch(error){
+   db.exec('ROLLBACK TO tuanzi_v2_link; RELEASE tuanzi_v2_link');
+   console.warn('mobile tuanzi-v2 room link failed:',error.message);
+  }
  };
  const events=createMobileEvents({db});
  // Energy rejection must survive the action's rollback (including savepoints).
@@ -383,7 +472,7 @@ export function createMobileService(options={}){
  const creationArtwork=(photo,pieces,request)=>engine.currentRoomArtwork(engine.RESTORABLE_PHOTOS.find(item=>item.id===photo.id)??photo,pieces,request.artworkSnapshot!==true);
  function requireArtworkClient(room,request){if(engine.roomUsesUpgradedArtwork(room)&&request.artworkSnapshot!==true)fail(409,'ARTWORK_CLIENT_UPDATE_REQUIRED','这间拼图使用新版图片，请刷新页面或更新小游戏后重新进入');}
  function card(room,now){const photo=photoOf(room);return {id:room.id,title:room.title||photo?.title||'一起拼图',imageId:room.puzzle.imageId,pieces:room.mobilePieces,actualPieces:room.puzzle.cols*room.puzzle.rows,visibility:room.visibility,players:room.members.filter(m=>now-m.lastSeen<engine.ONLINE_MS).length,maxPlayers:seatLimit(room),placed:engine.placedCount(room.puzzle),completed:room.completedAt!==null,acceptingNew:room.acceptingNew!==false,started:room.startedAt!==null,startedAt:room.startedAt,createdAt:room.createdAt,expiresAt:room.expiresAt,lastPlayedAt:room.lastPlayedAt,direction:photo?directionOf(photo):'landscape',artwork:engine.resolveRoomArtwork(room,engine.RESTORABLE_PHOTOS),photo,thumbSrc:photo?.thumbSrc,...(room.tuanziPostcard?{tuanziOrigin:room.tuanziPostcard.tuanziOrigin,tuanziCardId:room.tuanziPostcard.cardId}:{})};}
- function snapshotView(room,now,since=null,identity=null){const result=engine.roomUpdate(room,now,since);result.requestedPieces=room.mobilePieces;result.maxPlayers=seatLimit(room);if(room.mobileMode==='level')result.levelId=room.mobileLevelId;const preview=tapPreview.descriptor(room);if(preview)result.tapPreview=preview;if(room.diagnostic===true)result.diagnostic=true;result.artwork=engine.resolveRoomArtwork(room,engine.RESTORABLE_PHOTOS);result.photo=photoOf(room);if(room.tuanziPostcard){result.tuanziOrigin=room.tuanziPostcard.tuanziOrigin;result.tuanziCardId=room.tuanziPostcard.cardId;}if(identity===room.ownerId&&room.mobileInviteCode)result.inviteCode=room.mobileInviteCode;result.members=result.members.map(m=>{const member=room.members.find(p=>p.id===m.id),extra=member?memberCard(room,member,now):null;return {...m,contribution:extra?.contribution??0,code:extra?.code??null,level:extra?.level??0,decoration:extra?.decoration??null};});if(identity&&room.completedAt!==null&&room.diagnostic!==true){const award=db.prepare('SELECT energy,contribution FROM mobile_settlements WHERE room_id=? AND owner=?').get(room.id,identity);result.mobileResult={roomId:room.id,contribution:award?.contribution??0,xp:room.mobileContributionXp?.[identity]??award?.contribution??0,energy:award?.energy??0,...collection.completion(identity,room.id),ranking:Object.entries(room.achievements?.contributors??{}).filter(([,c])=>c.count>0).sort((x,y)=>y[1].count-x[1].count).slice(0,8).map(([owner,c])=>({name:readProfile(owner,now).name,code:social.person(owner,now).code,contribution:c.count,mine:owner===identity}))};if(room.mobileMode==='level'&&identity===room.ownerId){const progress=levels.progress(identity).find(row=>row.level_id===room.mobileLevelId),firstClear=progress?.room_id===room.id;result.mobileResult.levelClear={levelId:room.mobileLevelId,energy:firstClear?progress.energy:0,firstClear,...levels.destination(room.mobileLevelId)};}}return result;}
+ function snapshotView(room,now,since=null,identity=null){const result=engine.roomUpdate(room,now,since);result.requestedPieces=room.mobilePieces;result.maxPlayers=seatLimit(room);if(room.mobileMode==='level')result.levelId=room.mobileLevelId;const preview=tapPreview.descriptor(room);if(preview)result.tapPreview=preview;if(room.diagnostic===true)result.diagnostic=true;result.artwork=engine.resolveRoomArtwork(room,engine.RESTORABLE_PHOTOS);result.photo=photoOf(room);if(room.tuanziPostcard){result.tuanziOrigin=room.tuanziPostcard.tuanziOrigin;result.tuanziCardId=room.tuanziPostcard.cardId;}if(identity===room.ownerId&&room.mobileInviteCode)result.inviteCode=room.mobileInviteCode;result.members=result.members.map(m=>{const member=room.members.find(p=>p.id===m.id),extra=member?memberCard(room,member,now):null;return {...m,contribution:extra?.contribution??0,code:extra?.code??null,level:extra?.level??0,decoration:extra?.decoration??null};});if(identity&&room.completedAt!==null&&room.diagnostic!==true){const award=db.prepare('SELECT energy,contribution FROM mobile_settlements WHERE room_id=? AND owner=?').get(room.id,identity);const tuanziLink=tuanziEnabled?readTuanziRoomBonus(identity,room):{tuanziBonus:null,guestThankedOwner:false};result.mobileResult={roomId:room.id,contribution:award?.contribution??0,xp:room.mobileContributionXp?.[identity]??award?.contribution??0,energy:award?.energy??0,...collection.completion(identity,room.id),...(tuanziLink.tuanziBonus?{tuanziBonus:tuanziLink.tuanziBonus}:{}),...(tuanziLink.guestThankedOwner?{guestThankedOwner:true}:{}),ranking:Object.entries(room.achievements?.contributors??{}).filter(([,c])=>c.count>0).sort((x,y)=>y[1].count-x[1].count).slice(0,8).map(([owner,c])=>({name:readProfile(owner,now).name,code:social.person(owner,now).code,contribution:c.count,mine:owner===identity}))};if(room.mobileMode==='level'&&identity===room.ownerId){const progress=levels.progress(identity).find(row=>row.level_id===room.mobileLevelId),firstClear=progress?.room_id===room.id;result.mobileResult.levelClear={levelId:room.mobileLevelId,energy:firstClear?progress.energy:0,firstClear,...levels.destination(room.mobileLevelId)};}}return result;}
  function authorize(room,request,now){
   request.identity=resolveIdentity(request.identity);
   if(room.diagnostic===true&&(room.ownerId!==request.identity||!diagnosticAllowed(request.identity)))fail(403,'DIAGNOSTIC_FORBIDDEN','该测试房间仅对指定账号开放');
@@ -496,6 +585,7 @@ export function createMobileService(options={}){
   const firstRoomRows=db.prepare("SELECT id,data FROM mobile_profiles WHERE json_extract(data,'$.firstRoomId')=?").all(room.id);
   for(const p of [current,...firstRoomRows.filter(row=>row.id!==current.id).map(row=>JSON.parse(row.data))])if(p.firstRoomId===room.id&&!p.firstRoomCompleted){p.firstRoomCompleted=true;saveProfile(p);}
   tuanziSide('completion',()=>tuanzi.roomCompleted(room,Object.entries(room.achievements?.contributors??{}).filter(([,c])=>c.count>0).map(([owner])=>owner),now));
+  settleTuanziV2RoomLink(room,now,current);
   room.mobileSettled=true;
  }
  // v53.10+ clients send lasting=true (POST body) / ?lasting=1 (GET): 提示 stays until its pieces are placed;
@@ -889,9 +979,20 @@ export function createMobileService(options={}){
     syncTuanziUnlocked(p.id,state,row?.updated_at??now);
     state={...state,adClaims:{dayKey:adClaims.dayKey,counts:{...adClaims.counts}}};
    }
-   return {ok:true,state,updatedAt:row?.updated_at??null,serverNow:now,clockMode:'server',coins:collection.coinsOf(p.id),unlockedImageIds:tuanziUnlockedCards(p.id).map(c=>c.id),adClaims,playerName:p.name,adEligible:adsEnabled,profile:profileView(p,now)};
+   return {ok:true,state,updatedAt:row?.updated_at??null,serverNow:now,clockMode:'server',coins:collection.coinsOf(p.id),unlockedImageIds:tuanziUnlockedCards(p.id).map(c=>c.id),adClaims,pendingInbox:listUnclaimedTuanziInbox(p.id),playerName:p.name,adEligible:adsEnabled,profile:profileView(p,now)};
   }
   if(method!=='POST')fail(405,'METHOD_NOT_ALLOWED','请求方式无效');
+  if(path==='/api/mobile/tuanzi-v2/inbox/claim'){
+   const rawIds=Array.isArray(input?.ids)?input.ids:[];
+   const ids=[...new Set(rawIds.map(v=>Number(v)).filter(v=>Number.isSafeInteger(v)&&v>0))].slice(0,50);
+   const claimedIds=[];
+   const updateStmt=db.prepare('UPDATE mobile_tuanzi_v2_inbox SET claimed_at=? WHERE owner=? AND id=? AND claimed_at IS NULL');
+   for(const itemId of ids){
+    const res=updateStmt.run(now,p.id,itemId);
+    if(res.changes)claimedIds.push(itemId);
+   }
+   return {ok:true,claimedIds,pendingInbox:listUnclaimedTuanziInbox(p.id),coins:collection.coinsOf(p.id),serverNow:now,profile:profileView(p,now)};
+  }
   if(path==='/api/mobile/tuanzi-v2/sync'){
    if(!input||typeof input.state!=='object'||!input.state||Array.isArray(input.state))fail(400,'TUANZI_V2_STATE_INVALID','存档数据无效');
    const clientNow=typeof input.state.now==='number'&&Number.isFinite(input.state.now)?input.state.now:null;

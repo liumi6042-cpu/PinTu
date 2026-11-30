@@ -118,6 +118,15 @@ export function drawCompletionContentPanel(this:AppHost,left:number,cy:number,wi
      if(doubled&&(bonusCoins>0||bonusFragments>0)){const bonusText='已看广告双倍领取（额外 '+[bonusCoins>0?'+'+bonusCoins+' 金币':'',bonusFragments>0?'+'+bonusFragments+' 碎片':''].filter(Boolean).join('、')+'）';center(bonusText,cy,landscape?11:12,this.colors.berry,700);cy+=landscape?16:22;}
      if(result.catalog?.newlyCollected){center('这张画作已收进图集',cy,landscape?12:13,muted,600);cy+=levelLandscape?16:landscape?18:26;}
      for(const reward of result.catalog?.albumRewards??[]){center(reward.title+'：'+(reward.coins?'金币 +'+reward.coins:'专属装饰已获得'),cy,landscape?12:13,ink,700);cy+=landscape?18:24;}
+     if(result.tuanziBonus){
+      const bonusMsg=result.tuanziBonus.mode==='expedite'
+       ?('团子旅途助力：'+(result.tuanziBonus.message||'团子回程提前 1 小时啦！'))
+       :('团子旅途助力：'+(result.tuanziBonus.message||('获赠 +'+(result.tuanziBonus.tickets||1)+' 张旅途副券，进小窝查收')));
+      center(bonusMsg,cy,landscape?11.5:12.5,'#8c4a19',700);cy+=landscape?17:21;
+     }
+     if(result.guestThankedOwner){
+      center('暖心联动：已为房主送出 +15 金币与访客谢礼便签',cy,landscape?11:12,'#8c4a19',700);cy+=landscape?16:20;
+     }
     }else{cy=this.paragraph('正在同步本次收获…奖励以服务器结算为准。',left,cy,width,14)+15;}
     const tuanziOrigin=snap?.tuanziOrigin??snap?.photo?.tuanziOrigin??'';
     if(tuanziOrigin){
