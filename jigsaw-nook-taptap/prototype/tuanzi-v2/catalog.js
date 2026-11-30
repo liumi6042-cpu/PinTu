@@ -1696,31 +1696,31 @@ export const PET_WHISPERS = {
    ========================================================= */
 export const DECOR_SLOTS = [
   // 左区：窗边书桌区 (scrollX = 0) — 按 1% 实测木面精校贴地/贴台/贴梁
-  { id: 'desk',       label: '左侧木桌台灯', short: '台灯',   tab: 'left',   category: 'desk',          zone: 'left',   panFrac: 0.0,  anchor: 'bottom', z: 4, box: { left: 1.8,  top: 40.4, width: 13.8, height: 17.4 } },
+  { id: 'desk',       label: '左侧木桌台灯', short: '台灯',   tab: 'left',   category: 'desk',          zone: 'left',   panFrac: 0.0,  anchor: 'bottom', z: 4, shadowW: 54, box: { left: 1.8,  top: 40.6, width: 13.8, height: 17.5 } },
   { id: 'window',     label: '木窗框挂饰',   short: '窗挂',   tab: 'left',   category: 'window',        zone: 'left',   panFrac: 0.0,  anchor: 'top',    z: 3, box: { left: 13.0, top: 17.8, width: 10.2, height: 14.6 } },
-  { id: 'sillPlant',  label: '阳光窗台摆件', short: '窗台',   tab: 'left',   category: 'sill',          zone: 'left',   panFrac: 0.08, anchor: 'bottom', z: 4, box: { left: 20.5, top: 38.6, width: 11.4, height: 11.8 } },
-  { id: 'leftFloor',  label: '窗边木地板角', short: '窗边地', tab: 'left',   category: 'floorProp',     zone: 'left',   panFrac: 0.06, anchor: 'bottom', z: 6, box: { left: 13.6, top: 68.4, width: 13.0, height: 13.6 } },
+  { id: 'sillPlant',  label: '阳光窗台摆件', short: '窗台',   tab: 'left',   category: 'sill',          zone: 'left',   panFrac: 0.08, anchor: 'bottom', z: 4, shadowW: 58, box: { left: 20.5, top: 38.8, width: 11.4, height: 11.8 } },
+  { id: 'leftFloor',  label: '窗边木地板角', short: '窗边地', tab: 'left',   category: 'floorProp',     zone: 'left',   panFrac: 0.06, anchor: 'bottom', z: 6, shadowW: 78, box: { left: 13.6, top: 68.4, width: 13.0, height: 13.6 } },
 
-  // 中区：客厅四层木书架（精确落位在每层木板上表面 29.5% / 40.5% / 51.5% / 61.1%）
-  { id: 'shelf1L',    label: '一层木架·左',  short: '1层左',  tab: 'shelf',  category: 'shelf',         zone: 'center', panFrac: 0.42, anchor: 'bottom', z: 4, box: { left: 36.2, top: 20.6, width: 8.6,  height: 8.9  } },
-  { id: 'shelf1R',    label: '一层木架·右',  short: '1层右',  tab: 'shelf',  category: 'shelf',         zone: 'center', panFrac: 0.46, anchor: 'bottom', z: 4, box: { left: 45.4, top: 20.6, width: 8.6,  height: 8.9  } },
-  { id: 'shelf2L',    label: '二层书架·左',  short: '2层左',  tab: 'shelf',  category: 'shelf',         zone: 'center', panFrac: 0.42, anchor: 'bottom', z: 4, box: { left: 36.2, top: 31.6, width: 8.6,  height: 8.9  } },
-  { id: 'shelf2R',    label: '二层书架·右',  short: '2层右',  tab: 'shelf',  category: 'shelf',         zone: 'center', panFrac: 0.46, anchor: 'bottom', z: 4, box: { left: 45.4, top: 31.6, width: 8.6,  height: 8.9  } },
-  { id: 'shelf3',     label: '三层宽展格',   short: '3层展格',tab: 'shelf',  category: 'shelfWide',     zone: 'center', panFrac: 0.44, anchor: 'bottom', z: 4, box: { left: 36.5, top: 42.5, width: 17.2, height: 9.0  } },
-  { id: 'shelf4L',    label: '四层木架·左',  short: '4层左',  tab: 'shelf',  category: 'shelf',         zone: 'center', panFrac: 0.42, anchor: 'bottom', z: 4, box: { left: 36.2, top: 52.6, width: 8.6,  height: 8.5  } },
-  { id: 'shelf4R',    label: '四层木架·右',  short: '4层右',  tab: 'shelf',  category: 'shelf',         zone: 'center', panFrac: 0.46, anchor: 'bottom', z: 4, box: { left: 45.4, top: 52.6, width: 8.6,  height: 8.5  } },
+  // 中区：客厅四层木书架（精确落位在每层木板上表面内侧，附木面接触底影）
+  { id: 'shelf1L',    label: '一层木架·左',  short: '1层左',  tab: 'shelf',  category: 'shelf',         zone: 'center', panFrac: 0.42, anchor: 'bottom', z: 4, shadowW: 68, box: { left: 36.2, top: 20.9, width: 8.6,  height: 8.9  } },
+  { id: 'shelf1R',    label: '一层木架·右',  short: '1层右',  tab: 'shelf',  category: 'shelf',         zone: 'center', panFrac: 0.46, anchor: 'bottom', z: 4, shadowW: 68, box: { left: 45.4, top: 20.9, width: 8.6,  height: 8.9  } },
+  { id: 'shelf2L',    label: '二层书架·左',  short: '2层左',  tab: 'shelf',  category: 'shelf',         zone: 'center', panFrac: 0.42, anchor: 'bottom', z: 4, shadowW: 68, box: { left: 36.2, top: 31.9, width: 8.6,  height: 8.9  } },
+  { id: 'shelf2R',    label: '二层书架·右',  short: '2层右',  tab: 'shelf',  category: 'shelf',         zone: 'center', panFrac: 0.46, anchor: 'bottom', z: 4, shadowW: 68, box: { left: 45.4, top: 31.9, width: 8.6,  height: 8.9  } },
+  { id: 'shelf3',     label: '三层宽展格',   short: '3层展格',tab: 'shelf',  category: 'shelfWide',     zone: 'center', panFrac: 0.44, anchor: 'bottom', z: 4, shadowW: 78, box: { left: 36.5, top: 42.8, width: 17.2, height: 9.0  } },
+  { id: 'shelf4L',    label: '四层木架·左',  short: '4层左',  tab: 'shelf',  category: 'shelf',         zone: 'center', panFrac: 0.42, anchor: 'bottom', z: 4, shadowW: 68, box: { left: 36.2, top: 52.9, width: 8.6,  height: 8.5  } },
+  { id: 'shelf4R',    label: '四层木架·右',  short: '4层右',  tab: 'shelf',  category: 'shelf',         zone: 'center', panFrac: 0.46, anchor: 'bottom', z: 4, shadowW: 68, box: { left: 45.4, top: 52.9, width: 8.6,  height: 8.5  } },
 
-  // 地面软装 & 猫爬架角（猫爬架顶层 57.6% 留足长凳桌面 56.4% 空间，互不遮挡）
+  // 地面软装 & 猫爬架角（猫爬架顶层 58.3% 清晰低于长凳前缘 57.6%，底座实压木地板）
   { id: 'centerRug',  label: '客厅编织地毯', short: '地毯',   tab: 'floor',  category: 'rug',           zone: 'center', panFrac: 0.44, anchor: 'center', z: 3, box: { left: 27.5, top: 73.5, width: 38.5, height: 14.5 } },
-  { id: 'cushion',    label: '团子软坐垫',   short: '坐垫',   tab: 'floor',  category: 'cushion',       zone: 'center', panFrac: 0.44, anchor: 'bottom', z: 5, box: { left: 35.8, top: 73.2, width: 22.0, height: 10.6 } },
-  { id: 'catCorner',  label: '右侧猫家具角', short: '猫角',   tab: 'floor',  category: 'catCorner',     zone: 'right',  panFrac: 0.92, anchor: 'bottom', z: 6, box: { left: 66.8, top: 57.6, width: 17.4, height: 26.6 } },
+  { id: 'cushion',    label: '团子软坐垫',   short: '坐垫',   tab: 'floor',  category: 'cushion',       zone: 'center', panFrac: 0.44, anchor: 'bottom', z: 5, shadowW: 84, box: { left: 35.8, top: 73.2, width: 22.0, height: 10.6 } },
+  { id: 'catCorner',  label: '右侧猫家具角', short: '猫角',   tab: 'floor',  category: 'catCorner',     zone: 'right',  panFrac: 0.92, anchor: 'bottom', z: 6, shadowW: 68, box: { left: 66.8, top: 58.3, width: 17.2, height: 26.2 } },
 
-  // 右区：明信片展示墙 + 实木长凳（精确落位在长凳台面 56.4%）+ 门板信箱
+  // 右区：明信片展示墙 + 实木长凳（前后脚全落在 55.6%~57.2% 实木台面上，零露墙缝！）+ 门板信箱
   { id: 'wallFrame1', label: '明信片墙·左上', short: '画框1', tab: 'wall',   category: 'postcardFrame', zone: 'right',  panFrac: 0.88, anchor: 'center', z: 3, tilt: -1.8, box: { left: 59.4, top: 20.5, width: 11.4, height: 8.6  } },
   { id: 'wallFrame2', label: '明信片墙·右上', short: '画框2', tab: 'wall',   category: 'postcardFrame', zone: 'right',  panFrac: 0.95, anchor: 'center', z: 3, tilt: 2.0,  box: { left: 71.8, top: 23.0, width: 10.8, height: 8.2  } },
   { id: 'wallFrame3', label: '明信片墙·主框', short: '主画框',tab: 'wall',   category: 'postcardFrame', zone: 'right',  panFrac: 0.92, anchor: 'center', z: 3, tilt: -0.6, box: { left: 63.0, top: 32.8, width: 14.0, height: 10.6 } },
-  { id: 'benchL',     label: '长凳桌面·左',  short: '长凳左', tab: 'wall',   category: 'bench',         zone: 'right',  panFrac: 0.88, anchor: 'bottom', z: 4, box: { left: 59.8, top: 45.3, width: 11.0, height: 11.1 } },
-  { id: 'benchR',     label: '长凳桌面·右',  short: '长凳右', tab: 'wall',   category: 'bench',         zone: 'right',  panFrac: 0.95, anchor: 'bottom', z: 4, box: { left: 71.8, top: 45.3, width: 11.0, height: 11.1 } },
+  { id: 'benchL',     label: '长凳桌面·左',  short: '长凳左', tab: 'wall',   category: 'bench',         zone: 'right',  panFrac: 0.88, anchor: 'bottom', z: 4, shadowW: 84, box: { left: 59.8, top: 45.8, width: 11.0, height: 11.2 } },
+  { id: 'benchR',     label: '长凳桌面·右',  short: '长凳右', tab: 'wall',   category: 'bench',         zone: 'right',  panFrac: 0.95, anchor: 'bottom', z: 4, shadowW: 72, box: { left: 71.8, top: 45.8, width: 11.0, height: 11.2 } },
   { id: 'doorWall',   label: '门口信箱邮袋', short: '门口',   tab: 'wall',   category: 'doorWall',      zone: 'right',  panFrac: 1.0,  anchor: 'top',    z: 4, box: { left: 88.2, top: 51.2, width: 11.2, height: 15.6 } },
 
   // 团子穿搭
@@ -1824,7 +1824,9 @@ export const DECOR_ITEMS = {
     slotLabel: '阳光窗台摆件位',
     patch: './assets/decor/sill-sprout.webp',
     thumb: './assets/decor/thumb-sill-sprout.webp',
-    yOffset: 0.4,
+    yOffset: 0.65,
+    shadowW: 44,
+    shadowBottom: 5,
     source: '小窝初始珍藏',
     starter: true,
     story: '奶奶种在红陶盆里的常春藤，越晒太阳越茂盛，冬天还会悄悄开出细白小花。',
@@ -2069,7 +2071,8 @@ export const DECOR_ITEMS = {
     slotLabel: '实木长凳桌面',
     patch: './assets/decor/bench-teatray.webp',
     thumb: './assets/decor/thumb-bench-teatray.webp',
-    yOffset: 0.4,
+    yOffset: 0.2,
+    shadowW: 90,
     source: '小窝初始珍藏',
     starter: true,
     story: '一碗温热的抹茶配两块香甜桂花糕，随时招待来小窝串门的老邻居。',
@@ -2082,6 +2085,8 @@ export const DECOR_ITEMS = {
     slotLabel: '实木长凳桌面',
     patch: './assets/decor/bench-gramophone.webp',
     thumb: './assets/decor/thumb-bench-gramophone.webp',
+    yOffset: 0.35,
+    shadowW: 66,
     source: '摇奖·暖金珍品',
     gachaGold: true,
     interactive: 'musicbox',

@@ -1551,20 +1551,35 @@ function renderInSituDecorLayers(activeScene, hideCenterCushionPatch = false) {
     // 当团子正坐在经典绿花坐垫上用坐垫一体姿态时，隐藏底层绿花贴片避免双层重叠；团子起身溜达或换南瓜/云朵垫时立刻显现！
     if (slot.id === 'cushion' && hideCenterCushionPatch && itemId === 'cushion-floral') continue;
 
-    // 支持按单件道具自定义精细高度（锚点在底部时自动保持底面严格贴紧桌面/窗台/书架板！）
+    // 支持按单件道具自定义精细高度，并给所有立式摆件铺上真实融入木纹的底部接触阴影（告别贴纸浮空感！）
     const hPct = item.heightOverride ? Math.min(b.height, item.heightOverride) : b.height;
     const baseTop = slot.anchor === 'bottom' ? (b.top + b.height - hPct) : b.top;
     const topPct = baseTop + (item.yOffset || 0);
     const anchorCls = slot.anchor === 'top' ? 'anchor-top' : slot.anchor === 'center' ? 'anchor-center' : 'anchor-bottom';
+    const hasContactShadow = slot.anchor === 'bottom' && slot.category !== 'rug';
     const extraCls = [
       slot.category === 'rug' ? 'is-rug' : '',
       slot.category === 'cushion' ? 'is-cushion' : '',
       slot.category === 'window' ? 'is-hanging' : '',
+      slot.category === 'doorWall' ? 'is-wall-mounted' : '',
+      hasContactShadow ? 'is-grounded' : '',
       item.isApang ? 'is-apang-cat' : '',
     ].filter(Boolean).join(' ');
-    patchHtml.push(
-      `<img class="decor-patch ${anchorCls} ${extraCls}" src="${item.patch}" alt="${item.name}" style="left:${b.left}%; top:${topPct}%; width:${b.width}%; height:${hPct}%; z-index:${slot.z || 4};" />`
-    );
+
+    if (hasContactShadow) {
+      const sw = item.shadowW || slot.shadowW || 72;
+      const sb = item.shadowBottom ?? -1;
+      patchHtml.push(`
+        <div class="decor-unit" style="left:${b.left}%; top:${topPct}%; width:${b.width}%; height:${hPct}%; z-index:${slot.z || 4};">
+          <div class="decor-contact-shadow" style="width:${sw}%; bottom:${sb}px;"></div>
+          <img class="decor-patch ${anchorCls} ${extraCls}" src="${item.patch}" alt="${item.name}" />
+        </div>
+      `);
+    } else {
+      patchHtml.push(
+        `<img class="decor-patch ${anchorCls} ${extraCls}" src="${item.patch}" alt="${item.name}" style="left:${b.left}%; top:${topPct}%; width:${b.width}%; height:${hPct}%; z-index:${slot.z || 4};" />`
+      );
+    }
   }
   layersEl.innerHTML = patchHtml.join('');
 
