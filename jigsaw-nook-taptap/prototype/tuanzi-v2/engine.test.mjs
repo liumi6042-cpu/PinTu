@@ -25,6 +25,7 @@ import {
   createInitialState,
   dismissOnboarding,
   equipDecor,
+  equipWallPostcard,
   feedSnack,
   formatCountdownCn,
   getAdRemaining,
@@ -38,6 +39,8 @@ import {
   getTotalClaimableMilestones,
   getTripCountdown,
   getWorkbenchProgress,
+  isDecorAllowedInSlot,
+  normalizeWideRoomState,
   packBag,
   playWithWand,
   replyLetter,
@@ -588,4 +591,50 @@ test('Tuanzi interactive poses: zoned petting classifier, daily idle variety, an
   // Away Tuanzi cannot play wand
   const away = sendOffNow(packBag(p4.state, { food: 'onigiri', tool: null, wish: null })).state;
   assert.equal(playWithWand(away).ok, false);
+});
+
+test('2-screen wide room supports free-mix decor across all 5 seasons, postcard wall framing, and legacy state migration', () => {
+  // 1. All 5 indoor seasonal scenes use the 2-screen wide layout and preserve customizable decor
+  const wideScenes = ROOM_SCENES.filter(s => s.layout === 'wide');
+  assert.equal(wideScenes.length, 5);
+  assert.ok(wideScenes.every(s => s.supportsDecor === true));
+
+  // 2. Free-mix bookshelf placement moves unique item cleanly between bays without duplication
+  let s = createInitialState();
+  assert.equal(s.equippedDecor.shelf1L, 's1l-teapot');
+  assert.equal(isDecorAllowedInSlot('shelf4R', 's1l-teapot'), true);
+  const moved = equipDecor(s, 'shelf4R', 's1l-teapot');
+  assert.equal(moved.ok, true);
+  assert.equal(moved.state.equippedDecor.shelf4R, 's1l-teapot');
+  assert.equal(moved.state.equippedDecor.shelf1L, null, 'moving unique shelf item vacates old bay cleanly');
+
+  // 3. Postcard wall blocks undeveloped postcards, hangs developed China postcards, and moves between frames cleanly
+  const blocked = equipWallPostcard(moved.state, 'wallFrame2', 'cn-hangzhou');
+  assert.equal(blocked.ok, false, 'undeveloped postcard cannot be framed yet');
+  const hzUid = moved.state.postcards.find(c => c.templateId === 'cn-hangzhou').uid;
+  const devState = completePostcard(moved.state, hzUid, 24).state;
+  const framed = equipWallPostcard(devState, 'wallFrame2', 'cn-hangzhou');
+  assert.equal(framed.ok, true);
+  assert.equal(framed.state.wallPostcards.wallFrame2, 'cn-hangzhou');
+  const shifted = equipWallPostcard(framed.state, 'wallFrame3', 'cn-hangzhou');
+  assert.equal(shifted.ok, true);
+  assert.equal(shifted.state.wallPostcards.wallFrame3, 'cn-hangzhou');
+  assert.equal(shifted.state.wallPostcards.wallFrame2, null);
+  const cleared = equipWallPostcard(shifted.state, 'wallFrame3', null);
+  assert.equal(cleared.ok, true);
+  assert.equal(cleared.state.wallPostcards.wallFrame3, null);
+
+  // 4. Legacy v4 save without rugs/cushions/wallPostcards upgrades gracefully without clobbering existing choices
+  const legacy = {
+    version: 4,
+    ownedDecor: ['win-teru', 's1l-teapot', 'outfit-default'],
+    equippedDecor: { desk: null, window: 'win-teru', shelf1L: null, outfit: 'outfit-default' },
+    postcards: [{ uid: 'pc-1', templateId: 'grandma-shop', developed: true }],
+  };
+  const upgraded = normalizeWideRoomState(legacy);
+  assert.equal(upgraded.equippedDecor.shelf1L, null, 'preserves explicit player-cleared null slot');
+  assert.equal(upgraded.equippedDecor.centerRug, 'rug-tapestry');
+  assert.equal(upgraded.equippedDecor.cushion, 'cushion-floral');
+  assert.equal(upgraded.wallPostcards.wallFrame1, 'grandma-shop');
+  assert.ok(upgraded.ownedDecor.includes('rug-tapestry') && upgraded.ownedDecor.includes('cushion-floral'));
 });

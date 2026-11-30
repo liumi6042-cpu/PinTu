@@ -10,10 +10,12 @@ export class NookAtmosphere {
     this.h = 844;
     this.weather = 'autumn';
     this.isEvolved = false;
-    this.windowMode = 'plate'; // 'plate' | 'plate-firefly' | 'evolved' | 'veranda'
+    this.windowMode = 'wide'; // 'wide' | 'plate' | 'plate-firefly' | 'evolved' | 'veranda'
     this.dustLevel = 0;
     this.lampGlow = null; // null | 'amber' | 'candle' | 'rain-amber' | 'firefly-lantern' | 'veranda-lantern' | 'evolved-amber'
     this.hasJellyGlow = false;
+    this.jellyPos = { x: 0.405, y: 0.252 };
+    this.isNightRoom = false;
     this.nightPreview = false;
     this.dustClearedNotified = false;
     this.running = false;
@@ -38,17 +40,22 @@ export class NookAtmosphere {
     this.canvas.style.height = `${h}px`;
   }
 
-  setScene({ weather, isEvolved, windowMode = null, dustLevel, lampGlow = null, hasJellyGlow = false, nightPreview = false }) {
-    const weatherChanged = weather !== this.weather;
+  setScene({ weather, isEvolved, isNightRoom = false, windowMode = null, dustLevel, lampGlow = null, hasJellyGlow = false, jellyPos = null, nightPreview = false }) {
+    const nextMode = windowMode || (isEvolved ? 'evolved' : 'wide');
+    const weatherChanged = weather !== this.weather || nextMode !== this.windowMode;
     this.weather = weather || 'autumn';
     this.isEvolved = Boolean(isEvolved);
-    this.windowMode = windowMode || (this.isEvolved ? 'evolved' : 'plate');
+    this.isNightRoom = Boolean(isNightRoom);
+    this.windowMode = nextMode;
     this.lampGlow = lampGlow;
     this.hasJellyGlow = Boolean(hasJellyGlow);
+    if (jellyPos && Number.isFinite(jellyPos.x) && Number.isFinite(jellyPos.y)) {
+      this.jellyPos = jellyPos;
+    }
     this.nightPreview = Boolean(nightPreview);
     if (dustLevel > 0.05 && this.dustLevel <= 0.05) {
       this.dustClearedNotified = false;
-      this.seedDust(Math.round(48 * dustLevel));
+      this.seedDust(Math.round((this.windowMode === 'wide' ? 76 : 48) * dustLevel));
     }
     this.dustLevel = dustLevel || 0;
     if (weatherChanged) this.seedOutdoor();
@@ -56,11 +63,16 @@ export class NookAtmosphere {
 
   initParticles() {
     this.seedOutdoor();
-    this.indoorMotes = Array.from({ length: 18 }, () => this.makeIndoorMote());
+    this.indoorMotes = Array.from({ length: 26 }, () => this.makeIndoorMote());
   }
 
   seedOutdoor() {
-    const count = this.weather === 'snow' ? 62 : this.weather === 'rain' ? 48 : this.weather === 'sakura' ? 28 : 24;
+    const isWide = this.windowMode === 'wide';
+    const count = this.weather === 'snow' ? (isWide ? 115 : 62)
+      : this.weather === 'rain' ? (isWide ? 92 : 48)
+        : this.weather === 'sakura' ? (isWide ? 56 : 28)
+          : this.weather === 'firefly' ? (isWide ? 48 : 26)
+            : (isWide ? 36 : 24);
     this.outdoor = Array.from({ length: count }, () => this.makeOutdoorParticle(true));
   }
 
@@ -82,8 +94,8 @@ export class NookAtmosphere {
 
   makeIndoorMote() {
     return {
-      x: 0.04 + Math.random() * 0.78,
-      y: 0.24 + Math.random() * 0.56,
+      x: 0.04 + Math.random() * 0.90,
+      y: 0.20 + Math.random() * 0.60,
       r: 0.9 + Math.random() * 1.6,
       vx: (Math.random() - 0.5) * 0.008,
       vy: -0.004 - Math.random() * 0.007,
@@ -183,7 +195,11 @@ export class NookAtmosphere {
     const w = this.w;
     const h = this.h;
     ctx.beginPath();
-    if (this.windowMode === 'evolved') {
+    if (this.windowMode === 'wide') {
+      // 2 屏全景宽房（1024×1024）的左侧大木格窗 + 右侧入口木门玻璃格
+      ctx.rect(w * 0.034, h * 0.186, w * 0.292, h * 0.298);
+      ctx.rect(w * 0.888, h * 0.208, w * 0.112, h * 0.254);
+    } else if (this.windowMode === 'evolved') {
       // Day 30 雪夜底图的左窗格与右门玻璃格
       ctx.rect(0, h * 0.078, w * 0.365, h * 0.352);
       ctx.rect(w * 0.852, h * 0.068, w * 0.148, h * 0.056);
@@ -195,7 +211,7 @@ export class NookAtmosphere {
       // 盛夏萤夜：竹帘下方至窗台的木格玻璃窗
       ctx.rect(w * 0.032, h * 0.268, w * 0.390, h * 0.224);
     } else {
-      // 初秋 / 仲春樱窗 / 雨巷听雨：同视角 768×1376 室内画板的左木格窗玻璃区域
+      // 旧版室内画板的左木格窗玻璃区域
       ctx.rect(w * 0.032, h * 0.214, w * 0.390, h * 0.278);
     }
     ctx.clip();
@@ -374,6 +390,7 @@ export class NookAtmosphere {
 
     // B. 屋内台灯 / 廊灯 / 水母瓶实时动态光晕（按当前场景灯具精确坐标呼吸发光！）
     const activeLamp = this.lampGlow || (this.windowMode === 'evolved' ? 'evolved-amber' : null);
+    const nightBoost = this.nightPreview || this.isNightRoom;
     if (activeLamp) {
       const isWarmCandle = activeLamp === 'candle' || activeLamp === 'firefly-lantern' || activeLamp === 'veranda-lantern';
       const pulse = 0.88 + 0.12 * Math.sin(t * (isWarmCandle ? 2.6 : 1.6));
@@ -382,8 +399,12 @@ export class NookAtmosphere {
         'rain-amber':      { lx: this.w * 0.072, ly: this.h * 0.478, r: 158, a: 0.24 },
         'firefly-lantern': { lx: this.w * 0.082, ly: this.h * 0.525, r: 156, a: 0.28 },
         'veranda-lantern': { lx: this.w * 0.228, ly: this.h * 0.205, r: 128, a: 0.30 },
-        candle:            { lx: this.w * 0.075, ly: this.h * 0.495, r: this.nightPreview ? 175 : 132, a: this.nightPreview ? 0.38 : 0.18 },
-        amber:             { lx: this.w * 0.075, ly: this.h * 0.495, r: this.nightPreview ? 175 : 132, a: this.nightPreview ? 0.38 : 0.18 },
+        candle: this.windowMode === 'wide'
+          ? { lx: this.w * 0.089, ly: this.h * 0.495, r: nightBoost ? 255 : 168, a: nightBoost ? 0.44 : 0.22 }
+          : { lx: this.w * 0.075, ly: this.h * 0.495, r: nightBoost ? 175 : 132, a: nightBoost ? 0.38 : 0.18 },
+        amber: this.windowMode === 'wide'
+          ? { lx: this.w * 0.089, ly: this.h * 0.485, r: nightBoost ? 260 : 172, a: nightBoost ? 0.42 : 0.20 }
+          : { lx: this.w * 0.075, ly: this.h * 0.495, r: nightBoost ? 175 : 132, a: nightBoost ? 0.38 : 0.18 },
       };
       const cfg = lampCoords[activeLamp] || lampCoords.amber;
       const radius = cfg.r * pulse;
@@ -405,13 +426,16 @@ export class NookAtmosphere {
     }
 
     if (this.hasJellyGlow) {
-      const isEvolvedPos = this.windowMode === 'evolved';
-      const jx = isEvolvedPos ? this.w * 0.505 : this.w * 0.642;
-      const jy = isEvolvedPos ? this.h * 0.27 : this.h * 0.276;
+      const jx = this.windowMode === 'wide'
+        ? this.w * this.jellyPos.x
+        : (this.windowMode === 'evolved' ? this.w * 0.505 : this.w * 0.642);
+      const jy = this.windowMode === 'wide'
+        ? this.h * this.jellyPos.y
+        : (this.windowMode === 'evolved' ? this.h * 0.27 : this.h * 0.276);
       const jp = 0.78 + 0.22 * Math.sin(t * 2.1);
-      const jr = (this.nightPreview || this.windowMode === 'plate-firefly' ? 46 : 36) * jp;
+      const jr = (nightBoost || this.windowMode === 'plate-firefly' ? 68 : 44) * jp;
       const jg = ctx.createRadialGradient(jx, jy, 2, jx, jy, jr);
-      jg.addColorStop(0, `rgba(130, 218, 255, ${this.nightPreview || this.windowMode === 'plate-firefly' ? 0.38 : 0.26})`);
+      jg.addColorStop(0, `rgba(130, 218, 255, ${nightBoost || this.windowMode === 'plate-firefly' ? 0.48 : 0.28})`);
       jg.addColorStop(1, 'rgba(130, 218, 255, 0)');
       ctx.fillStyle = jg;
       ctx.beginPath();

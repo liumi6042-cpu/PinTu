@@ -1,13 +1,13 @@
 // 「团子去旅行 2.0」手作绘本可玩交互原型主控制器
 import {
-  AD_PLACEMENTS, CHINA_POSTCARD_IDS, CHINA_REGIONS, DAY, DECOR_ITEMS, DECOR_SLOTS, GACHA_CONFIG, HOUR,
-  ITEMS, NPCS, PET_WHISPERS, POSTCARD_POOL, ROOM_SCENES, ROOM_SCENE_MAP, SOUVENIRS,
+  AD_PLACEMENTS, CHINA_POSTCARD_IDS, CHINA_REGIONS, DAY, DECOR_ITEMS, DECOR_SLOTS, DECOR_SLOT_MAP, GACHA_CONFIG, HOUR,
+  ITEMS, NPCS, PET_WHISPERS, POSTCARD_POOL, ROOM_SCENES, ROOM_SCENE_MAP, SOUVENIRS, WALL_FRAME_SLOT_IDS,
 } from './catalog.js';
 import {
   advanceRealClock, applyMainGameInboxItems, buyItem, claimAdChinaWish, claimAdGachaTicket, claimAdPuzzleDouble, claimAdPuzzleHint,
   claimAdSillDouble, claimAdTripRush, claimChinaRegionMilestone, claimReunionGift, claimSill, classifyPetZone, clearDust, clearWorkbenchProgress, completePostcard, createInitialState,
-  dismissOnboarding, equipDecor, feedSnack, getAdRemaining, getBagRouteForecast, getChinaCollectionStats, getChinaRegionMilestones, getDerivedView, getHomeIdlePose, getNextSillMs, getOnboardingCue, getSillPortions, getTotalClaimableMilestones, getTripCountdown,
-  getWorkbenchProgress, packBag, playWithWand, replyLetter, saveWorkbenchProgress, sendOffNow, setSceneOverride, setTreatDish, simulateTo, spinGacha,
+  dismissOnboarding, equipDecor, equipWallPostcard, feedSnack, getAdRemaining, getBagRouteForecast, getChinaCollectionStats, getChinaRegionMilestones, getDerivedView, getHomeIdlePose, getNextSillMs, getOnboardingCue, getSillPortions, getTotalClaimableMilestones, getTripCountdown,
+  getWorkbenchProgress, isDecorAllowedInSlot, normalizeWideRoomState, packBag, playWithWand, replyLetter, saveWorkbenchProgress, sendOffNow, setSceneOverride, setTreatDish, simulateTo, spinGacha,
   syncServerAdClaims, syncWalletCoins, togglePantrySlot,
 } from './engine.js';
 import { NookAtmosphere } from './particles.js';
@@ -151,17 +151,18 @@ function loadState() {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed?.version === 4) {
+        const migrated = normalizeWideRoomState(parsed);
         if (!isEmbedMode && !hasUrlDemo) {
-          if (parsed.debugManualClock) {
-            debugTimeShiftMs = (parsed.now || Date.now()) - Date.now();
-            return parsed;
+          if (migrated.debugManualClock) {
+            debugTimeShiftMs = (migrated.now || Date.now()) - Date.now();
+            return migrated;
           }
           const nowMs = Date.now();
-          if (parsed.now < nowMs && nowMs - parsed.now < 365 * DAY) {
-            return advanceRealClock(parsed, nowMs).state;
+          if (migrated.now < nowMs && nowMs - migrated.now < 365 * DAY) {
+            return advanceRealClock(migrated, nowMs).state;
           }
         }
-        return parsed;
+        return migrated;
       }
     }
   } catch {}
@@ -221,7 +222,7 @@ async function hydrateFromHostCloud() {
     // 若拉取云端存档期间玩家已做了本地交互，绝不用旧云端存档覆盖玩家刚刚的操作
     if (localEditEpoch === startEpoch) {
       if (remote?.state && remote.state.version === 4) {
-        state = remote.state;
+        state = normalizeWideRoomState(remote.state);
         // 防御历史演示存档落在未来时间（> authNow + 2min）：重置基准到服务器当前时间
         if (typeof state.now === 'number' && state.now > authNow + 2 * 60 * 1000) {
           state = { ...state, now: authNow, lastActiveAt: authNow, lastSimAt: authNow };
@@ -338,7 +339,7 @@ async function pushMainWalletDelta(source, delta) {
   } catch {}
 }
 let decorMode = false;
-let decorTab = 'desk'; // 'all' | 'desk' | 'shelf' | 'window' | 'outfit'
+let decorTab = 'left'; // 'scene' | 'left' | 'shelf' | 'floor' | 'wall' | 'outfit'
 let selectedDecorSlot = 'desk'; // null or slot id
 let decorNightPreview = false;
 let gachaSpinning = false;
@@ -351,10 +352,11 @@ let selectedPostcardUid = null;
 let selectedLetterUid = null;
 let activeWorkbench = null; // { uid, pieceCount, returnScreen, freeHintUsed, doubleClaimed, lastResult, api }
 let reunionPageIdx = 0;
-let animOverride = null; // 'departing' | 'returning' | 'purr' | 'belly' | 'eat' | 'play' | 'grumpy' | null
+let animOverride = null; // 'departing' | 'returning' | 'roaming' | 'wave' | 'purr' | 'belly' | 'eat' | 'play' | 'grumpy' | null
 let animTimer = 0;
 let currentCatPose = 'nap';
 let autoIdlePose = null;
+let catRoamSpot = 'cushion'; // 'cushion' | 'window' | 'wall'
 let catLifeTimer = 0;
 let catFrameTimer = 0;
 let catFrameKey = '';
@@ -371,6 +373,20 @@ let wandIndex = 0;
 let kneadIndex = 0;
 let curiousIndex = 0;
 
+// 2 屏全景宽屋水平滑动镜头控制状态
+let wideScrollX = -1; // -1 表示首次进入自动居中客厅
+let wideTargetX = null;
+let wideVelocity = 0;
+let widePanRaf = 0;
+let wideDragSession = null;
+let lastWideDragAt = 0;
+
+const WIDE_ROAM_SPOTS = {
+  cushion: { left: 46.8, bottom: 136, label: '客厅软坐垫' },
+  window:  { left: 31.4, bottom: 152, label: '阳光窗边' },
+  wall:    { left: 68.2, bottom: 158, label: '明信片展示墙前' },
+};
+
 const CAT_POSE_SPRITES = {
   purr: './assets/cat/tuanzi-purr.webp',
   belly: './assets/cat/tuanzi-belly.webp',
@@ -384,6 +400,10 @@ const CAT_POSE_SPRITES = {
   yawn: './assets/cat/tuanzi-yawn.webp',
   loaf: './assets/cat/tuanzi-loaf.webp',
   wave: './assets/cat/tuanzi-wave.webp',
+  'floor-sit': './assets/cat/tuanzi-floor-sit.webp',
+  'floor-peek': './assets/cat/tuanzi-floor-peek.webp',
+  'floor-nap': './assets/cat/tuanzi-floor-nap.webp',
+  'floor-groom': './assets/cat/tuanzi-floor-groom.webp',
 };
 
 // 多帧手绘赛璐璐动画帧序列（告别单张静态贴纸僵硬感！）
@@ -412,6 +432,19 @@ const CAT_POSE_CYCLES = {
       './assets/cat/tuanzi-walk-out-2.webp',
     ],
     intervalMs: 165,
+  },
+  'roam-right': {
+    frames: [
+      './assets/cat/tuanzi-walk-out-1.webp',
+      './assets/cat/tuanzi-walk-out-2.webp',
+      './assets/cat/tuanzi-walk-out-3.webp',
+      './assets/cat/tuanzi-walk-out-2.webp',
+    ],
+    intervalMs: 175,
+  },
+  'roam-left': {
+    frames: ['./assets/cat/tuanzi-walk-in-1.webp', './assets/cat/tuanzi-walk-in-2.webp'],
+    intervalMs: 185,
   },
   returning: {
     frames: ['./assets/cat/tuanzi-walk-in-1.webp', './assets/cat/tuanzi-walk-in-2.webp'],
@@ -564,7 +597,7 @@ function setCatReaction(pose, durationMs = 3600) {
   }
 }
 
-/** 团子在家时的自主活态生活循环：每 9~14 秒自然切换伸懒腰、打哈欠、舔爪洗脸、踩奶、歪头看你、揣手手、打盹 */
+/** 团子在家时的自主活态生活循环：每 9~14 秒自然切换姿态，宽屏小屋里还会迈着小碎步在窗边/客厅/展示墙自由走动！ */
 function startCatLifeLoop() {
   clearTimeout(catLifeTimer);
   const scheduleNext = () => {
@@ -572,10 +605,27 @@ function startCatLifeLoop() {
     catLifeTimer = setTimeout(() => {
       scheduleNext();
       if (activeScreen !== 'nook' || decorMode || animOverride || state.status !== 'home' || state.pack?.food) return;
-      if (getDerivedView(state).hasPendingReunion) return;
+      const view = getDerivedView(state);
+      if (view.hasPendingReunion) return;
       const eq = state.equippedDecor || {};
       const outfitId = eq.outfit || 'outfit-default';
-      if (outfitId !== 'outfit-default') {
+      const isWide = view.activeScene.layout === 'wide';
+
+      // 在 2 屏全景宽屋且默认穿搭时，约 38% 概率悠闲漫步到窗边看景 / 展示墙赏明信片 / 走回主坐垫
+      if (isWide && outfitId === 'outfit-default' && Math.random() < 0.38) {
+        const spots = ['cushion', 'window', 'wall'].filter(s => s !== catRoamSpot);
+        const target = spots[Math.floor(Math.random() * spots.length)] || 'cushion';
+        roamCatToSpot(target);
+        return;
+      }
+
+      if (catRoamSpot !== 'cushion' && isWide) {
+        const spotPool = catRoamSpot === 'window'
+          ? ['floor-peek', 'floor-sit', 'floor-nap']
+          : ['floor-peek', 'floor-sit', 'floor-groom'];
+        const cands = spotPool.filter(p => p !== currentCatPose);
+        autoIdlePose = cands[Math.floor(Math.random() * cands.length)] || 'floor-sit';
+      } else if (outfitId !== 'outfit-default') {
         autoIdlePose = autoIdlePose === 'wait' ? 'nap' : 'wait';
       } else {
         const hour = new Date(getLiveNow() + 8 * 3600000).getUTCHours();
@@ -593,9 +643,193 @@ function startCatLifeLoop() {
   scheduleNext();
 }
 
+/** 团子在 2 屏宽屋内丝滑 60fps 自主散步（窗边看风景 / 展示墙看明信片 / 走回主坐垫） */
+function roamCatToSpot(targetSpot, arrivalPose = null, { followCamera = false } = {}) {
+  if (activeScreen !== 'nook' || decorMode || state.status !== 'home') return;
+  const fromMeta = WIDE_ROAM_SPOTS[catRoamSpot] || WIDE_ROAM_SPOTS.cushion;
+  const toMeta = WIDE_ROAM_SPOTS[targetSpot] || WIDE_ROAM_SPOTS.cushion;
+  if (catRoamSpot === targetSpot) return;
+
+  clearTimeout(animTimer);
+  stopCatWalkMotion();
+  const myToken = ++walkMotionToken;
+  const goingRight = toMeta.left >= fromMeta.left;
+  animOverride = goingRight ? 'roam-right' : 'roam-left';
+  renderNook();
+
+  const actor = $('tuanzi-actor');
+  const shadow = $('tuanzi-ground-shadow');
+  const worldEl = $('nook-world');
+  const distPct = Math.abs(toMeta.left - fromMeta.left);
+  const walkDurMs = Math.max(1250, Math.round(distPct * 44));
+  const startAt = performance.now();
+  let lastDustStep = -1;
+
+  const tickRoam = (nowTs) => {
+    if (walkMotionToken !== myToken) return;
+    const rawT = Math.min(1, (nowTs - startAt) / walkDurMs);
+    const ease = rawT < 0.5 ? 2 * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 2) / 2;
+    const xPct = fromMeta.left + (toMeta.left - fromMeta.left) * ease;
+    const baseBottom = fromMeta.bottom + (toMeta.bottom - fromMeta.bottom) * ease;
+    const steps = rawT * Math.max(3.4, distPct * 0.14);
+    const strideWave = Math.abs(Math.sin(steps * Math.PI));
+    const bounceY = strideWave * 6.5;
+    const leanDeg = (goingRight ? 1 : -1) * Math.sin(steps * Math.PI * 2) * 1.9;
+
+    actor.style.left = `${xPct.toFixed(2)}%`;
+    actor.style.bottom = `${(baseBottom + bounceY).toFixed(1)}px`;
+    actor.style.transform = `translateX(-50%) rotate(${leanDeg.toFixed(2)}deg)`;
+    actor.style.opacity = '1';
+    if (shadow) {
+      shadow.style.transform = `translateX(-50%) translateY(${bounceY.toFixed(1)}px) scale(${(1 - strideWave * 0.14).toFixed(2)})`;
+    }
+    if (followCamera) panToWorldPct(xPct, true);
+
+    const stepBeat = Math.floor(steps);
+    if (stepBeat > lastDustStep && rawT > 0.10 && rawT < 0.90 && worldEl) {
+      lastDustStep = stepBeat;
+      const wr = worldEl.getBoundingClientRect();
+      atmosphere.spawnStepDust((xPct / 100) * wr.width + (goingRight ? -20 : 20), wr.height - baseBottom - 8, goingRight ? 1 : -1);
+    }
+
+    if (rawT < 1) {
+      walkMotionRaf = requestAnimationFrame(tickRoam);
+      return;
+    }
+
+    walkMotionRaf = 0;
+    stopCatWalkMotion();
+    catRoamSpot = targetSpot;
+    animOverride = null;
+    if (arrivalPose) {
+      autoIdlePose = arrivalPose;
+    } else if (targetSpot === 'window') {
+      autoIdlePose = Math.random() < 0.58 ? 'floor-peek' : 'floor-nap';
+    } else if (targetSpot === 'wall') {
+      autoIdlePose = Math.random() < 0.58 ? 'floor-peek' : 'floor-sit';
+    } else {
+      autoIdlePose = 'loaf';
+    }
+    renderNook();
+    triggerPosePop();
+  };
+  walkMotionRaf = requestAnimationFrame(tickRoam);
+}
+
 const $ = (id) => document.getElementById(id);
 const phoneEl = $('phone-root');
 const canvas = $('atmosphere-canvas');
+
+function clientToWorld(clientX, clientY) {
+  const worldEl = $('nook-world');
+  const wr = worldEl ? worldEl.getBoundingClientRect() : phoneEl.getBoundingClientRect();
+  return { x: clientX - wr.left, y: clientY - wr.top };
+}
+
+function getWideMetrics() {
+  const viewRect = phoneEl.getBoundingClientRect();
+  const worldEl = $('nook-world');
+  const viewW = viewRect.width || 390;
+  const viewH = viewRect.height || 844;
+  const isWide = Boolean(worldEl?.classList.contains('wide-mode'));
+  const worldW = isWide ? viewH : viewW;
+  const maxScroll = Math.max(0, worldW - viewW);
+  return { viewW, viewH, worldW, maxScroll, isWide };
+}
+
+function updateZoneIndicators(sx, maxScroll, isWide) {
+  const nav = $('room-zone-nav');
+  const btnL = $('btn-pan-left');
+  const btnR = $('btn-pan-right');
+  const showWide = isWide && maxScroll > 4;
+  if (nav) nav.classList.toggle('hidden-zone', !showWide);
+  if (btnL) btnL.classList.toggle('at-edge', !showWide || sx <= 14);
+  if (btnR) btnR.classList.toggle('at-edge', !showWide || sx >= maxScroll - 14);
+  if (!showWide || !nav) return;
+  const frac = sx / maxScroll;
+  const activeZone = frac < 0.27 ? 'left' : frac > 0.72 ? 'right' : 'center';
+  nav.querySelectorAll('[data-pan-zone]').forEach(b => {
+    b.classList.toggle('active', b.dataset.panZone === activeZone);
+  });
+}
+
+function applyWideScroll(x) {
+  const { maxScroll, isWide } = getWideMetrics();
+  const worldEl = $('nook-world');
+  if (!worldEl) return;
+  if (!isWide || maxScroll <= 1) {
+    wideScrollX = 0;
+    worldEl.style.transform = '';
+    updateZoneIndicators(0, 0, false);
+    return;
+  }
+  wideScrollX = Math.max(0, Math.min(maxScroll, x));
+  worldEl.style.transform = `translate3d(${(-wideScrollX).toFixed(1)}px, 0, 0)`;
+  updateZoneIndicators(wideScrollX, maxScroll, true);
+}
+
+function startWideCameraLoop() {
+  if (widePanRaf) return;
+  const step = () => {
+    widePanRaf = 0;
+    const { maxScroll, isWide } = getWideMetrics();
+    if (!isWide || maxScroll <= 1) return;
+    if (wideTargetX !== null) {
+      const diff = wideTargetX - wideScrollX;
+      if (Math.abs(diff) < 0.8) {
+        applyWideScroll(wideTargetX);
+        wideTargetX = null;
+        return;
+      }
+      applyWideScroll(wideScrollX + diff * 0.16);
+      widePanRaf = requestAnimationFrame(step);
+      return;
+    }
+    if (Math.abs(wideVelocity) > 0.35) {
+      const next = wideScrollX + wideVelocity;
+      wideVelocity *= 0.91;
+      if (next <= 0 || next >= maxScroll) {
+        applyWideScroll(Math.max(0, Math.min(maxScroll, next)));
+        wideVelocity = 0;
+        return;
+      }
+      applyWideScroll(next);
+      widePanRaf = requestAnimationFrame(step);
+    }
+  };
+  widePanRaf = requestAnimationFrame(step);
+}
+
+function animateWideCameraTo(targetX, instant = false) {
+  const { maxScroll, isWide } = getWideMetrics();
+  if (!isWide || maxScroll <= 1) {
+    applyWideScroll(0);
+    return;
+  }
+  const clamped = Math.max(0, Math.min(maxScroll, targetX));
+  wideVelocity = 0;
+  if (instant) {
+    wideTargetX = null;
+    if (widePanRaf) { cancelAnimationFrame(widePanRaf); widePanRaf = 0; }
+    applyWideScroll(clamped);
+    return;
+  }
+  wideTargetX = clamped;
+  startWideCameraLoop();
+}
+
+function panToZone(zone, instant = false) {
+  const { maxScroll } = getWideMetrics();
+  const frac = zone === 'left' ? 0 : zone === 'right' ? 1 : 0.44;
+  animateWideCameraTo(frac * maxScroll, instant);
+}
+
+function panToWorldPct(pctX, instant = false) {
+  const { viewW, worldW, maxScroll, isWide } = getWideMetrics();
+  if (!isWide || maxScroll <= 1) return;
+  const targetLeft = (pctX / 100) * worldW - viewW * 0.5;
+  animateWideCameraTo(targetLeft, instant);
+}
 
 const atmosphere = new NookAtmosphere(canvas, {
   onDustCleared() {
@@ -609,9 +843,17 @@ const atmosphere = new NookAtmosphere(canvas, {
 atmosphere.start();
 
 function syncCanvasSize() {
-  const rect = phoneEl.getBoundingClientRect();
-  if (rect.width > 0 && rect.height > 0) {
-    atmosphere.resize(rect.width, rect.height);
+  const { worldW, viewH, maxScroll, isWide } = getWideMetrics();
+  if (worldW > 0 && viewH > 0) {
+    if (atmosphere.w !== worldW || atmosphere.h !== viewH) {
+      atmosphere.resize(worldW, viewH);
+    }
+    if (isWide) {
+      if (wideScrollX < 0) applyWideScroll(0.44 * maxScroll);
+      else applyWideScroll(wideScrollX);
+    } else {
+      applyWideScroll(0);
+    }
   }
 }
 window.addEventListener('resize', syncCanvasSize);
@@ -1169,23 +1411,45 @@ function renderWorkbenchCompleteModal(wb, tpl) {
   });
 }
 
+function focusCameraForDecorSlot(slotId) {
+  const slot = DECOR_SLOT_MAP[slotId];
+  if (!slot) return;
+  const stage = $('nook-stage');
+  if (stage) {
+    const lowSlots = new Set(['centerRug', 'cushion', 'catCorner', 'leftFloor']);
+    const midSlots = new Set(['benchL', 'benchR', 'shelf4L', 'shelf4R', 'doorWall', 'desk', 'sillPlant']);
+    stage.classList.toggle('decor-focus-low', lowSlots.has(slotId));
+    stage.classList.toggle('decor-focus-mid', !lowSlots.has(slotId) && midSlots.has(slotId));
+  }
+  const cx = slot.box.left + slot.box.width * 0.5;
+  panToWorldPct(cx, false);
+}
+
 function enterDecorMode(slotId = 'desk') {
   activeScreen = 'nook';
   decorMode = true;
+  stopCatWalkMotion();
+  animOverride = null;
+  catRoamSpot = 'cushion';
   selectedDecorSlot = slotId;
-  const slotObj = DECOR_SLOTS.find(s => s.id === slotId);
-  decorTab = slotObj ? slotObj.tab : 'all';
+  const slotObj = DECOR_SLOT_MAP[slotId];
+  decorTab = slotObj ? slotObj.tab : 'left';
   $('screen-nook').classList.remove('hidden');
   $('screen-bag').classList.add('hidden');
   $('screen-gacha').classList.add('hidden');
   $('screen-book').classList.add('hidden');
   sound.paperTurn();
   renderAll();
+  if (slotId) focusCameraForDecorSlot(slotId);
 }
 
 function exitDecorMode() {
   decorMode = false;
   decorNightPreview = false;
+  const stage = $('nook-stage');
+  if (stage) {
+    stage.classList.remove('decor-focus-low', 'decor-focus-mid');
+  }
   sound.paperTurn();
   renderAll();
 }
@@ -1196,16 +1460,43 @@ function commit(nextState) {
   renderAll();
 }
 
+/** 定位某个家具当前摆在哪个槽位（支持自由混搭书架/长凳/地面） */
+function findEquippedSlotForItem(eq, itemId) {
+  if (!eq) return null;
+  for (const [slotId, val] of Object.entries(eq)) {
+    if (val === itemId && DECOR_SLOT_MAP[slotId]) return slotId;
+  }
+  return null;
+}
+
+function findEquippedSlotByPredicate(eq, pred) {
+  if (!eq) return null;
+  for (const [slotId, val] of Object.entries(eq)) {
+    const item = val ? DECOR_ITEMS[val] : null;
+    if (item && DECOR_SLOT_MAP[slotId] && pred(item, slotId)) return { slotId, item };
+  }
+  return null;
+}
+
 /* =========================================================
-   RENDER: NOOK MAIN SCENE + 6 SCENES + IN-SITU DECOR + LIVE TUANZI
+   RENDER: NOOK MAIN SCENE + 2-SCREEN WIDE ROOM + 21 SLOTS + POSTCARD WALL + LIVE TUANZI
    ========================================================= */
-function renderInSituDecorLayers(activeScene) {
+function renderInSituDecorLayers(activeScene, hideCenterCushionPatch = false) {
+  const worldEl = $('nook-world');
   const plateEl = $('day1-plate-canvas');
   const plateImg = $('room-bg-day1');
   const coverImg = $('room-bg-day30');
   const layersEl = $('decor-layers');
   const slotsEl = $('decor-slots-overlay');
   const eq = state.equippedDecor || {};
+  const wallCards = state.wallPostcards || {};
+  const isWide = activeScene.layout === 'wide';
+
+  if (worldEl) {
+    worldEl.classList.toggle('wide-mode', isWide);
+    worldEl.classList.toggle('cover-mode', !isWide);
+  }
+  syncCanvasSize();
 
   if (activeScene.layout === 'cover') {
     if (coverImg.getAttribute('src') !== activeScene.bg) coverImg.setAttribute('src', activeScene.bg);
@@ -1216,7 +1507,7 @@ function renderInSituDecorLayers(activeScene) {
     return;
   }
 
-  // 同视角 768×1376 室内画板（初秋 / 仲春樱窗 / 雨巷听雨 / 盛夏萤夜 共用同一精确坐标系）
+  // 2 屏全景宽房（初秋 / 仲春樱窗 / 雨巷听雨 / 盛夏萤夜 / 初冬雪夜 5 套同坐标系！）
   if (plateImg.getAttribute('src') !== activeScene.bg) plateImg.setAttribute('src', activeScene.bg);
   if (plateEl) plateEl.style.opacity = '1';
   coverImg.style.opacity = '0';
@@ -1227,22 +1518,72 @@ function renderInSituDecorLayers(activeScene) {
     return;
   }
 
-  // 仅初秋自由装扮画板渲染 7 个原地融合羽化贴片（严格锁定原生 768×1376 百分比坐标，零贴纸漂移！）
+  // 渲染全部 21 处自由摆件与 3 框实木中国明信片展示墙（跨四季切换 100% 完整保留！）
   const patchHtml = [];
   for (const slot of DECOR_SLOTS) {
     if (slot.id === 'outfit') continue;
+    const b = slot.box;
+
+    // 1. 右侧暖米灰展示墙：实木明信片相框
+    if (slot.category === 'postcardFrame') {
+      const cardId = wallCards[slot.id];
+      const tpl = cardId ? POSTCARD_POOL[cardId] : null;
+      if (!tpl) continue;
+      const tilt = slot.tilt || 0;
+      const cityLabel = tpl.city || tpl.title.slice(0, 4);
+      patchHtml.push(`
+        <div class="wall-postcard-frame" data-wall-card="${tpl.id}" data-wall-slot="${slot.id}"
+          style="left:${b.left}%; top:${b.top}%; width:${b.width}%; height:${b.height}%; z-index:${slot.z || 3}; transform:rotate(${tilt}deg);"
+          title="点击欣赏《${tpl.fullTitle || tpl.title}》">
+          <div class="wpf-mat">
+            <img src="${resolvePostcardThumbUrl(tpl)}" alt="${tpl.title}" />
+          </div>
+          <span class="wpf-plate">${cityLabel}</span>
+        </div>
+      `);
+      continue;
+    }
+
+    // 2. 透明独立手绘家具与摆件
     const itemId = eq[slot.id];
     const item = itemId ? DECOR_ITEMS[itemId] : null;
-    if (!item?.patch || !item?.rect) continue;
+    if (!item?.patch) continue;
+    // 当团子正坐在经典绿花坐垫上用坐垫一体姿态时，隐藏底层绿花贴片避免双层重叠；团子起身溜达或换南瓜/云朵垫时立刻显现！
+    if (slot.id === 'cushion' && hideCenterCushionPatch && itemId === 'cushion-floral') continue;
+
+    const topPct = b.top + (item.yOffset || 0);
+    const anchorCls = slot.anchor === 'top' ? 'anchor-top' : slot.anchor === 'center' ? 'anchor-center' : 'anchor-bottom';
+    const extraCls = [
+      slot.category === 'rug' ? 'is-rug' : '',
+      slot.category === 'cushion' ? 'is-cushion' : '',
+      item.isApang ? 'is-apang-cat' : '',
+    ].filter(Boolean).join(' ');
     patchHtml.push(
-      `<img class="decor-patch" src="${item.patch}" alt="${item.name}" style="left:${item.rect.left}%; top:${item.rect.top}%; width:${item.rect.width}%; height:${item.rect.height}%;" />`
+      `<img class="decor-patch ${anchorCls} ${extraCls}" src="${item.patch}" alt="${item.name}" style="left:${b.left}%; top:${topPct}%; width:${b.width}%; height:${b.height}%; z-index:${slot.z || 4};" />`
     );
   }
   layersEl.innerHTML = patchHtml.join('');
 
-  // 仅装扮模式（切到摆件页签时）显示「一格一位」轻盈虚线框
+  // 非装扮模式下，轻点挂在墙上的明信片相框可以近距离欣赏城市故事！
+  if (!decorMode) {
+    layersEl.querySelectorAll('[data-wall-card]').forEach(el => {
+      el.addEventListener('click', (e) => {
+        if (Date.now() - lastWideDragAt < 220) return;
+        e.stopPropagation();
+        const cid = el.dataset.wallCard;
+        const tpl = POSTCARD_POOL[cid];
+        if (!tpl) return;
+        sound.paperTurn();
+        const pt = clientToWorld(e.clientX, e.clientY);
+        atmosphere.spawnBurst(pt.x, pt.y, 'reunion');
+        showCatRibbon(`展示墙上的《${tpl.fullTitle || tpl.title}》：“${(tpl.line || '').slice(0, 34)}…”`, 4200);
+      });
+    });
+  }
+
+  // 仅装扮模式（非场景/穿搭页签）显示各位置虚线框（支持直接点房间里的任意槽位切换）
   if (decorMode && decorTab !== 'scene' && decorTab !== 'outfit') {
-    slotsEl.innerHTML = DECOR_SLOTS.map(slot => {
+    slotsEl.innerHTML = DECOR_SLOTS.filter(s => s.id !== 'outfit').map(slot => {
       const isSel = selectedDecorSlot === slot.id;
       const b = slot.box;
       return `
@@ -1255,11 +1596,13 @@ function renderInSituDecorLayers(activeScene) {
     }).join('');
     slotsEl.querySelectorAll('[data-select-slot]').forEach(btn => {
       btn.addEventListener('click', (e) => {
+        if (Date.now() - lastWideDragAt < 220) return;
         e.stopPropagation();
         selectedDecorSlot = btn.dataset.selectSlot;
-        const slotObj = DECOR_SLOTS.find(s => s.id === selectedDecorSlot);
+        const slotObj = DECOR_SLOT_MAP[selectedDecorSlot];
         if (slotObj) decorTab = slotObj.tab;
         sound.paperTurn();
+        focusCameraForDecorSlot(selectedDecorSlot);
         renderNook();
         renderDecorDrawer();
       });
@@ -1269,40 +1612,117 @@ function renderInSituDecorLayers(activeScene) {
   }
 }
 
+function positionDynamicHotspots(activeScene, eq) {
+  const windEl = $('hotspot-windchime');
+  const musicEl = $('hotspot-musicbox');
+  const apangEl = $('hotspot-apang');
+  const isWide = activeScene.layout === 'wide';
+
+  if (windEl) {
+    if (isWide && eq.window === 'win-windchime') {
+      const b = DECOR_SLOT_MAP.window.box;
+      windEl.style.display = 'block';
+      windEl.style.left = `${b.left}%`;
+      windEl.style.top = `${b.top}%`;
+      windEl.style.width = `${b.width}%`;
+      windEl.style.height = `${b.height}%`;
+    } else if (activeScene.id === 'sunset-veranda') {
+      windEl.style.display = 'block';
+      windEl.style.left = '66%';
+      windEl.style.top = '15%';
+      windEl.style.width = '18%';
+      windEl.style.height = '18%';
+    } else {
+      windEl.style.display = 'none';
+    }
+  }
+
+  if (musicEl) {
+    const foundMusic = isWide ? findEquippedSlotByPredicate(eq, it => it.interactive === 'musicbox') : null;
+    if (foundMusic) {
+      const b = DECOR_SLOT_MAP[foundMusic.slotId].box;
+      musicEl.style.display = 'block';
+      musicEl.style.left = `${b.left}%`;
+      musicEl.style.top = `${b.top}%`;
+      musicEl.style.width = `${b.width}%`;
+      musicEl.style.height = `${b.height}%`;
+    } else {
+      musicEl.style.display = 'none';
+    }
+  }
+
+  if (apangEl) {
+    const foundApang = isWide ? findEquippedSlotByPredicate(eq, it => it.isApang) : null;
+    if (foundApang) {
+      const b = DECOR_SLOT_MAP[foundApang.slotId].box;
+      apangEl.style.display = 'block';
+      apangEl.style.left = `${b.left}%`;
+      apangEl.style.top = `${b.top + b.height * 0.48}%`;
+      apangEl.style.right = 'auto';
+      apangEl.style.bottom = 'auto';
+      apangEl.style.width = `${b.width}%`;
+      apangEl.style.height = `${b.height * 0.52}%`;
+    } else {
+      apangEl.style.display = 'none';
+    }
+  }
+}
+
 function renderNook() {
   const view = getDerivedView(state);
   const eq = state.equippedDecor || {};
-  // 在装扮抽屉编辑家具摆件时，自动展示「初秋午后」可摆件底图；在「场景 / 穿搭」页签下则实时预览当前选定场景！
-  const activeScene = (decorMode && decorTab !== 'scene' && decorTab !== 'outfit')
+  // 所有 5 套四季宽屋都直接支持原地自由装扮！仅从落日木廊进入家具编辑页签时切到初秋宽屋预览
+  const activeScene = (decorMode && decorTab !== 'scene' && decorTab !== 'outfit' && !view.activeScene.supportsDecor)
     ? ROOM_SCENE_MAP['autumn-day']
     : view.activeScene;
+  const isWide = activeScene.layout === 'wide';
   const isSnowRoom = activeScene.id === 'winter-snow';
+  const isNightRoom = Boolean(activeScene.isNightRoom);
 
-  // 1. 装扮模式时上移整个实景舞台，露出全部木架、左桌台灯与团子
+  // 1. 装扮模式时切换舞台纵移与抽屉可见性
   $('screen-nook').classList.toggle('is-veranda', activeScene.id === 'sunset-veranda');
   $('nook-stage').classList.toggle('decor-mode', decorMode);
+  if (!decorMode) {
+    $('nook-stage').classList.remove('decor-focus-low', 'decor-focus-mid');
+  }
   $('nook-hud-layer').classList.toggle('hidden', decorMode);
   $('decor-ui-layer').classList.toggle('hidden', !decorMode);
-  const canNightPreview = activeScene.supportsDecor;
+  const canNightPreview = activeScene.supportsDecor && !isNightRoom;
   $('btn-decor-night').style.display = canNightPreview ? 'inline-flex' : 'none';
   $('night-preview-veil').classList.toggle('active', decorMode && canNightPreview && decorNightPreview);
-  $('decor-night-label').textContent = decorNightPreview ? '切回初秋午后' : '试看雪夜灯效';
+  $('decor-night-label').textContent = decorNightPreview ? '切回日间光线' : '试看雪夜灯效';
 
-  renderInSituDecorLayers(activeScene);
+  // 先判定团子是否在经典绿花坐垫上使用一体坐垫姿态
+  const outfit = DECOR_ITEMS[eq.outfit] || DECOR_ITEMS['outfit-default'];
+  const inWalkCutscene = animOverride === 'departing' || animOverride === 'wave' || animOverride === 'returning' || animOverride === 'roam-right' || animOverride === 'roam-left';
+  const usesCustomCushion = isWide && Boolean(eq.cushion && eq.cushion !== 'cushion-floral');
+  const isRoamingAwayFromCushion = isWide && !decorMode && !inWalkCutscene && state.status === 'home' && !state.pack?.food && !view.hasPendingReunion && catRoamSpot !== 'cushion';
+  const usesFloorPoseOnCustomCushion = usesCustomCushion && !decorMode && !inWalkCutscene && state.status === 'home' && !state.pack?.food && !view.hasPendingReunion && outfit.id === 'outfit-default' && (!animOverride || animOverride.startsWith('floor-'));
+  const hideCenterCushionPatch = isWide && !inWalkCutscene && !isRoamingAwayFromCushion && !usesCustomCushion && (state.status === 'home' || state.status === 'away');
 
-  // 2. 更新窗外粒子气候 & 屋内动态台灯/廊灯/水母光晕 & 微尘
+  renderInSituDecorLayers(activeScene, hideCenterCushionPatch);
+  positionDynamicHotspots(activeScene, eq);
+
+  // 2. 更新窗外粒子气候 & 屋内动态台灯/水母光晕（自动追踪水母瓶被摆在哪个书架格！）
   const deskItem = eq.desk ? DECOR_ITEMS[eq.desk] : null;
   const effectiveLampGlow = activeScene.supportsDecor ? (deskItem?.lampGlow || null) : activeScene.lampGlow;
-  const effectiveJellyGlow = activeScene.supportsDecor ? (eq.shelf1L === 's1l-jellyfish') : activeScene.hasJellyGlow;
+  const jellySlotId = activeScene.supportsDecor ? findEquippedSlotForItem(eq, 's1l-jellyfish') : null;
+  const effectiveJellyGlow = activeScene.supportsDecor ? Boolean(jellySlotId) : activeScene.hasJellyGlow;
+  const jellyBox = jellySlotId ? DECOR_SLOT_MAP[jellySlotId]?.box : null;
+  const jellyPos = jellyBox
+    ? { x: (jellyBox.left + jellyBox.width * 0.5) / 100, y: (jellyBox.top + jellyBox.height * 0.55) / 100 }
+    : null;
   const effectiveWeather = (decorMode && canNightPreview && decorNightPreview) ? 'snow' : view.weather;
 
   atmosphere.setScene({
     weather: effectiveWeather,
     isEvolved: isSnowRoom,
+    isNightRoom,
     windowMode: activeScene.windowMode,
     dustLevel: decorMode ? 0 : state.dustLevel,
     lampGlow: effectiveLampGlow,
     hasJellyGlow: effectiveJellyGlow,
+    jellyPos,
     nightPreview: decorMode && canNightPreview && decorNightPreview,
   });
   canvas.classList.toggle('interactive-dust', !decorMode && state.dustLevel > 0);
@@ -1327,7 +1747,8 @@ function renderNook() {
   $('gacha-ticket-num').textContent = String(tickets);
 
   // 4. 窗台晒好的香酥小鱼干零食（含看视频双倍）+ 投喂按钮 + 旅途中咕咕加急飞鸽
-  if (view.sillPortions > 0 && !view.hasPendingReunion) {
+  const onboardingCue = (decorMode || inWalkCutscene) ? null : getOnboardingCue(state);
+  if (view.sillPortions > 0 && !view.hasPendingReunion && onboardingCue?.target !== 'sill') {
     $('sill-drop-group').style.display = 'flex';
     $('sill-gain').textContent = `小鱼干 +${view.sillPortions}`;
     const sillAdRem = getAdRemaining(state, 'sillDouble');
@@ -1339,7 +1760,7 @@ function renderNook() {
   const fishCount = state.inventory.fish || 0;
   const wandBtn = $('btn-play-wand');
   if (wandBtn) {
-    if (state.status === 'home' && !view.hasPendingReunion) {
+    if (!inWalkCutscene && state.status === 'home' && !view.hasPendingReunion) {
       wandBtn.style.display = 'flex';
       const todayKey = new Date((state.now || Date.now()) + 8 * HOUR).toISOString().slice(0, 10);
       const playedToday = state.playStats?.dayKey === todayKey ? (state.playStats.count || 0) : 0;
@@ -1348,14 +1769,12 @@ function renderNook() {
       wandBtn.style.display = 'none';
     }
   }
-  if (state.status === 'home' && !view.hasPendingReunion && fishCount > 0) {
+  if (!inWalkCutscene && state.status === 'home' && !view.hasPendingReunion && fishCount > 0) {
     $('btn-feed-snack').style.display = 'flex';
     $('snack-count').textContent = `喂小鱼干 (${fishCount})`;
   } else {
     $('btn-feed-snack').style.display = 'none';
   }
-  // 团子在旅途中时，显示实时旅途倒计时牌 + 咕咕加急飞鸽传书（出门/挥爪告别过场期间先让出舞台，演完再优雅浮现！）
-  const inWalkCutscene = animOverride === 'departing' || animOverride === 'wave' || animOverride === 'returning';
   const rushRem = getAdRemaining(state, 'tripRush');
   const showRush = !inWalkCutscene && state.status === 'away' && Boolean(state.trip) && !view.hasPendingReunion && rushRem > 0;
   if (showRush) {
@@ -1371,12 +1790,12 @@ function renderNook() {
   $('btn-bundle-seal').style.display = showBundle ? 'flex' : 'none';
   $('bundle-count').textContent = String(Math.max(view.unreadTotal, view.hasPendingReunion ? 5 : 0));
 
-  // 6. 团子多帧活态姿态与整猫无缝穿搭（留守绿花坐垫永不消失，走路/挥爪/踩奶/洗脸/嚼鱼干/扑羽毛全多帧活起来！）
+  // 6. 团子多帧活态姿态 + 全屋自由漫步定位 + 自定义坐垫无痕融合
   const actor = $('tuanzi-actor');
   const cushionUnderlay = $('tuanzi-cushion-underlay');
+  const cushionUnderlayImg = $('tuanzi-cushion-underlay-img');
   const zzz = $('zzz-layer');
   const wandFx = $('wand-teaser-fx');
-  const outfit = DECOR_ITEMS[eq.outfit] || DECOR_ITEMS['outfit-default'];
   const wasWalking = actor.classList.contains('is-walking');
   actor.className = 'tuanzi-actor';
   if (activeScene.actorClass) actor.classList.add(activeScene.actorClass);
@@ -1386,43 +1805,59 @@ function renderNook() {
   if (cushionUnderlay) {
     cushionUnderlay.className = 'tuanzi-cushion-underlay';
     if (activeScene.actorClass) cushionUnderlay.classList.add(activeScene.actorClass);
+    if (cushionUnderlayImg) {
+      const cushionItem = eq.cushion ? DECOR_ITEMS[eq.cushion] : null;
+      const targetCushionSrc = isWide
+        ? (cushionItem?.patch || './assets/decor/cushion-floral.webp')
+        : './assets/cat/tuanzi-note.webp';
+      if (cushionUnderlayImg.getAttribute('src') !== targetCushionSrc) {
+        cushionUnderlayImg.setAttribute('src', targetCushionSrc);
+      }
+    }
   }
 
   let resolvedPose = 'nap';
   let resolvedSrc = outfit.napSprite || './assets/cat/tuanzi-nap.webp';
   let showCushionUnderlay = false;
   let isWalkingPose = false;
+  let customLeftPct = null;
+  let customBottomPx = null;
 
   if (decorMode) {
     resolvedSrc = outfit.waitSprite || './assets/cat/tuanzi-wait.webp';
     actor.classList.add('pose-wait');
     zzz.classList.remove('show');
     resolvedPose = 'wait';
-  } else if (animOverride === 'departing') {
+  } else if (animOverride === 'departing' || animOverride === 'roam-right') {
     resolvedSrc = './assets/cat/tuanzi-walk-out-1.webp';
     actor.classList.add('pose-departing', 'is-walking');
     zzz.classList.remove('show');
-    resolvedPose = 'departing';
-    showCushionUnderlay = true;
+    resolvedPose = animOverride;
+    showCushionUnderlay = !isWide;
     isWalkingPose = true;
   } else if (animOverride === 'wave') {
     resolvedSrc = './assets/cat/tuanzi-wave.webp';
     actor.classList.add('pose-wave');
     zzz.classList.remove('show');
     resolvedPose = 'wave';
-    showCushionUnderlay = true;
-  } else if (animOverride === 'returning') {
+    showCushionUnderlay = !isWide;
+  } else if (animOverride === 'returning' || animOverride === 'roam-left') {
     resolvedSrc = './assets/cat/tuanzi-walk-in-1.webp';
     actor.classList.add('pose-returning', 'is-walking');
     zzz.classList.remove('show');
-    resolvedPose = 'returning';
-    showCushionUnderlay = true;
+    resolvedPose = animOverride;
+    showCushionUnderlay = !isWide;
     isWalkingPose = true;
   } else if (animOverride && CAT_POSE_SPRITES[animOverride]) {
     resolvedSrc = CAT_POSE_SPRITES[animOverride];
     actor.classList.add(`pose-${animOverride}`);
     zzz.classList.remove('show');
     resolvedPose = animOverride;
+    if (animOverride.startsWith('floor-') && isWide) {
+      const sp = WIDE_ROAM_SPOTS[catRoamSpot] || WIDE_ROAM_SPOTS.cushion;
+      customLeftPct = sp.left;
+      customBottomPx = catRoamSpot === 'cushion' ? 160 : sp.bottom;
+    }
   } else if (state.status === 'away') {
     resolvedSrc = './assets/cat/tuanzi-note.webp';
     actor.classList.add('pose-note');
@@ -1439,10 +1874,38 @@ function renderNook() {
     actor.classList.add('pose-wait');
     zzz.classList.remove('show');
     resolvedPose = 'wait';
+  } else if (isRoamingAwayFromCushion) {
+    const sp = WIDE_ROAM_SPOTS[catRoamSpot] || WIDE_ROAM_SPOTS.window;
+    const fp = (autoIdlePose && autoIdlePose.startsWith('floor-')) ? autoIdlePose : 'floor-peek';
+    resolvedPose = fp;
+    resolvedSrc = CAT_POSE_SPRITES[fp] || CAT_POSE_SPRITES['floor-sit'];
+    actor.classList.add(`pose-${fp}`);
+    customLeftPct = sp.left;
+    customBottomPx = sp.bottom;
+    zzz.classList.toggle('show', fp === 'floor-nap');
+  } else if (usesFloorPoseOnCustomCushion) {
+    // 玩家换了焦糖南瓜垫或绵绵云朵窝时，团子用无坐垫纯猫姿态直接窝在自定义新坐垫里！
+    const baseIdle = autoIdlePose || getHomeIdlePose(state, getLiveNow());
+    const mapFloor = {
+      nap: 'floor-nap',
+      loaf: 'floor-nap',
+      yawn: 'floor-nap',
+      groom: 'floor-groom',
+      curious: 'floor-sit',
+      stretch: 'floor-peek',
+      knead: 'floor-sit',
+    };
+    const fp = baseIdle.startsWith('floor-') ? baseIdle : (mapFloor[baseIdle] || 'floor-nap');
+    resolvedPose = fp;
+    resolvedSrc = CAT_POSE_SPRITES[fp];
+    actor.classList.add(`pose-${fp}`);
+    customLeftPct = WIDE_ROAM_SPOTS.cushion.left;
+    customBottomPx = 158;
+    zzz.classList.toggle('show', fp === 'floor-nap');
   } else {
     const idlePose = outfit.id !== 'outfit-default'
       ? (autoIdlePose === 'wait' ? 'wait' : 'nap')
-      : (autoIdlePose || getHomeIdlePose(state, getLiveNow()));
+      : ((autoIdlePose && !autoIdlePose.startsWith('floor-')) ? autoIdlePose : getHomeIdlePose(state, getLiveNow()));
     resolvedPose = idlePose;
     if (idlePose === 'wait') {
       resolvedSrc = outfit.waitSprite || './assets/cat/tuanzi-wait.webp';
@@ -1459,11 +1922,24 @@ function renderNook() {
     }
   }
 
-  if (!isWalkingPose && wasWalking && resolvedPose !== 'wave') {
-    actor.style.left = '';
-    actor.style.bottom = '';
-    actor.style.transform = '';
-    actor.style.opacity = '';
+  if (!isWalkingPose && resolvedPose !== 'wave') {
+    if (customLeftPct !== null) {
+      actor.style.left = `${customLeftPct}%`;
+      actor.style.bottom = `${customBottomPx}px`;
+      actor.style.transform = '';
+      actor.style.opacity = '';
+    } else if (wasWalking || actor.style.left) {
+      actor.style.left = '';
+      actor.style.bottom = '';
+      actor.style.transform = '';
+      actor.style.opacity = '';
+    }
+  }
+  if (zzz) {
+    const zLeft = customLeftPct !== null ? customLeftPct - 1.5 : (isWide ? 45.2 : 56);
+    const zBot = customBottomPx !== null ? customBottomPx + 116 : (isWide ? 268 : 300);
+    zzz.style.left = `${zLeft}%`;
+    zzz.style.bottom = `${zBot}px`;
   }
   if (cushionUnderlay) {
     cushionUnderlay.classList.toggle('show', showCushionUnderlay);
@@ -1483,6 +1959,8 @@ function renderNook() {
     $('rug-whisper').style.display = 'block';
     if (resolvedPose === 'departing') {
       $('rug-whisper').textContent = '团子背着小布包迈着轻快的小碎步往木门走去……';
+    } else if (resolvedPose === 'roam-right' || resolvedPose === 'roam-left') {
+      $('rug-whisper').textContent = '团子迈着小碎步在宽敞的小窝里悠闲散步……';
     } else if (resolvedPose === 'wave') {
       $('rug-whisper').textContent = '团子在木门边回头挥了挥毛茸茸的小爪子，约定路上寄信给你。';
     } else if (resolvedPose === 'returning') {
@@ -1490,10 +1968,24 @@ function renderNook() {
     } else if (state.status === 'away') {
       const foodName = ITEMS[state.trip?.food]?.name || '行囊';
       $('rug-whisper').textContent = `团子背着「${foodName}」出门旅行了，坐垫上留了一张爪印纸条。`;
+    } else if (resolvedPose === 'floor-peek') {
+      $('rug-whisper').textContent = catRoamSpot === 'window'
+        ? '团子扒在阳光窗边踮起小脚，正好奇地望着窗外风景呢！'
+        : '团子立在展示墙前面，歪头欣赏你挂上墙的中国明信片。';
+    } else if (resolvedPose === 'floor-nap') {
+      $('rug-whisper').textContent = catRoamSpot === 'window'
+        ? '团子在窗边暖融融的阳光格里团成一只毛绒球睡着了。'
+        : '团子舒舒服服地蜷在新软坐垫里打起轻柔小呼噜。';
+    } else if (resolvedPose === 'floor-groom') {
+      $('rug-whisper').textContent = '团子正坐在木地板上舔舔小白爪认真理毛，软乎乎的。';
+    } else if (resolvedPose === 'floor-sit') {
+      $('rug-whisper').textContent = catRoamSpot === 'wall'
+        ? '团子乖巧地蹲在明信片墙与猫爬架旁，亮晶晶地看着你。'
+        : '团子乖乖坐在新软垫上抬头看你，左右滑一滑可以逛遍整间小窝。';
     } else if (resolvedPose === 'belly') {
       $('rug-whisper').textContent = '团子开心得翻出软肚皮，四只小肉垫在空中一晃一晃。';
     } else if (resolvedPose === 'knead') {
-      $('rug-whisper').textContent = '团子眯着眼在绿花坐垫上左踩右踩，正认真给你踩奶呢。';
+      $('rug-whisper').textContent = '团子眯着眼在软坐垫上左踩右踩，正认真给你踩奶呢。';
     } else if (resolvedPose === 'curious') {
       $('rug-whisper').textContent = '团子歪着小脑袋瞪大绿眼睛看你，悄悄眨了眨眼。';
     } else if (resolvedPose === 'yawn') {
@@ -1509,7 +2001,7 @@ function renderNook() {
     } else if (resolvedPose === 'grumpy') {
       $('rug-whisper').textContent = '团子把耳朵压成飞机耳回头瞪你，尾巴气鼓鼓地蓬起来。';
     } else if (resolvedPose === 'groom') {
-      $('rug-whisper').textContent = '团子正坐在绿花坐垫上舔舔爪子又洗洗脸，毛茸茸的好软。';
+      $('rug-whisper').textContent = '团子正坐在软坐垫上舔舔爪子又洗洗脸，毛茸茸的好软。';
     } else if (resolvedPose === 'stretch') {
       $('rug-whisper').textContent = '团子伸了个大懒腰舒展筋骨，正等你摸摸它或陪它玩。';
     } else if (state.pack.food) {
@@ -1517,7 +2009,7 @@ function renderNook() {
     } else if (!activeScene.supportsDecor) {
       $('rug-whisper').textContent = activeScene.whisper;
     } else if (deskItem) {
-      $('rug-whisper').textContent = `${deskItem.name}亮着暖光，团子在绿花垫子上安稳打盹。`;
+      $('rug-whisper').textContent = `${deskItem.name}亮着暖光，左右滑一滑可以逛遍窗边、客厅与明信片墙。`;
     } else if (outfit.id === 'outfit-postman') {
       $('rug-whisper').textContent = '团子戴着云邮局小圆帽，在午后阳光里打起了呼噜。';
     } else if (outfit.id === 'outfit-redscarf') {
@@ -1547,10 +2039,10 @@ function renderNook() {
     }
   }
 
-  // 新手前 3 分钟非阻塞轻气泡引导
+  // 新手前 3 分钟非阻塞轻气泡引导（走路告别过场期间先礼貌隐藏）
   const obEl = $('onboarding-bubble');
   if (obEl) {
-    const cue = decorMode ? null : getOnboardingCue(state);
+    const cue = (decorMode || inWalkCutscene) ? null : getOnboardingCue(state);
     if (cue) {
       obEl.style.display = 'flex';
       obEl.classList.toggle('at-top', state.status === 'away');
@@ -1565,14 +2057,16 @@ function renderNook() {
 }
 
 /* =========================================================
-   RENDER: LIVE IN-SITU DECORATION DRAWER (实景布置小窝抽屉)
+   RENDER: LIVE 2-SCREEN WIDE DECORATION DRAWER (21位自由装扮 + 明信片上墙)
    ========================================================= */
 function spawnSlotSparkles(slotId) {
-  const slot = DECOR_SLOTS.find(s => s.id === slotId);
+  const slot = DECOR_SLOT_MAP[slotId];
   if (!slot) return;
-  const cx = -3 + ((slot.box.left + slot.box.width * 0.5) / 100) * 471;
-  const cy = ((slot.box.top + slot.box.height * 0.5) / 100) * 844;
-  atmosphere.spawnBurst(Math.max(24, Math.min(366, cx)), Math.max(80, Math.min(720, cy)), 'reunion');
+  const worldEl = $('nook-world');
+  const wr = worldEl ? worldEl.getBoundingClientRect() : { width: 844, height: 844 };
+  const cx = ((slot.box.left + slot.box.width * 0.5) / 100) * (wr.width || 844);
+  const cy = ((slot.box.top + slot.box.height * 0.5) / 100) * (wr.height || 844);
+  atmosphere.spawnBurst(cx, cy, 'reunion');
 }
 
 function renderDecorDrawer() {
@@ -1584,12 +2078,12 @@ function renderDecorDrawer() {
   const view = getDerivedView(state);
   const gridEl = $('decor-grid');
 
-  // 专属「场景」图鉴页签：6 套手绘实景小窝一键切换！
+  // 1. 专属「场景」图鉴页签：5 套 2 屏全景四季（保留全套摆件！）+ 1 套落日木廊
   if (decorTab === 'scene') {
     const isAuto = !state.sceneOverride;
     $('decor-slot-hint').innerHTML = `
-      <span>当前实景：<b>${view.activeScene.name}</b>${isAuto ? '（随节气自动）' : ''}</span>
-      ${isAuto ? '<span>点卡片随时切换</span>' : '<button class="craft-btn scene-auto-link" id="btn-scene-auto">恢复随节气自动</button>'}
+      <span>当前实景：<b>${view.activeScene.name}</b>（切四季保留全套摆件）</span>
+      ${isAuto ? '' : '<button class="craft-btn scene-auto-link" id="btn-scene-auto">随节气自动</button>'}
     `;
     gridEl.innerHTML = ROOM_SCENES.map(sc => {
       const isCur = view.activeSceneId === sc.id;
@@ -1617,48 +2111,135 @@ function renderDecorDrawer() {
         let next = setSceneOverride(state, sid);
         next.weatherOverride = null;
         commit(next);
-        atmosphere.spawnBurst(195, 360, 'chime');
+        const { worldW, viewH } = getWideMetrics();
+        atmosphere.spawnBurst(worldW * 0.48, viewH * 0.42, 'chime');
         showToast(`已切换至「${sc.fullTitle}」`);
       });
     });
     return;
   }
 
+  const slotObj = selectedDecorSlot ? DECOR_SLOT_MAP[selectedDecorSlot] : null;
+
+  // 2. 专属「明信片展示墙」画框装裱选择器（wallFrame1..3：任选已显影的中国明信片装框上墙！）
+  if (slotObj && slotObj.category === 'postcardFrame') {
+    const wallCards = state.wallPostcards || {};
+    const curCardId = wallCards[slotObj.id] || null;
+    const developedList = [];
+    const seen = new Set();
+    for (const c of state.postcards || []) {
+      if (c.developed && POSTCARD_POOL[c.templateId] && !seen.has(c.templateId)) {
+        seen.add(c.templateId);
+        developedList.push(POSTCARD_POOL[c.templateId]);
+      }
+    }
+    const undevelopedHint = (state.postcards || [])
+      .filter(c => !c.developed && POSTCARD_POOL[c.templateId] && !seen.has(c.templateId))
+      .slice(0, 3)
+      .map(c => POSTCARD_POOL[c.templateId]);
+
+    $('decor-slot-hint').innerHTML = `<span>当前选中：<b>${slotObj.label}</b></span><span>已显影 ${developedList.length} 张可上墙</span>`;
+    const cards = developedList.map(tpl => {
+      const isHere = curCardId === tpl.id;
+      const inOther = !isHere && WALL_FRAME_SLOT_IDS.some(fid => wallCards[fid] === tpl.id);
+      return `
+        <button class="craft-btn decor-card postcard-card ${isHere ? 'equipped' : ''}" data-wall-pick="${tpl.id}">
+          <img class="thumb" src="${resolvePostcardThumbUrl(tpl)}" alt="${tpl.title}" />
+          <div class="d-name">${tpl.city ? `${tpl.city}·${tpl.title.slice(0, 4)}` : tpl.title}</div>
+          <div class="d-state ${isHere ? 'on' : 'ready'}">${isHere ? '已挂此框' : inOther ? '移到此框' : '挂上展示墙'}</div>
+        </button>
+      `;
+    });
+    for (const tpl of undevelopedHint) {
+      cards.push(`
+        <button class="craft-btn decor-card postcard-card locked" data-wall-locked="${tpl.id}">
+          <img class="thumb" src="${resolvePostcardThumbUrl(tpl)}" alt="${tpl.title}" />
+          <div class="d-name">${tpl.city ? `${tpl.city}·${tpl.title.slice(0, 4)}` : tpl.title}</div>
+          <div class="d-state gacha">待显影解锁</div>
+        </button>
+      `);
+    }
+    cards.push(`
+      <button class="craft-btn decor-card ${!curCardId ? 'equipped' : ''}" data-wall-clear="${slotObj.id}">
+        <div class="empty-icon-ring">×</div>
+        <div class="d-name">暂空画框</div>
+        <div class="d-state empty">${!curCardId ? '已留白' : '取下明信片'}</div>
+      </button>
+    `);
+    gridEl.innerHTML = cards.join('');
+    $('decor-progress').textContent = `展示墙已挂 ${WALL_FRAME_SLOT_IDS.filter(f => wallCards[f]).length} / 3 框 · 拼完 24 片即可上墙`;
+
+    gridEl.querySelectorAll('[data-wall-pick]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const cid = btn.dataset.wallPick;
+        const res = equipWallPostcard(state, slotObj.id, cid);
+        if (res.ok) {
+          sound.decorSnap();
+          spawnSlotSparkles(slotObj.id);
+          commit(res.state);
+          showToast(`已将《${res.card.fullTitle || res.card.title}》装框挂上展示墙`);
+        }
+      });
+    });
+    gridEl.querySelectorAll('[data-wall-locked]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const tpl = POSTCARD_POOL[btn.dataset.wallLocked];
+        showToast(`去信箱拼完 24 片显影《${tpl?.fullTitle || '这张明信片'}》，就能挂上展示墙啦`);
+      });
+    });
+    gridEl.querySelectorAll('[data-wall-clear]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const res = equipWallPostcard(state, slotObj.id, null);
+        if (res.ok) {
+          sound.paperTurn();
+          commit(res.state);
+          showToast('已取下该画框明信片');
+        }
+      });
+    });
+    return;
+  }
+
+  // 3. 常规家具 / 书架自由混搭 / 地毯坐垫 / 猫家具 / 团子穿搭
   const eq = state.equippedDecor || {};
   const owned = state.ownedDecor || [];
   const allItems = Object.values(DECOR_ITEMS);
 
-  // 若选中了具体槽位且与当前切签一致，则突出该槽位并展示该槽位的「暂空此位」按钮
-  const slotObj = selectedDecorSlot ? DECOR_SLOTS.find(s => s.id === selectedDecorSlot) : null;
+  let targetSlotId = slotObj && slotObj.tab === decorTab ? slotObj.id : null;
   let list;
-  if (decorTab === 'all') {
-    list = allItems;
-    $('decor-slot-hint').innerHTML = `<span>全部原地融合摆件与穿搭</span><span>点屋里虚线框可按位筛选</span>`;
-  } else if (slotObj && slotObj.tab === decorTab) {
-    list = allItems.filter(it => it.slot === slotObj.id);
-    $('decor-slot-hint').innerHTML = `<span>当前选中：<b>${slotObj.label}</b></span><span>点下方卡片立刻替换</span>`;
+  if (targetSlotId) {
+    list = allItems.filter(it => isDecorAllowedInSlot(targetSlotId, it.id));
+    $('decor-slot-hint').innerHTML = `<span>当前选中：<b>${slotObj.label}</b></span><span>点房间虚线框或下方换上</span>`;
   } else {
-    const matchingSlots = DECOR_SLOTS.filter(s => s.tab === decorTab).map(s => s.id);
-    list = allItems.filter(it => matchingSlots.includes(it.slot));
-    const names = DECOR_SLOTS.filter(s => s.tab === decorTab).map(s => s.short).join(' / ');
-    $('decor-slot-hint').innerHTML = `<span>范围：${names}</span><span>点击即原地融合换上</span>`;
+    const matchingSlots = DECOR_SLOTS.filter(s => s.tab === decorTab && s.category !== 'postcardFrame').map(s => s.id);
+    list = allItems.filter(it => matchingSlots.some(sid => isDecorAllowedInSlot(sid, it.id)));
+    const names = DECOR_SLOTS.filter(s => s.tab === decorTab).map(s => s.short).slice(0, 4).join(' / ');
+    $('decor-slot-hint').innerHTML = `<span>范围：${names}</span><span>点上方虚线框可精准指定槽位</span>`;
   }
 
-  // 把已拥有且已摆放的排在前面，未获得的放后面方便浏览收集目标
   list = [...list].sort((a, b) => {
-    const ea = eq[a.slot] === a.id ? 2 : owned.includes(a.id) ? 1 : 0;
-    const eb = eq[b.slot] === b.id ? 2 : owned.includes(b.id) ? 1 : 0;
-    return eb - ea;
+    const sa = targetSlotId ? (eq[targetSlotId] === a.id ? 2 : owned.includes(a.id) ? 1 : 0) : (findEquippedSlotForItem(eq, a.id) ? 2 : owned.includes(a.id) ? 1 : 0);
+    const sb = targetSlotId ? (eq[targetSlotId] === b.id ? 2 : owned.includes(b.id) ? 1 : 0) : (findEquippedSlotForItem(eq, b.id) ? 2 : owned.includes(b.id) ? 1 : 0);
+    return sb - sa;
   });
 
   const cards = list.map(item => {
     const isOwned = owned.includes(item.id);
-    const isEquipped = eq[item.slot] === item.id;
-    const stateCls = isEquipped ? 'on' : isOwned ? 'ready' : 'gacha';
-    const stateText = isEquipped ? '已摆放' : isOwned ? '点击换上' : item.source.replace('摇奖·暖金珍品', '摇奖·金珠');
+    const placedSlot = findEquippedSlotForItem(eq, item.id);
+    const isHere = targetSlotId ? eq[targetSlotId] === item.id : Boolean(placedSlot);
+    const isElsewhere = Boolean(targetSlotId && placedSlot && placedSlot !== targetSlotId);
+    const stateCls = isHere ? 'on' : isOwned ? 'ready' : 'gacha';
+    const stateText = isHere
+      ? '已摆放'
+      : isElsewhere
+        ? `移至此位`
+        : isOwned
+          ? '点击换上'
+          : item.source.replace('摇奖·暖金珍品', '摇奖·金珠');
+    const resolvedSlot = targetSlotId || item.slot;
     return `
-      <button class="craft-btn decor-card ${isEquipped ? 'equipped' : ''} ${!isOwned ? 'locked' : ''}"
-        data-decor-id="${item.id}" data-decor-slot="${item.slot}">
+      <button class="craft-btn decor-card ${isHere ? 'equipped' : ''} ${!isOwned ? 'locked' : ''}"
+        data-decor-id="${item.id}" data-decor-slot="${resolvedSlot}">
         <img class="thumb" src="${item.thumb}" alt="${item.name}" />
         <div class="d-name">${item.name}</div>
         <div class="d-state ${stateCls}">${stateText}</div>
@@ -1666,11 +2247,10 @@ function renderDecorDrawer() {
     `;
   });
 
-  // 针对单槽位（非团子穿搭）提供「暂空此位」一键收起
-  if (slotObj && slotObj.id !== 'outfit' && slotObj.tab === decorTab) {
-    const isEmpty = !eq[slotObj.id];
+  if (targetSlotId && targetSlotId !== 'outfit') {
+    const isEmpty = !eq[targetSlotId];
     cards.push(`
-      <button class="craft-btn decor-card ${isEmpty ? 'equipped' : ''}" data-decor-clear="${slotObj.id}">
+      <button class="craft-btn decor-card ${isEmpty ? 'equipped' : ''}" data-decor-clear="${targetSlotId}">
         <div class="empty-icon-ring">×</div>
         <div class="d-name">暂空此位</div>
         <div class="d-state empty">${isEmpty ? '已留白' : '收起摆件'}</div>
@@ -1679,7 +2259,7 @@ function renderDecorDrawer() {
   }
 
   gridEl.innerHTML = cards.join('');
-  $('decor-progress').textContent = `已收集小窝珍品 ${owned.length} / ${allItems.length} 件`;
+  $('decor-progress').textContent = `已收集小窝家具 ${owned.length} / ${allItems.length} 件`;
 
   gridEl.querySelectorAll('[data-decor-id]').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -1694,6 +2274,7 @@ function renderDecorDrawer() {
       const res = equipDecor(state, slotId, id);
       if (res.ok) {
         sound.decorSnap();
+        focusCameraForDecorSlot(slotId);
         spawnSlotSparkles(slotId);
         commit(res.state);
         showToast(`已换上「${item.name}」`);
@@ -2960,11 +3541,11 @@ let catRubSession = null;
 let lastRubHandledAt = 0;
 
 function triggerPetCat(ev) {
-  // 若刚刚完成持续顺毛摩擦，跳过紧随其后的合成 click 避免打断踩奶/翻肚皮
-  if (Date.now() - lastRubHandledAt < 260) return;
+  // 若刚刚完成持续顺毛摩擦或水平滑屏，跳过紧随其后的合成 click
+  if (Date.now() - lastRubHandledAt < 260 || Date.now() - lastWideDragAt < 220) return;
   const actor = $('tuanzi-actor');
   const view = getDerivedView(state);
-  if (animOverride === 'departing' || animOverride === 'returning' || animOverride === 'wave') return;
+  if (animOverride === 'departing' || animOverride === 'returning' || animOverride === 'wave' || animOverride === 'roam-right' || animOverride === 'roam-left') return;
   if (state.status === 'away') {
     sound.paperTurn();
     showCatRibbon('坐垫纸条：团子正在路上，晚些寄明信片回来。');
@@ -2972,14 +3553,32 @@ function triggerPetCat(ev) {
   }
 
   const rect = actor.getBoundingClientRect();
-  const phoneRect = phoneEl.getBoundingClientRect();
+  const worldEl = $('nook-world');
+  const wr = worldEl ? worldEl.getBoundingClientRect() : phoneEl.getBoundingClientRect();
   const relX = ev && rect.width > 0 ? Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width)) : 0.45;
   const relY = ev && rect.height > 0 ? Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height)) : 0.38;
-  const zone = classifyPetZone(relX, relY, currentCatPose);
+  const burstX = rect.left - wr.left + rect.width * 0.5;
+  const burstY = rect.top - wr.top + rect.height * 0.36;
 
+  // 若团子正在窗边/展示墙自由漫步，摸摸她会有专属窗边/展墙撒娇反应！
+  if (view.activeScene.layout === 'wide' && catRoamSpot !== 'cushion') {
+    const nextFloor = currentCatPose === 'floor-peek' ? 'floor-sit' : 'floor-peek';
+    setCatReaction(nextFloor, 3800);
+    sound.petCat();
+    sound.haptic(12);
+    atmosphere.spawnBurst(burstX, burstY, 'pet');
+    const msg = catRoamSpot === 'window'
+      ? '趴在窗边看外面的风景，风吹得胡须痒痒的，你要陪我晒会儿太阳吗？'
+      : '正立在展示墙前面欣赏你挂上墙的中国明信片呢，每一张都好想再去一次！';
+    showCatRibbon(msg, 3600);
+    actor.classList.remove('petting');
+    void actor.offsetWidth;
+    actor.classList.add('petting');
+    return;
+  }
+
+  const zone = classifyPetZone(relX, relY, currentCatPose);
   const nowTs = Date.now();
-  const burstX = rect.left - phoneRect.left + rect.width * 0.5;
-  const burstY = rect.top - phoneRect.top + rect.height * 0.36;
 
   if (zone === 'tail') {
     petComboCount = 0;
@@ -2998,7 +3597,7 @@ function triggerPetCat(ev) {
     petComboCount = (nowTs - lastPetAt <= 7500) ? (petComboCount + 1) : 1;
     lastPetAt = nowTs;
     // 丰富的阶梯式摸猫反馈：打盹轻点歪头看你 -> 眯眼蹭手 -> 双爪踩奶 -> 翻肚皮卖萌！
-    if (petComboCount === 1 && (prevPose === 'nap' || prevPose === 'loaf' || prevPose === 'yawn')) {
+    if (petComboCount === 1 && (prevPose === 'nap' || prevPose === 'loaf' || prevPose === 'yawn' || prevPose === 'floor-nap')) {
       setCatReaction('curious', 3600);
       sound.petCat();
       sound.haptic(10);
@@ -3033,16 +3632,20 @@ function triggerPetCat(ev) {
 }
 
 function getSceneWalkCoords(activeScene) {
+  if (activeScene?.layout === 'wide') {
+    const sp = WIDE_ROAM_SPOTS[catRoamSpot] || WIDE_ROAM_SPOTS.cushion;
+    return { startLeft: sp.left, startBottom: sp.bottom, doorLeft: 89.2, doorBottom: 174, isWide: true };
+  }
   if (activeScene?.actorClass === 'in-evolved') {
-    return { startLeft: 51, startBottom: 186, doorLeft: 75, doorBottom: 204 };
+    return { startLeft: 51, startBottom: 186, doorLeft: 75, doorBottom: 204, isWide: false };
   }
   if (activeScene?.actorClass === 'scene-veranda') {
-    return { startLeft: 55, startBottom: 188, doorLeft: 76, doorBottom: 202 };
+    return { startLeft: 55, startBottom: 188, doorLeft: 76, doorBottom: 202, isWide: false };
   }
-  return { startLeft: 58, startBottom: 158, doorLeft: 75, doorBottom: 188 };
+  return { startLeft: 58, startBottom: 158, doorLeft: 75, doorBottom: 188, isWide: false };
 }
 
-/** 丝滑 60fps 多帧出门动画：坐垫原地保留 -> 3 帧小碎步带脚下烟尘走向木门 -> 门口回头挥爪告别 -> 融入门外暖光 */
+/** 丝滑 60fps 多帧出门动画：坐垫原地保留 -> 镜头一路跟拍小碎步穿过宽敞客厅走向右侧实木玻璃门 -> 门口回头挥爪告别！ */
 function playDepartureAnimation() {
   setScreen('nook');
   clearTimeout(animTimer);
@@ -3058,22 +3661,22 @@ function playDepartureAnimation() {
 
   const actor = $('tuanzi-actor');
   const shadow = $('tuanzi-ground-shadow');
-  const walkDurMs = 1950;
+  const worldEl = $('nook-world');
+  const walkDurMs = coords.isWide ? 2250 : 1950;
   const startAt = performance.now();
   let lastDustStep = -1;
 
   const tickWalk = (nowTs) => {
     if (walkMotionToken !== myToken) return;
     const rawT = Math.min(1, (nowTs - startAt) / walkDurMs);
-    // 前段柔和加速起步、临近木门轻盈收步
     const ease = rawT < 0.5 ? 2 * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 2) / 2;
     const xPct = coords.startLeft + (coords.doorLeft - coords.startLeft) * ease;
     const baseBottom = coords.startBottom + (coords.doorBottom - coords.startBottom) * ease;
-    const steps = rawT * 5.2;
+    const steps = rawT * (coords.isWide ? 6.2 : 5.2);
     const strideWave = Math.abs(Math.sin(steps * Math.PI));
     const bounceY = strideWave * 7.5;
     const leanDeg = Math.sin(steps * Math.PI * 2) * 2.1;
-    const scale = 1.0 - 0.13 * ease;
+    const scale = 1.0 - 0.10 * ease;
 
     actor.style.left = `${xPct.toFixed(2)}%`;
     actor.style.bottom = `${(baseBottom + bounceY).toFixed(1)}px`;
@@ -3083,13 +3686,16 @@ function playDepartureAnimation() {
       const shScale = 1.0 - strideWave * 0.16;
       shadow.style.transform = `translateX(-50%) translateY(${bounceY.toFixed(1)}px) scale(${shScale.toFixed(2)})`;
     }
+    if (coords.isWide) {
+      panToWorldPct(xPct, true);
+    }
 
     const stepBeat = Math.floor(steps);
-    if (stepBeat > lastDustStep && rawT > 0.08 && rawT < 0.94) {
+    if (stepBeat > lastDustStep && rawT > 0.08 && rawT < 0.94 && worldEl) {
       lastDustStep = stepBeat;
-      const phoneRect = phoneEl.getBoundingClientRect();
-      const dustX = (xPct / 100) * phoneRect.width - 26;
-      const dustY = phoneRect.height - baseBottom - 8;
+      const wr = worldEl.getBoundingClientRect();
+      const dustX = (xPct / 100) * wr.width - 24;
+      const dustY = wr.height - baseBottom - 8;
       atmosphere.spawnStepDust(dustX, dustY, 1);
     }
 
@@ -3098,7 +3704,7 @@ function playDepartureAnimation() {
       return;
     }
 
-    // 走到木门边：停步回头挥爪告别！（先清除 walk transform 避免样式残留，保持清晰可见）
+    // 走到右侧实木玻璃门边：停步回头挥爪告别！
     walkMotionRaf = 0;
     animOverride = 'wave';
     renderNook();
@@ -3108,9 +3714,10 @@ function playDepartureAnimation() {
     actor.style.bottom = `${coords.doorBottom}px`;
     actor.style.transform = '';
     actor.style.opacity = '1';
+    if (coords.isWide) panToZone('right', true);
     sound.petCat();
-    const phoneRect = phoneEl.getBoundingClientRect();
-    atmosphere.spawnBurst((coords.doorLeft / 100) * phoneRect.width + 18, phoneRect.height - coords.doorBottom - 96, 'reunion');
+    const wr = (worldEl || phoneEl).getBoundingClientRect();
+    atmosphere.spawnBurst((coords.doorLeft / 100) * wr.width + 12, wr.height - coords.doorBottom - 88, 'reunion');
     showCatRibbon('记得看信箱，我在路上寄明信片给你哦～', 2400);
 
     animTimer = setTimeout(() => {
@@ -3122,34 +3729,39 @@ function playDepartureAnimation() {
         if (walkMotionToken !== myToken) return;
         actor.style.transition = '';
         stopCatWalkMotion();
+        catRoamSpot = 'cushion';
         animTimer = 0;
         animOverride = null;
         renderAll();
+        if (coords.isWide) panToZone('center', false);
       }, 360);
     }, 1150);
   };
   walkMotionRaf = requestAnimationFrame(tickWalk);
 }
 
-/** 丝滑 60fps 多帧回家动画：从右侧木门背着贝壳挂饰小跑进屋 -> 轻跳回绿花坐垫 -> 招手欢呼 -> 眯眼蹭手 */
+/** 丝滑 60fps 多帧回家动画：镜头迎到木门口，团子背着贝壳挂饰一路小跑回客厅坐垫 -> 招手欢呼 -> 眯眼蹭手 */
 function playReturnAnimation() {
   setScreen('nook');
   clearTimeout(animTimer);
   stopCatWalkMotion();
+  catRoamSpot = 'cushion';
   const myToken = ++walkMotionToken;
   const activeScene = getDerivedView(state).activeScene;
   const coords = getSceneWalkCoords(activeScene);
 
   animOverride = 'returning';
   renderNook();
+  if (coords.isWide) panToZone('right', true);
   sound.celebrate();
   showCatRibbon('团子背着装满贝壳挂饰的布包小跑回来啦！', 3200);
 
   const actor = $('tuanzi-actor');
   const shadow = $('tuanzi-ground-shadow');
-  const walkDurMs = 1750;
+  const worldEl = $('nook-world');
+  const walkDurMs = coords.isWide ? 2150 : 1750;
   const startAt = performance.now();
-  const enterLeft = coords.doorLeft + 10;
+  const enterLeft = coords.isWide ? 94.5 : coords.doorLeft + 10;
   const enterBottom = coords.doorBottom + 4;
   let lastDustStep = -1;
 
@@ -3159,11 +3771,11 @@ function playReturnAnimation() {
     const ease = 1 - Math.pow(1 - rawT, 2.2);
     const xPct = enterLeft + (coords.startLeft - enterLeft) * ease;
     const baseBottom = enterBottom + (coords.startBottom - enterBottom) * ease;
-    const steps = rawT * 4.8;
+    const steps = rawT * (coords.isWide ? 5.8 : 4.8);
     const strideWave = Math.abs(Math.sin(steps * Math.PI));
     const bounceY = strideWave * 8.5;
     const leanDeg = -Math.sin(steps * Math.PI * 2) * 2.2;
-    const scale = 0.84 + 0.16 * ease;
+    const scale = 0.86 + 0.14 * ease;
     const alpha = Math.min(1, rawT * 4.5);
 
     actor.style.left = `${xPct.toFixed(2)}%`;
@@ -3174,13 +3786,16 @@ function playReturnAnimation() {
       const shScale = 1.0 - strideWave * 0.16;
       shadow.style.transform = `translateX(-50%) translateY(${bounceY.toFixed(1)}px) scale(${shScale.toFixed(2)})`;
     }
+    if (coords.isWide) {
+      panToWorldPct(xPct, true);
+    }
 
     const stepBeat = Math.floor(steps);
-    if (stepBeat > lastDustStep && rawT > 0.10 && rawT < 0.90) {
+    if (stepBeat > lastDustStep && rawT > 0.10 && rawT < 0.90 && worldEl) {
       lastDustStep = stepBeat;
-      const phoneRect = phoneEl.getBoundingClientRect();
-      const dustX = (xPct / 100) * phoneRect.width + 24;
-      const dustY = phoneRect.height - baseBottom - 8;
+      const wr = worldEl.getBoundingClientRect();
+      const dustX = (xPct / 100) * wr.width + 24;
+      const dustY = wr.height - baseBottom - 8;
       atmosphere.spawnStepDust(dustX, dustY, -1);
     }
 
@@ -3196,8 +3811,9 @@ function playReturnAnimation() {
     renderNook();
     actor.style.left = `${coords.startLeft}%`;
     actor.style.bottom = `${coords.startBottom}px`;
-    const phoneRect = phoneEl.getBoundingClientRect();
-    atmosphere.spawnBurst((coords.startLeft / 100) * phoneRect.width, phoneRect.height - coords.startBottom - 90, 'reunion');
+    if (coords.isWide) panToZone('center', false);
+    const wr = (worldEl || phoneEl).getBoundingClientRect();
+    atmosphere.spawnBurst((coords.startLeft / 100) * wr.width, wr.height - coords.startBottom - 90, 'reunion');
 
     animTimer = setTimeout(() => {
       if (walkMotionToken !== myToken) return;
@@ -3234,10 +3850,85 @@ function skipTimeMs(deltaMs) {
   renderAll();
 }
 
+// 2 屏全景宽屋丝滑左右拖动镜头（支持手指拖动惯性、鼠标拖拽、滚轮横移，以及区域快捷胶囊跳转！）
+const nookStageEl = $('nook-stage');
+nookStageEl.addEventListener('pointerdown', (ev) => {
+  if (activeScreen !== 'nook') return;
+  if (!decorMode && state.dustLevel > 0) return;
+  // 按在团子身上优先触发持续顺毛摸猫，不抢镜头滑动
+  if (ev.target.closest('#tuanzi-actor')) return;
+  const { maxScroll, isWide } = getWideMetrics();
+  if (!isWide || maxScroll <= 4) return;
+  wideTargetX = null;
+  wideVelocity = 0;
+  wideDragSession = {
+    pointerId: ev.pointerId,
+    startX: ev.clientX,
+    lastX: ev.clientX,
+    startScroll: wideScrollX < 0 ? 0.44 * maxScroll : wideScrollX,
+    moved: false,
+  };
+  nookStageEl.classList.add('is-panning');
+});
+window.addEventListener('pointermove', (ev) => {
+  if (!wideDragSession || ev.pointerId !== wideDragSession.pointerId) return;
+  const dx = ev.clientX - wideDragSession.lastX;
+  const totalDx = ev.clientX - wideDragSession.startX;
+  if (Math.abs(totalDx) > 7) {
+    wideDragSession.moved = true;
+    lastWideDragAt = Date.now();
+  }
+  wideDragSession.lastX = ev.clientX;
+  wideVelocity = -dx * 0.85;
+  applyWideScroll(wideDragSession.startScroll - totalDx);
+});
+function endWideDrag(ev) {
+  if (!wideDragSession || (ev && ev.pointerId !== wideDragSession.pointerId)) return;
+  const wasMoved = wideDragSession.moved;
+  wideDragSession = null;
+  nookStageEl.classList.remove('is-panning');
+  if (wasMoved && Math.abs(wideVelocity) > 0.6) {
+    startWideCameraLoop();
+  }
+}
+window.addEventListener('pointerup', endWideDrag);
+window.addEventListener('pointercancel', endWideDrag);
+
+nookStageEl.addEventListener('wheel', (ev) => {
+  if (activeScreen !== 'nook') return;
+  const { maxScroll, isWide } = getWideMetrics();
+  if (!isWide || maxScroll <= 4) return;
+  const delta = Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY;
+  if (Math.abs(delta) < 1) return;
+  ev.preventDefault();
+  wideTargetX = null;
+  wideVelocity = 0;
+  applyWideScroll(wideScrollX + delta * 0.65);
+}, { passive: false });
+
+document.querySelectorAll('#room-zone-nav [data-pan-zone]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    sound.paperTurn();
+    panToZone(btn.dataset.panZone, false);
+  });
+});
+$('btn-pan-left')?.addEventListener('click', () => {
+  const { maxScroll } = getWideMetrics();
+  const frac = maxScroll > 0 ? wideScrollX / maxScroll : 0.44;
+  sound.paperTurn();
+  panToZone(frac > 0.68 ? 'center' : 'left', false);
+});
+$('btn-pan-right')?.addEventListener('click', () => {
+  const { maxScroll } = getWideMetrics();
+  const frac = maxScroll > 0 ? wideScrollX / maxScroll : 0.44;
+  sound.paperTurn();
+  panToZone(frac < 0.30 ? 'center' : 'right', false);
+});
+
 // 绑定主场景点击 + 持续顺毛抚摸交互（滑一滑直接触发两帧踩奶 -> 翻肚皮！）
 $('tuanzi-actor').addEventListener('click', triggerPetCat);
 $('tuanzi-actor').addEventListener('pointerdown', (ev) => {
-  if (state.status !== 'home' || animOverride === 'departing' || animOverride === 'returning') return;
+  if (state.status !== 'home' || animOverride === 'departing' || animOverride === 'returning' || animOverride === 'roam-right' || animOverride === 'roam-left') return;
   catRubSession = {
     pointerId: ev.pointerId,
     startX: ev.clientX,
@@ -3260,9 +3951,10 @@ window.addEventListener('pointermove', (ev) => {
   catRubSession.travel += Math.hypot(dx, dy);
   if (catRubSession.travel < 24) return;
   lastRubHandledAt = Date.now();
-  const phoneRect = phoneEl.getBoundingClientRect();
+  const pt = clientToWorld(ev.clientX, ev.clientY);
   if (!catRubSession.rubTriggered) {
     catRubSession.rubTriggered = true;
+    catRoamSpot = 'cushion';
     setCatReaction('knead', 4600);
     sound.purr();
     sound.haptic(12);
@@ -3271,14 +3963,15 @@ window.addEventListener('pointermove', (ev) => {
   const nowTs = Date.now();
   if (nowTs - catRubSession.lastSparkAt > 240) {
     catRubSession.lastSparkAt = nowTs;
-    atmosphere.spawnBurst(ev.clientX - phoneRect.left, ev.clientY - phoneRect.top, 'pet');
+    atmosphere.spawnBurst(pt.x, pt.y, 'pet');
   }
   if (!catRubSession.bellyTriggered && catRubSession.travel > 135 && nowTs - catRubSession.startedAt > 900) {
     catRubSession.bellyTriggered = true;
+    catRoamSpot = 'cushion';
     setCatReaction('belly', 4800);
     sound.purr();
     sound.haptic([12, 30, 14]);
-    atmosphere.spawnBurst(ev.clientX - phoneRect.left, ev.clientY - phoneRect.top, 'reunion');
+    atmosphere.spawnBurst(pt.x, pt.y, 'reunion');
     showCatRibbon(BELLY_WHISPERS[petIndex++ % BELLY_WHISPERS.length], 4200);
   }
 });
@@ -3327,12 +4020,14 @@ $('btn-play-wand')?.addEventListener('click', () => {
   const res = playWithWand(state);
   if (!res.ok) return showToast(res.reason);
   const actor = $('tuanzi-actor');
+  catRoamSpot = 'cushion';
+  panToZone('center', false);
   setCatReaction('play', 4000);
   sound.bellPlay();
   sound.haptic([10, 30, 10]);
   const rect = actor.getBoundingClientRect();
-  const phoneRect = phoneEl.getBoundingClientRect();
-  atmosphere.spawnBurst(rect.left - phoneRect.left + rect.width * 0.45, rect.top - phoneRect.top + rect.height * 0.22, 'reunion');
+  const wr = ($('nook-world') || phoneEl).getBoundingClientRect();
+  atmosphere.spawnBurst(rect.left - wr.left + rect.width * 0.45, rect.top - wr.top + rect.height * 0.22, 'reunion');
   showCatRibbon(WAND_WHISPERS[wandIndex++ % WAND_WHISPERS.length], 3600);
   commit(res.state);
   if (res.bonusFish > 0) {
@@ -3345,6 +4040,8 @@ $('btn-feed-snack').addEventListener('click', () => {
   const res = feedSnack(state);
   if (!res.ok) return showToast(res.reason);
   const actor = $('tuanzi-actor');
+  catRoamSpot = 'cushion';
+  panToZone('center', false);
   setCatReaction('eat', 3600);
   actor.classList.remove('petting');
   void actor.offsetWidth;
@@ -3352,32 +4049,35 @@ $('btn-feed-snack').addEventListener('click', () => {
   sound.crunch();
   sound.haptic(14);
   const rect = actor.getBoundingClientRect();
-  const phoneRect = phoneEl.getBoundingClientRect();
-  atmosphere.spawnBurst(rect.left - phoneRect.left + rect.width * 0.5, rect.top - phoneRect.top + rect.height * 0.35, 'fish');
+  const wr = ($('nook-world') || phoneEl).getBoundingClientRect();
+  atmosphere.spawnBurst(rect.left - wr.left + rect.width * 0.5, rect.top - wr.top + rect.height * 0.35, 'fish');
   showCatRibbon('咔哧咔哧……抱着香酥小鱼干大口啃最幸福啦！', 3500);
   commit(res.state);
 });
 
-$('hotspot-windchime').addEventListener('click', () => {
-  if (decorMode) return;
+$('hotspot-windchime').addEventListener('click', (e) => {
+  if (decorMode || Date.now() - lastWideDragAt < 220) return;
   const view = getDerivedView(state);
-  const sid = view.activeSceneId;
-  const hasPlaced = sid === 'autumn-day' && state.equippedDecor?.window === 'win-windchime';
-  const hasBuiltIn = ['winter-snow', 'spring-sakura', 'summer-firefly', 'sunset-veranda'].includes(sid);
+  const isWide = view.activeScene.layout === 'wide';
+  const hasPlaced = isWide && state.equippedDecor?.window === 'win-windchime';
+  const hasBuiltIn = view.activeSceneId === 'sunset-veranda';
   if (!hasBuiltIn && !hasPlaced) return;
   sound.windchime();
-  atmosphere.spawnBurst(sid === 'sunset-veranda' ? 278 : 154, sid === 'sunset-veranda' ? 190 : 240, 'chime');
-  showToast(sid === 'summer-firefly' ? '叮铃——玻璃风铃在夏夜微风里清脆轻响' : '叮当——海湾贝壳风铃在微风里轻轻摇晃');
+  const pt = clientToWorld(e.clientX, e.clientY);
+  atmosphere.spawnBurst(pt.x, pt.y, 'chime');
+  showToast('叮当——海湾贝壳风铃在微风里轻轻摇晃');
 });
 
-$('hotspot-musicbox').addEventListener('click', () => {
-  if (decorMode) return;
-  const sid = getDerivedView(state).activeSceneId;
-  const hasBox = (sid === 'autumn-day' && state.equippedDecor?.shelf1R === 's1r-musicbox') || sid === 'rainy-alley';
-  if (!hasBox) return;
+$('hotspot-musicbox').addEventListener('click', (e) => {
+  if (decorMode || Date.now() - lastWideDragAt < 220) return;
+  const found = findEquippedSlotByPredicate(state.equippedDecor, it => it.interactive === 'musicbox');
+  if (!found) return;
   sound.musicBox();
-  atmosphere.spawnBurst(328, 232, 'reunion');
-  showToast('叮叮咚咚……黄铜木八音盒奏起一小段摇篮曲');
+  const pt = clientToWorld(e.clientX, e.clientY);
+  atmosphere.spawnBurst(pt.x, pt.y, 'reunion');
+  showToast(found.item.id === 'bench-gramophone'
+    ? '沙沙……黄铜小留声机转起了温暖怀旧的小曲'
+    : '叮叮咚咚……三花猫八音盒奏起一小段摇篮曲');
 });
 
 // 实景装扮入口与抽屉事件
@@ -3415,6 +4115,12 @@ document.querySelectorAll('#decor-tabs .d-tab').forEach(btn => {
     const firstSlot = DECOR_SLOTS.find(s => s.tab === decorTab);
     selectedDecorSlot = (decorTab === 'all' || decorTab === 'scene') ? null : (firstSlot ? firstSlot.id : null);
     sound.paperTurn();
+    if (decorTab === 'scene') {
+      $('nook-stage')?.classList.remove('decor-focus-low', 'decor-focus-mid');
+      panToZone('center', false);
+    } else if (selectedDecorSlot) {
+      focusCameraForDecorSlot(selectedDecorSlot);
+    }
     renderNook();
     renderDecorDrawer();
   });
@@ -3461,11 +4167,14 @@ $('btn-gacha-ad').addEventListener('click', async () => {
   showToast('奶奶递来 +1 张免费「旅途副券」，快去摇摇看吧！');
 });
 
-$('hotspot-apang').addEventListener('click', () => {
-  if (!getDerivedView(state).activeScene.hasApang) return;
+$('hotspot-apang').addEventListener('click', (e) => {
+  if (decorMode || Date.now() - lastWideDragAt < 220) return;
+  const found = findEquippedSlotByPredicate(state.equippedDecor, it => it.isApang);
+  if (!found) return;
   sound.petCat();
-  atmosphere.spawnBurst(316, 750, 'pet');
-  showToast('大橘阿胖在角落蒲团上翻了个身，呼噜呼噜睡得正香');
+  const pt = clientToWorld(e.clientX, e.clientY);
+  atmosphere.spawnBurst(pt.x, pt.y, 'pet');
+  showToast('大橘阿胖在草编蒲团上翻了个身，呼噜呼噜睡得正香');
 });
 
 $('btn-bundle-seal').addEventListener('click', () => {
@@ -3499,11 +4208,9 @@ $('btn-coins-tip').addEventListener('click', () => {
 let wiping = false;
 function handleWipeEvent(e) {
   if (state.dustLevel <= 0) return;
-  const rect = phoneEl.getBoundingClientRect();
   const pt = e.touches ? e.touches[0] : e;
-  const x = pt.clientX - rect.left;
-  const y = pt.clientY - rect.top;
-  atmosphere.wipeAt(x, y);
+  const wp = clientToWorld(pt.clientX, pt.clientY);
+  atmosphere.wipeAt(wp.x, wp.y);
 }
 canvas.addEventListener('pointerdown', (e) => { wiping = true; handleWipeEvent(e); });
 canvas.addEventListener('pointermove', (e) => { if (wiping) handleWipeEvent(e); });
@@ -3629,17 +4336,47 @@ $('btn-demo-unlock-decor').addEventListener('click', () => {
   state.equippedDecor = {
     desk: 'lamp-mushroom',
     window: 'win-windchime',
+    sillPlant: 'sill-sprout',
+    leftFloor: 'bench-basket',
     shelf1L: 's1l-jellyfish',
     shelf1R: 's1r-musicbox',
     shelf2L: 's2l-vase',
     shelf2R: 's2r-sailboat',
     shelf3: 's3-map',
-    outfit: 'outfit-postman',
+    shelf4L: 's2l-globe',
+    shelf4R: 's2r-journals',
+    centerRug: 'rug-tapestry',
+    cushion: 'cushion-floral',
+    benchL: 'bench-teatray',
+    benchR: 'bench-gramophone',
+    catCorner: 'corner-cattree',
+    doorWall: 'door-mailbag',
+    outfit: 'outfit-default',
+  };
+  for (const cid of ['cn-hangzhou', 'cn-suzhou', 'cn-chengdu']) {
+    const ex = state.postcards.find(c => c.templateId === cid);
+    if (ex) { ex.developed = true; ex.read = true; }
+    else {
+      state.postcards.unshift({
+        uid: `pc-demo-${cid}`,
+        templateId: cid,
+        arrivedAt: state.now - HOUR,
+        seasonLabel: POSTCARD_POOL[cid].seasonTag,
+        cnDate: '十月十八',
+        read: true,
+        developed: true,
+      });
+    }
+  }
+  state.wallPostcards = {
+    wallFrame1: 'cn-hangzhou',
+    wallFrame2: 'cn-suzhou',
+    wallFrame3: 'cn-chengdu',
   };
   saveState(state);
   sound.celebrate();
-  enterDecorMode('desk');
-  showToast('已解锁全部 18 件原地融合摆件与团子穿搭，自由混搭吧！');
+  enterDecorMode('wallFrame3');
+  showToast('已解锁全套 35 件宽房家具与 3 框中国明信片墙，左右滑动尽情混搭吧！');
 });
 
 $('btn-demo-china-album')?.addEventListener('click', () => {
@@ -3707,16 +4444,47 @@ if (urlParams.get('demo') === 'china-album' || urlParams.get('demo') === 'china-
   state = simulateTo(state, state.now + 30 * DAY + 6 * HOUR).state;
 } else if (urlParams.get('demo') === 'decorated') {
   state = createInitialState();
+  state.onboardingDismissed = true;
   state.ownedDecor = Object.keys(DECOR_ITEMS);
   state.equippedDecor = {
     desk: 'lamp-mushroom',
     window: 'win-windchime',
+    sillPlant: 'sill-sprout',
+    leftFloor: 'bench-basket',
     shelf1L: 's1l-jellyfish',
     shelf1R: 's1r-musicbox',
     shelf2L: 's2l-vase',
     shelf2R: 's2r-sailboat',
     shelf3: 's3-map',
-    outfit: 'outfit-postman',
+    shelf4L: 's2l-globe',
+    shelf4R: 's2r-journals',
+    centerRug: 'rug-tapestry',
+    cushion: 'cushion-floral',
+    benchL: 'bench-teatray',
+    benchR: 'bench-gramophone',
+    catCorner: 'corner-cattree',
+    doorWall: 'door-mailbag',
+    outfit: 'outfit-default',
+  };
+  for (const cid of ['cn-hangzhou', 'cn-suzhou', 'cn-chengdu']) {
+    const ex = state.postcards.find(c => c.templateId === cid);
+    if (ex) { ex.developed = true; ex.read = true; }
+    else {
+      state.postcards.unshift({
+        uid: `pc-demo-${cid}`,
+        templateId: cid,
+        arrivedAt: state.now - HOUR,
+        seasonLabel: POSTCARD_POOL[cid].seasonTag,
+        cnDate: '十月十八',
+        read: true,
+        developed: true,
+      });
+    }
+  }
+  state.wallPostcards = {
+    wallFrame1: 'cn-hangzhou',
+    wallFrame2: 'cn-suzhou',
+    wallFrame3: 'cn-chengdu',
   };
 } else if (urlParams.get('demo') === 'day90-post') {
   state = createInitialState();
@@ -3772,8 +4540,9 @@ if (initScreen === 'puzzle') {
   decorMode = true;
   decorNightPreview = urlParams.get('night') === '1';
   const initTab = urlParams.get('tab');
-  selectedDecorSlot = initTab === 'scene' ? null : 'desk';
-  decorTab = ['scene', 'desk', 'shelf', 'window', 'outfit'].includes(initTab) ? initTab : 'desk';
+  decorTab = ['scene', 'left', 'shelf', 'floor', 'wall', 'outfit'].includes(initTab) ? initTab : 'left';
+  const firstSlot = DECOR_SLOTS.find(s => s.tab === decorTab);
+  selectedDecorSlot = decorTab === 'scene' ? null : (urlParams.get('slot') || firstSlot?.id || 'desk');
 } else if (['bag', 'gacha', 'shop', 'mailbox', 'scrapbook', 'reunion'].includes(initScreen)) {
   activeScreen = initScreen;
   $('screen-nook').classList.toggle('hidden', true);
@@ -3784,6 +4553,18 @@ if (initScreen === 'puzzle') {
 
 preloadCatInteractionSprites();
 renderAll();
+const urlZone = urlParams.get('zone');
+if (urlZone && ['left', 'center', 'right'].includes(urlZone)) {
+  setTimeout(() => panToZone(urlZone, true), 60);
+} else if (decorMode && selectedDecorSlot) {
+  setTimeout(() => focusCameraForDecorSlot(selectedDecorSlot), 60);
+}
+const urlRoam = urlParams.get('roam');
+if (urlRoam && WIDE_ROAM_SPOTS[urlRoam]) {
+  catRoamSpot = urlRoam;
+  autoIdlePose = urlRoam === 'window' ? 'floor-peek' : urlRoam === 'wall' ? 'floor-sit' : 'loaf';
+  renderNook();
+}
 reportHostSummary(state);
 if (hostBridge?.loadState) {
   void hydrateFromHostCloud();

@@ -1,8 +1,120 @@
 // 「团子去旅行 2.0」纯函数确定性离线世界演进引擎（浏览器 & Node.js 通用）
 import {
-  AD_PLACEMENTS, CHINA_POSTCARD_IDS, CHINA_REGIONS, CHINA_REGION_MILESTONES, DAY, DECOR_ITEMS, GACHA_CONFIG, HOUR, ITEMS, NPCS, PERSONALITIES,
-  POSTCARD_POOL, ROOM_SCENE_MAP, SOUVENIRS, getCalendarInfo, matchSynergy,
+  AD_PLACEMENTS, CHINA_POSTCARD_IDS, CHINA_REGIONS, CHINA_REGION_MILESTONES, DAY, DECOR_ITEMS, DECOR_SLOT_MAP, GACHA_CONFIG, HOUR, ITEMS, NPCS, PERSONALITIES,
+  POSTCARD_POOL, ROOM_SCENE_MAP, SOUVENIRS, WALL_FRAME_SLOT_IDS, getCalendarInfo, matchSynergy,
 } from './catalog.js';
+
+export const STARTER_DECOR_IDS = [
+  'win-teru',
+  'sill-sprout',
+  's1l-teapot',
+  's2l-vase',
+  'rug-tapestry',
+  'cushion-floral',
+  'bench-teatray',
+  'door-mailbag',
+  'outfit-default',
+];
+
+export const DEFAULT_EQUIPPED_DECOR = {
+  desk: null,
+  window: 'win-teru',
+  sillPlant: 'sill-sprout',
+  leftFloor: null,
+  shelf1L: 's1l-teapot',
+  shelf1R: null,
+  shelf2L: 's2l-vase',
+  shelf2R: null,
+  shelf3: null,
+  shelf4L: null,
+  shelf4R: null,
+  centerRug: 'rug-tapestry',
+  cushion: 'cushion-floral',
+  benchL: 'bench-teatray',
+  benchR: null,
+  catCorner: null,
+  doorWall: 'door-mailbag',
+  outfit: 'outfit-default',
+};
+
+export const DEFAULT_WALL_POSTCARDS = {
+  wallFrame1: 'grandma-shop',
+  wallFrame2: null,
+  wallFrame3: null,
+};
+
+/** 判定某件家具/摆件是否允许摆入指定槽位（支持书架 6 格、长凳 2 格、窗边地置等跨位自由混搭！） */
+export function isDecorAllowedInSlot(slotId, decorId) {
+  const slot = DECOR_SLOT_MAP[slotId];
+  const item = DECOR_ITEMS[decorId];
+  if (!slot || !item) return false;
+  if (item.slot === slotId) return true;
+  if (slot.category && item.category && slot.category === item.category) return true;
+  // 跨区柔性混搭：窗边地置允许放藤篮、金鱼缸、阿胖蒲团；青瓷茶壶可放窗台/书架/长凳
+  if (slotId === 'leftFloor' && ['bench-basket', 'bench-fishbowl', 'corner-apang'].includes(decorId)) return true;
+  if ((slotId === 'benchL' || slotId === 'benchR') && ['sill-tea', 'bench-basket', 'bench-fishbowl', 's1l-teapot', 's1r-musicbox'].includes(decorId)) return true;
+  if (slot.category === 'shelf' && decorId === 'sill-tea') return true;
+  return false;
+}
+
+/** 平滑升级旧存档到 2 屏全景宽房（自动补齐新增初始家具与明信片展示墙，不覆盖玩家已摆设内容） */
+export function normalizeWideRoomState(prevState) {
+  if (!prevState || typeof prevState !== 'object') return prevState;
+  let changed = false;
+  const state = structuredClone(prevState);
+
+  if (!Array.isArray(state.ownedDecor)) {
+    state.ownedDecor = [...STARTER_DECOR_IDS];
+    changed = true;
+  } else {
+    for (const sid of STARTER_DECOR_IDS) {
+      if (!state.ownedDecor.includes(sid)) {
+        state.ownedDecor.push(sid);
+        changed = true;
+      }
+    }
+    if (state.apangHouseguest && !state.ownedDecor.includes('corner-apang')) {
+      state.ownedDecor.push('corner-apang');
+      changed = true;
+    }
+  }
+
+  if (!state.equippedDecor || typeof state.equippedDecor !== 'object') {
+    state.equippedDecor = { ...DEFAULT_EQUIPPED_DECOR };
+    changed = true;
+  } else {
+    // 仅当新槽位键完全不存在（undefined，非用户主动清空的 null）时补默认值
+    for (const [k, defVal] of Object.entries(DEFAULT_EQUIPPED_DECOR)) {
+      if (!(k in state.equippedDecor)) {
+        state.equippedDecor[k] = defVal;
+        changed = true;
+      }
+    }
+    if (state.apangHouseguest && !state.equippedDecor.catCorner) {
+      state.equippedDecor.catCorner = 'corner-apang';
+      changed = true;
+    }
+  }
+
+  if (!state.wallPostcards || typeof state.wallPostcards !== 'object') {
+    const devChina = (state.postcards || []).filter(c => c.developed && POSTCARD_POOL[c.templateId]?.isChina);
+    state.wallPostcards = {
+      wallFrame1: devChina[0]?.templateId || 'grandma-shop',
+      wallFrame2: devChina[1]?.templateId || null,
+      wallFrame3: devChina[2]?.templateId || null,
+    };
+    changed = true;
+  } else {
+    for (const fid of WALL_FRAME_SLOT_IDS) {
+      if (!(fid in state.wallPostcards)) {
+        state.wallPostcards[fid] = DEFAULT_WALL_POSTCARDS[fid] || null;
+        changed = true;
+      }
+    }
+  }
+
+  return changed ? state : prevState;
+}
 
 /** 确定性伪随机生成器 (mulberry32) */
 export function seeded(seed) {
@@ -36,17 +148,9 @@ export function createInitialState(startTs = DEFAULT_START_TS) {
     tickets: 3, // 奶奶摇奖匣「旅途副券」（初始赠 3 张，旅行归来/明信片显影/重逢都会送）
     gachaPity: 2, // 初始距首次保底暖金仅 3 抽，新手用自带 3 张免费副券必得 1 件珍品摆件/穿搭！
     gachaTotal: 0,
-    ownedDecor: ['win-teru', 's1l-teapot', 's2l-vase', 'outfit-default'],
-    equippedDecor: {
-      desk: null,
-      window: 'win-teru',
-      shelf1L: null,
-      shelf1R: null,
-      shelf2L: 's2l-vase',
-      shelf2R: null,
-      shelf3: null,
-      outfit: 'outfit-default',
-    },
+    ownedDecor: [...STARTER_DECOR_IDS],
+    equippedDecor: { ...DEFAULT_EQUIPPED_DECOR },
+    wallPostcards: { ...DEFAULT_WALL_POSTCARDS },
     status: 'home', // 'home' | 'away'
     pack: { food: null, tool: null, wish: null },
     pantry: ['onigiri', null, null], // 玄关备品篮（最多 3 份，离线多日自动续行）
@@ -128,7 +232,10 @@ function addBondXp(state, npcId, delta) {
   // 四阶羁绊阈值：10 -> Lv1, 35 -> Lv2, 65 -> Lv3, 90 -> Lv4
   const nextLv = b.xp >= 90 ? 4 : b.xp >= 65 ? 3 : b.xp >= 35 ? 2 : b.xp >= 10 ? 1 : 0;
   b.level = Math.max(oldLv, nextLv);
-  if (npcId === 'apang' && b.level >= 3) state.apangHouseguest = true;
+  if (npcId === 'apang' && b.level >= 3) {
+    state.apangHouseguest = true;
+    unlockDecor(state, 'corner-apang', true);
+  }
   return b.level > oldLv;
 }
 
@@ -178,7 +285,7 @@ function ensureLetter(state, npcId, at) {
 
 function unlockDecor(state, decorId, autoEquipIfEmpty = false) {
   if (!DECOR_ITEMS[decorId]) return false;
-  if (!Array.isArray(state.ownedDecor)) state.ownedDecor = ['win-teru', 's1l-teapot', 's2l-vase', 'outfit-default'];
+  if (!Array.isArray(state.ownedDecor)) state.ownedDecor = [...STARTER_DECOR_IDS];
   const newly = !state.ownedDecor.includes(decorId);
   if (newly) state.ownedDecor.push(decorId);
   const item = DECOR_ITEMS[decorId];
@@ -399,6 +506,7 @@ export function simulateTo(prevState, targetNow) {
       ensureLetter(state, 'gugu', targetNow - DAY);
       state.winterScarfUnlocked = true;
       state.apangHouseguest = true;
+      unlockDecor(state, 'corner-apang', true);
       ensureSouvenir(state, 'red-scarf', targetNow - DAY, Math.max(5, state.trips));
       state.inventory['token-manman'] = 1;
     }
@@ -1207,10 +1315,11 @@ export function claimReunionGift(prevState) {
   return { state, coins, tickets, coinDelta: coins, ledgerSource: `tuanzi:reunion:${state.reunion.id}` };
 }
 
-/** 玩家行为：实时装扮小窝（原地无痕切换任意摆件或团子穿搭） */
+/** 玩家行为：实时装扮小窝（支持 2 屏宽房全槽位与自由混搭切换，同件摆件换位自动移位不重复） */
 export function equipDecor(prevState, slotId, decorId) {
   const state = structuredClone(prevState);
-  if (!state.equippedDecor) state.equippedDecor = { outfit: 'outfit-default' };
+  if (!state.equippedDecor) state.equippedDecor = { ...DEFAULT_EQUIPPED_DECOR };
+  if (!DECOR_SLOT_MAP[slotId]) return { state: prevState, ok: false, reason: '未知的摆放位置' };
   if (decorId === null || decorId === '') {
     if (slotId === 'outfit') {
       state.equippedDecor.outfit = 'outfit-default';
@@ -1220,12 +1329,48 @@ export function equipDecor(prevState, slotId, decorId) {
     return { state, ok: true, cleared: true };
   }
   const item = DECOR_ITEMS[decorId];
-  if (!item || item.slot !== slotId) return { state: prevState, ok: false, reason: '该摆件不能放在这个位置' };
+  if (!item || !isDecorAllowedInSlot(slotId, decorId)) return { state: prevState, ok: false, reason: '该摆件不能放在这个位置' };
   if (!state.ownedDecor?.includes(decorId)) return { state: prevState, ok: false, reason: '尚未获得这件珍品，去奶奶摇奖匣试试手气吧' };
+  // 同一件珍品如果已摆在其它自由混搭格，自动把它移到当前选中的新格子（避免出现双份重影）
+  for (const [otherSlot, placedId] of Object.entries(state.equippedDecor)) {
+    if (otherSlot !== slotId && placedId === decorId) {
+      state.equippedDecor[otherSlot] = null;
+    }
+  }
   state.equippedDecor[slotId] = decorId;
+  const slotMeta = DECOR_SLOT_MAP[slotId];
   const cal = getCalendarInfo(state.now);
-  state.logs = [`[${cal.cnDate}] 将「${item.name}」布置到了小窝（${item.slotLabel}）。`, ...state.logs].slice(0, 16);
+  state.logs = [`[${cal.cnDate}] 将「${item.name}」布置到了${slotMeta?.label || item.slotLabel}。`, ...state.logs].slice(0, 16);
   return { state, ok: true, item };
+}
+
+/** 玩家行为：把已显影的中国明信片装框挂上右侧暖米灰展示墙（wallFrame1..3） */
+export function equipWallPostcard(prevState, frameSlotId, cardTemplateId) {
+  if (!WALL_FRAME_SLOT_IDS.includes(frameSlotId)) {
+    return { state: prevState, ok: false, reason: '请选择右侧展示墙上的木画框' };
+  }
+  const state = structuredClone(prevState);
+  if (!state.wallPostcards) state.wallPostcards = { ...DEFAULT_WALL_POSTCARDS };
+  if (cardTemplateId === null || cardTemplateId === '') {
+    state.wallPostcards[frameSlotId] = null;
+    return { state, ok: true, cleared: true };
+  }
+  const tpl = POSTCARD_POOL[cardTemplateId];
+  if (!tpl) return { state: prevState, ok: false, reason: '找不到这张明信片' };
+  const ownedDeveloped = (state.postcards || []).some(c => c.templateId === cardTemplateId && c.developed);
+  if (!ownedDeveloped) {
+    return { state: prevState, ok: false, reason: '这张明信片还没显影，先去信箱拼完 24 片显影就能装框上墙啦' };
+  }
+  // 同一张明信片换到另一个画框时，原画框自动腾空
+  for (const fid of WALL_FRAME_SLOT_IDS) {
+    if (fid !== frameSlotId && state.wallPostcards[fid] === cardTemplateId) {
+      state.wallPostcards[fid] = null;
+    }
+  }
+  state.wallPostcards[frameSlotId] = cardTemplateId;
+  const cal = getCalendarInfo(state.now);
+  state.logs = [`[${cal.cnDate}] 将显影明信片《${tpl.fullTitle || tpl.title}》装进橡木框挂上了小窝展示墙。`, ...state.logs].slice(0, 16);
+  return { state, ok: true, card: tpl };
 }
 
 /** 玩家行为：转动奶奶的黄铜摇奖匣（1 次或 5 连，优先消耗免费旅途副券，无券用主游戏金币） */
@@ -1235,7 +1380,7 @@ export function spinGacha(prevState, count = 1, randFn = null) {
   state.tickets = state.tickets || 0;
   state.gachaPity = state.gachaPity || 0;
   state.gachaTotal = state.gachaTotal || 0;
-  if (!Array.isArray(state.ownedDecor)) state.ownedDecor = ['win-teru', 's1l-teapot', 's2l-vase', 'outfit-default'];
+  if (!Array.isArray(state.ownedDecor)) state.ownedDecor = [...STARTER_DECOR_IDS];
 
   let costType = 'ticket';
   let costAmount = times;
@@ -1288,8 +1433,8 @@ export function spinGacha(prevState, count = 1, randFn = null) {
       state.gachaPity = 0;
       const unowned = goldCatalog.filter(d => !state.ownedDecor.includes(d.id));
       const pool = unowned.length ? unowned : goldCatalog;
-      // 优先让首次出金容易抽到超惊艳的台灯 / 邮差帽 / 八音盒 / 水母瓶
-      const featured = unowned.find(d => ['lamp-mushroom', 'outfit-postman', 's1r-musicbox', 's1l-jellyfish', 'lamp-lantern'].includes(d.id));
+      // 优先让首次出金容易抽到超惊艳的猫爬架 / 台灯 / 邮差帽 / 八音盒 / 水母瓶 / 云朵窝
+      const featured = unowned.find(d => ['corner-cattree', 'lamp-mushroom', 'outfit-postman', 's1r-musicbox', 's1l-jellyfish', 'cushion-cloud', 'rug-sakura', 'lamp-lantern'].includes(d.id));
       const picked = featured && rng() < 0.68 ? featured : pool[Math.floor(rng() * pool.length)];
       const isNew = !state.ownedDecor.includes(picked.id);
       if (isNew) {

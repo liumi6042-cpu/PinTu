@@ -4,51 +4,53 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>团子去旅行 2.0 · 绘本风可玩交互原型</title>
-  <link rel="stylesheet" href="./styles.css?v=20261130k" />
+  <link rel="stylesheet" href="./styles.css?v=20261130w" />
 </head>
 <body>
   <main class="stage-shell">
     <!-- 纯净 390×844 绘本风移动端游戏画面 -->
     <section class="phone" id="phone-root" aria-label="团子去旅行 2.0 移动端画面">
-      <!-- 1. 小窝主场景（内置无缝原地融合装扮模式） -->
+      <!-- 1. 小窝主场景（2 屏左右滑动全景宽屋 + 21 位自由装扮 + 明信片展示墙） -->
       <div class="screen-layer" id="screen-nook">
-        <!-- 统一实景舞台：底图 + 7 层原地融合羽化贴片 + 装扮虚线框 + 粒子 + 活态团子同帧联动，零漂移 -->
+        <!-- 统一实景舞台：内含可左右丝滑拖动的 844×844 全景宽屋世界 -->
         <div class="nook-stage" id="nook-stage">
-          <!-- Day 1 原地融合画板（原生 768×1376 比例锁定，完整露出左桌台灯与整座木书架） -->
-          <div class="nook-plate-canvas" id="day1-plate-canvas">
-            <img class="plate-base" id="room-bg-day1" src="./assets/rooms/day1-nocat.webp" alt="初秋小窝" />
-            <div class="decor-layers" id="decor-layers"></div>
-            <div class="decor-slots-overlay" id="decor-slots-overlay"></div>
-          </div>
+          <div class="nook-world wide-mode" id="nook-world">
+            <!-- 2 屏全景宽房画板（5 套四季实景 pixel-aligned，完整保留全部自由摆件与明信片墙） -->
+            <div class="nook-plate-canvas wide-canvas" id="day1-plate-canvas">
+              <img class="plate-base" id="room-bg-day1" src="./assets/rooms/wide-autumn.webp" alt="团子的宽敞小窝" />
+              <div class="decor-layers" id="decor-layers"></div>
+              <div class="decor-slots-overlay" id="decor-slots-overlay"></div>
+            </div>
 
-          <!-- Day 30 重逢演化雪夜底图（离家跨入初冬雪夜时自然淡入） -->
-          <img class="bg-full" id="room-bg-day30" src="./assets/rooms/day30-nocat.webp" alt="初冬雪夜小窝" style="opacity:0;" />
-          <!-- 装扮模式「试看雪夜灯效」专属夜幕柔蓝氛围层 -->
-          <div class="night-preview-veil" id="night-preview-veil"></div>
+            <!-- 户外落日木廊等非宽幅实景底图 -->
+            <img class="bg-full" id="room-bg-day30" src="./assets/rooms/room-veranda.webp" alt="落日木廊小窝" style="opacity:0;" />
+            <!-- 装扮模式「试看雪夜灯效」专属夜幕柔蓝氛围层 -->
+            <div class="night-preview-veil" id="night-preview-veil"></div>
+
+            <!-- 窗外精准裁切雪花/细雨/春樱/萤火 + 屋内动态台灯/水母光晕 + 可拂金尘（锁定全景世界坐标！） -->
+            <canvas class="fx-canvas" id="atmosphere-canvas"></canvas>
+
+            <!-- 留守坐垫底层（团子起身溜达或出门旅行时，主坐垫稳稳留在原地绝不消失！） -->
+            <div class="tuanzi-cushion-underlay" id="tuanzi-cushion-underlay" aria-hidden="true">
+              <img id="tuanzi-cushion-underlay-img" src="./assets/decor/cushion-floral.webp" alt="" />
+            </div>
+
+            <!-- 活态团子动画层（多帧手绘动画 + 全屋 4 处自由走动：窗边看景 / 客厅主坐垫 / 展示墙 / 木门告别！） -->
+            <div class="tuanzi-actor pose-nap scene-wide" id="tuanzi-actor" title="点一点或滑一滑撸团子（歪头好奇、摸头蹭手、连摸踩奶翻肚皮、戳尾巴傲娇）">
+              <div class="tuanzi-ground-shadow" id="tuanzi-ground-shadow" aria-hidden="true"></div>
+              <img class="wand-teaser-fx" id="wand-teaser-fx" src="./assets/icons/feather-wand.webp" alt="" />
+              <img id="tuanzi-sprite" src="./assets/cat/tuanzi-nap.webp" alt="团子" />
+            </div>
+            <div class="zzz-layer" id="zzz-layer">
+              <span>z</span><span>z</span><span>z</span>
+            </div>
+
+            <!-- 场景彩蛋交互热区（风铃轻响 / 八音盒留声机旋律 / 常客阿胖，坐标自动跟随摆件槽位！） -->
+            <div class="windchime-hotspot" id="hotspot-windchime" title="轻碰贝壳风铃"></div>
+            <div class="musicbox-hotspot" id="hotspot-musicbox" title="轻点八音盒或留声机"></div>
+            <div class="apang-hotspot" id="hotspot-apang" title="摸摸来蹭午睡的大橘阿胖"></div>
+          </div>
           <div class="vignette-soft"></div>
-
-          <!-- 窗外精准裁切雪花/细雨/春樱/秋叶 + 屋内动态台灯光晕 + 可拂金尘 -->
-          <canvas class="fx-canvas" id="atmosphere-canvas"></canvas>
-
-          <!-- 留守绿花坐垫底层（团子起身出门或小跑回家时，坐垫稳稳留在原地绝不消失！） -->
-          <div class="tuanzi-cushion-underlay" id="tuanzi-cushion-underlay" aria-hidden="true">
-            <img src="./assets/cat/tuanzi-note.webp" alt="" />
-          </div>
-
-          <!-- 活态团子动画层（多帧手绘动画：走路出门/挥爪告别/踩奶/歪头眨眼/嚼鱼干/扑羽毛/洗脸/哈欠/揣手手） -->
-          <div class="tuanzi-actor pose-nap" id="tuanzi-actor" title="点一点或滑一滑撸团子（歪头好奇、摸头蹭手、连摸踩奶翻肚皮、戳尾巴傲娇）">
-            <div class="tuanzi-ground-shadow" id="tuanzi-ground-shadow" aria-hidden="true"></div>
-            <img class="wand-teaser-fx" id="wand-teaser-fx" src="./assets/icons/feather-wand.webp" alt="" />
-            <img id="tuanzi-sprite" src="./assets/cat/tuanzi-nap.webp" alt="团子" />
-          </div>
-          <div class="zzz-layer" id="zzz-layer">
-            <span>z</span><span>z</span><span>z</span>
-          </div>
-
-          <!-- 场景彩蛋交互热区（风铃轻响 / 八音盒旋律 / 常客阿胖） -->
-          <div class="windchime-hotspot" id="hotspot-windchime" title="轻碰贝壳风铃"></div>
-          <div class="musicbox-hotspot" id="hotspot-musicbox" title="轻点三花猫八音盒"></div>
-          <div class="apang-hotspot" id="hotspot-apang" title="摸摸来蹭午睡的大橘阿胖"></div>
         </div>
 
         <!-- 常规主场景 HUD（进入装扮模式时柔和隐藏） -->
@@ -89,6 +91,15 @@
             </div>
             <span class="charm-label">摇奖匣</span>
           </button>
+
+          <!-- 2 屏全景宽屋快捷区域切换胶囊 + 左右滑动边沿轻箭头 -->
+          <div class="room-zone-nav" id="room-zone-nav" aria-label="左右滑动逛小窝">
+            <button class="craft-btn rzn-btn" data-pan-zone="left">窗边</button>
+            <button class="craft-btn rzn-btn active" data-pan-zone="center">客厅</button>
+            <button class="craft-btn rzn-btn" data-pan-zone="right">展墙</button>
+          </div>
+          <button class="craft-btn pan-edge-cue left" id="btn-pan-left" aria-label="向左看窗边书桌">‹</button>
+          <button class="craft-btn pan-edge-cue right" id="btn-pan-right" aria-label="向右看明信片墙与门口">›</button>
 
           <!-- 窗台晒好的香酥小鱼干零食（含看视频双倍晒鱼干小徽） -->
           <div class="sill-drop-group" id="sill-drop-group" style="display:none;">
@@ -231,17 +242,18 @@
           </div>
 
           <div class="decor-drawer" id="decor-drawer">
-            <div class="drawer-tabs" id="decor-tabs">
+            <div class="drawer-tabs six" id="decor-tabs">
               <button class="craft-btn d-tab" data-dtab="scene">场景</button>
-              <button class="craft-btn d-tab active" data-dtab="desk">桌面</button>
-              <button class="craft-btn d-tab" data-dtab="shelf">木架</button>
-              <button class="craft-btn d-tab" data-dtab="window">窗格</button>
+              <button class="craft-btn d-tab active" data-dtab="left">窗边</button>
+              <button class="craft-btn d-tab" data-dtab="shelf">书架</button>
+              <button class="craft-btn d-tab" data-dtab="floor">地面</button>
+              <button class="craft-btn d-tab" data-dtab="wall">展墙</button>
               <button class="craft-btn d-tab" data-dtab="outfit">穿搭</button>
             </div>
-            <div class="decor-slot-hint" id="decor-slot-hint">点上方屋里任意虚线框，或点下方摆件立刻切换</div>
+            <div class="decor-slot-hint" id="decor-slot-hint">左右滑动房间或点上方虚线框，自由摆放家具与明信片</div>
             <div class="decor-grid" id="decor-grid"></div>
             <div class="drawer-footer">
-              <span id="decor-progress">已收集小窝珍品 4 / 18 件</span>
+              <span id="decor-progress">已收集小窝家具 9 / 35 件</span>
               <button class="craft-btn drawer-gacha-link" id="btn-decor-to-gacha">
                 <img src="./assets/icons/gacha-mini.webp" alt="" />
                 <span>去奶奶摇奖匣 ›</span>
@@ -524,6 +536,6 @@
     </aside>
   </main>
 
-  <script type="module" src="./app.js?v=20261129a"></script>
+  <script type="module" src="./app.js?v=20261130w"></script>
 </body>
 </html>
