@@ -6,7 +6,7 @@ import {OfflineMode,OFFLINE_REQUIRED,type OfflineInput} from './offline-mode';
 import {createPostcardRooms,settlePostcard} from '../lib/postcard-play';
 import {TuanziV2Controller,type TuanziGalleryPhotoRequest,type TuanziMainPuzzleRequest} from './tuanzi-v2-bridge';
 import {cacheServerLevels,isNetworkFailure,preferOfflineLevelRoom} from '../lib/offline-play';
-import {PuzzleBoard,DRAG_SLOP} from './puzzle-board';
+import {PuzzleBoard,DRAG_SLOP,selectHintPieceIds} from './puzzle-board';
 import {SocialPanel} from './social-panel';
 import {RoomInviteQueue,InviteSeenStore,pickIncomingInvite,type IncomingInvite,type InviteJob} from './friend-invite';
 import type {SocialPlayer,SocialSnapshot} from './social-types';
@@ -66,12 +66,36 @@ export class GameApp{
  private readonly postcards:ReturnType<typeof createPostcardRooms>;
  private readonly tuanziV2:TuanziV2Controller;
  private postcardRewardCoins=0;
+ private postcardCompletion:{
+  uid:string;
+  cardId:string;
+  pieces:number;
+  coinsAwarded:number;
+  ticketsAwarded:number;
+  newlyDeveloped:boolean;
+  newlyCleared48:boolean;
+  unlockedGallery:boolean;
+  galleryPhotoId:string;
+  canDouble:boolean;
+  doubleClaimed:boolean;
+  doubleBonusCoins:number;
+  doubleBonusTickets:number;
+  synced:boolean;
+ }|null=null;
  private get offlineRoom(){return this.offline?.isRoom(this.room?.ticket?.room?.id)??false;}
  private get postcardRoom(){return this.postcards?.isRoom(this.room?.ticket?.room?.id)??false;}
  private get localRoom(){return this.offlineRoom||this.postcardRoom;}
- private openTuanziV2(screen?:string){
+ private openTuanziV2(screen?:string,cardUid?:string){
   if(!this.tuanziV2?.available){this.note('团子的小窝当前平台暂未开放');return;}
-  this.tuanziV2.open(screen);
+  this.tuanziV2.open(screen,cardUid);
+ }
+ private async watchTuanziRewardedAd(placementId:string):Promise<'completed'|'closed'|'failed'|'unavailable'>{
+  if(!this.supplyAdAvailable)return 'unavailable';
+  const unit=this.rewardedSlot().unit;
+  if(!unit)return 'unavailable';
+  try{
+   return this.telemetry?.adEnabled?await this.telemetry.watchRewardedAd('daily_ad_reward',unit,{reward_kind:'tuanzi_v2:'+(placementId||'unknown')}):await this.platform.watchAd(unit);
+  }catch{return 'failed';}
  }
  private async openGalleryForTuanziPhoto(req:TuanziGalleryPhotoRequest){
   if(!req||!req.photoId)return;
@@ -87,16 +111,19 @@ export class GameApp{
   this.invalidate();
  }
  private async openTuanziMainPuzzle(req:TuanziMainPuzzleRequest){
-  if(!req||!req.photoId)return;
-  const pieces=req.pieces>=300?300:req.pieces>=108?108:48;
-  const cols=pieces===300?20:pieces===108?12:8;
-  const rows=pieces===300?15:pieces===108?9:6;
+  const cardId=req?.cardId||req?.photoId;
+  if(!req||!cardId)return;
+  const pieces=req.pieces>=300?300:req.pieces>=108?108:req.pieces>=48?48:24;
+  const cols=pieces===300?20:pieces===108?12:pieces===48?8:6;
+  const rows=pieces===300?15:pieces===108?9:pieces===48?6:4;
   const src=this.tuanziV2.resolveAssetUrl(req.imageSrc);
-  const imageId='tuanzi-cn-'+req.photoId;
-  photoMap.set(imageId,{id:imageId,title:req.title||'华夏明信片',src,thumbSrc:src,category:'华夏明信片',width:960,height:640});
+  const thumbSrc=req.thumbSrc?this.tuanziV2.resolveAssetUrl(req.thumbSrc):src;
+  const imageId='tuanzi-cn-'+cardId;
+  photoMap.set(imageId,{id:imageId,title:req.title||'华夏明信片',src,thumbSrc,category:'华夏明信片',width:960,height:640});
   this.postcardRewardCoins=0;
+  this.postcardCompletion=null;
   try{
-   const ticket=this.postcards.open({cardId:req.photoId,imageId,title:req.title||'华夏明信片',src,thumbSrc:src,width:960,height:640,cols,rows,pieces});
+   const ticket=this.postcards.open({cardId,uid:req.uid,returnScreen:req.returnScreen||'mailbox',alreadyDeveloped:req.alreadyDeveloped,imageId,title:req.title||'华夏明信片',src,thumbSrc,width:960,height:640,cols,rows,pieces});
    await this.attachTicket(ticket);
   }catch(error){
    this.note(errorText(error));
@@ -251,16 +278,10 @@ export class GameApp{
    onChange:()=>this.invalidate(),
    onOpenMainPuzzle:req=>void this.openTuanziMainPuzzle(req),
    onOpenGalleryPhoto:req=>void this.openGalleryForTuanziPhoto(req),
+   getPostcardProgress:(cardId,pieces)=>this.postcards.progress(cardId,pieces),
    onClose:()=>{void this.loadGallery();void this.tuanziV2.refreshSummary(this.ownerKey(),true);},
    onNote:msg=>this.note(msg),
-   watchRewardedAd:async(placementId:string)=>{
-    if(!this.supplyAdAvailable)return 'unavailable';
-    const unit=this.rewardedSlot().unit;
-    if(!unit)return 'unavailable';
-    try{
-     return this.telemetry?.adEnabled?await this.telemetry.watchRewardedAd('daily_ad_reward',unit,{reward_kind:'tuanzi_v2:'+(placementId||'unknown')}):await this.platform.watchAd(unit);
-    }catch{return 'failed';}
-   },
+   watchRewardedAd:(placementId:string)=>this.watchTuanziRewardedAd(placementId),
   });
   try{const consent=JSON.parse(platform.storage.get(MOBILE_PRIVACY_CONSENT_KEY)||'null');this.privacyAccepted=consent?.version===MOBILE_PRIVACY_VERSION&&consent?.necessary===true&&consent?.hongKongStorage===true;}catch{}
   try{this.settingsTipSeen=platform.storage.get(settingsTipKey)==='1';}catch{}
@@ -547,8 +568,8 @@ export class GameApp{
  private openCollection(tab:ListView['collectionTab']){this.navigate('collection',{collectionTab:tab});}
  private openPackGallery(id:string){this.navigate('gallery',{packId:id,source:this.collection?.packs.find(pack=>pack.id===id)?.unlock==='ad'?'all':'owned',unplayedOnly:false});}
  private selectAlbum(id:string){this.changeListView(()=>{this.albumId=id;});}
- private exitRoom(){if(this.offlineRoom&&!this.ready){this.leaveRoom();this.roomReturn=null;this.roomReturnStack=[];this.roomReturnFrames=[];this.routeStack=[];this.routeFrames=[];this.enterOffline();return;}this.ensureListOwner();const level=this.offlineRoom?undefined:this.room?.snapshot.levelId,clear=this.room?.snapshot.mobileResult?.levelClear,complete=clear&&(clear.chapterComplete||clear.nextLevelId===null),nextLevelId=complete?clear?.nextLevelId:null,nextChapter=this.chapterForLevel(nextLevelId),target=this.roomReturn;if(nextLevelId)this.storyChapterId=nextChapter?.id??null;this.leaveRoom();this.roomReturn=null;this.routeStack=target?this.roomReturnStack:[];this.routeFrames=target?this.roomReturnFrames:[];this.roomReturnStack=[];this.roomReturnFrames=[];if(level){// Back to the story page while the played chapter still has unfinished levels, in any chapter.
-const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels.some(item=>item.status!=='cleared'):!!this.beginnerChapter);if(resume&&played)this.storyChapterId=played.id;this.navigate(nextLevelId||resume?'chapter':'lobby');}else if(target){this.restoreListView(target);this.finishNavigation();}else this.navigate('lobby');}
+ private exitRoom(options?:{returnToTuanzi?:boolean}){if(this.offlineRoom&&!this.ready){this.leaveRoom();this.roomReturn=null;this.roomReturnStack=[];this.roomReturnFrames=[];this.routeStack=[];this.routeFrames=[];this.enterOffline();return;}this.ensureListOwner();const isPostcard=this.postcardRoom,postcardPic=isPostcard&&this.room?this.postcards.cardOf(this.room.snapshot.id):null,postcardDone=Boolean(this.room?.snapshot.completedAt),postcardPlaced=isPostcard&&this.room?placedCount(this.room.state):0,postcardTotal=isPostcard&&this.room?this.room.state.cols*this.room.state.rows:0;if(isPostcard&&this.room)this.room.flushSoloNow();const level=this.offlineRoom?undefined:this.room?.snapshot.levelId,clear=this.room?.snapshot.mobileResult?.levelClear,complete=clear&&(clear.chapterComplete||clear.nextLevelId===null),nextLevelId=complete?clear?.nextLevelId:null,nextChapter=this.chapterForLevel(nextLevelId),target=this.roomReturn;if(nextLevelId)this.storyChapterId=nextChapter?.id??null;this.leaveRoom();this.roomReturn=null;this.routeStack=target?this.roomReturnStack:[];this.routeFrames=target?this.roomReturnFrames:[];this.roomReturnStack=[];this.roomReturnFrames=[];if(level){// Back to the story page while the played chapter still has unfinished levels, in any chapter.
+const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels.some(item=>item.status!=='cleared'):!!this.beginnerChapter);if(resume&&played)this.storyChapterId=played.id;this.navigate(nextLevelId||resume?'chapter':'lobby');}else if(target){this.restoreListView(target);this.finishNavigation();}else this.navigate('lobby');if(isPostcard&&options?.returnToTuanzi!==false){if(!postcardDone&&postcardPlaced>0)this.note('已保存明信片进度（'+postcardPlaced+'/'+postcardTotal+'），下次进来接着拼');void this.tuanziV2?.refreshSummary(this.ownerKey(),true);this.openTuanziV2(postcardPic?.returnScreen||'mailbox',postcardPic?.uid);}}
  private closeModal(){if(this.modal==='orientation'){this.confirmOrientation();return;}if(this.modal==='welcome'){this.closeWelcome();return;}if(this.modal==='levelComic'){const back=this.comicPage?.returnTo;this.showModal(back&&this.room?'completion':null);return;}if(this.modal==='completion'&&(this.localRoom||this.room?.snapshot.levelId))this.exitRoom();else this.showModal(null);}
  private filterView:ListView|null=null;
  private finishFilters(){const changed=this.filterView&&this.listViewKey(this.filterView)!==this.listViewKey();if(changed){this.scroll=0;if(this.route==='lobby'){const serverChanged=this.filterView!.direction!==this.direction||this.filterView!.filterCount!==this.filterCount||this.filterView!.openOnly!==this.openOnly||this.filterView!.activeOnly!==this.activeOnly;if(serverChanged){this.lobbySerial++;this.rooms=[];this.lobbyCursor=null;void this.loadLobby();}}}this.filterView=null;}
@@ -830,7 +851,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
    if(this.room===room)await network.drop(group.id,0,0);
   });
  }
- private leaveRoom(){this.telemetry?.endAttempt('quit');if(this.room)this.inviteQueue?.cancel(this.room.ticket.room.id);this.storyIntro=null;this.roomVariant=null;this.stopStoryFrame();this.clearCompletionTransition();this.cheer?.close();this.cheer=null;this.stopCheers();this.cursor?.stop();this.cursor=null;this.cursorVisible=false;this.detachRoom?.();this.unsubscribeRoom?.();this.room?.leave();this.realtime?.close();this.realtime=null;this.board?.destroy?.();this.detachRoom=null;this.unsubscribeRoom=null;this.setCompletionPhase('idle');this.room=null;this.board=null;this.aid=null;}
+ private leaveRoom(){this.telemetry?.endAttempt('quit');if(this.room)this.inviteQueue?.cancel(this.room.ticket.room.id);this.storyIntro=null;this.roomVariant=null;this.stopStoryFrame();this.clearCompletionTransition();this.cheer?.close();this.cheer=null;this.stopCheers();this.cursor?.stop();this.cursor=null;this.cursorVisible=false;this.detachRoom?.();this.unsubscribeRoom?.();this.room?.leave();this.realtime?.close();this.realtime=null;this.board?.destroy?.();this.detachRoom=null;this.unsubscribeRoom=null;this.setCompletionPhase('idle');this.room=null;this.board=null;this.aid=null;this.postcardCompletion=null;}
  private async attachTicket(ticket:RoomTicket){
   this.clearCompletionTransition();
   if(this.destroyed||this.needsPrivacyChoice||this.client.authRequired)return;
@@ -862,17 +883,17 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
   // 回忆变奏关: set before the room attaches, so a wind room's kept pieces are drawn where the player left them.
   this.roomVariant=this.storyRoomVariant(ticket,room);if(this.roomVariant)board.setVariant(boardVariant(this.roomVariant,ticket.room.id));board.setTheme(this.stage.theme);board.soundUrl='assets/audio/mobile-snap.wav';board.chimeUrl='assets/audio/mobile-coin.wav';board.teammateSoundEnabled=this.teammateSoundEnabled===true;{const self=room.snapshot.members.find(member=>member.id===ticket.playerId);if(self)board.selfPlayer={name:self.name,color:self.color};}board.onNotice=message=>this.note(message);board.drawDecoration=(value,rect)=>this.stage.decoration(value,rect);board.selfDecoration=this.client.profile?.collection?.equipped??null;board.viewLocked=this.viewLocked;this.detachRoom=room.attach(board);
   if(!local){const cursor=new CursorClient(ticket.room.id,ticket.token,ticket.playerId,cursors=>board.setCursors(enrichCursorsFromMembers(cursors,room.snapshot.members as readonly CursorMemberMeta[])),()=>room.connected,()=>this.hidden||this.route!=='room'||this.modalBlocksInput,{retainUntilLeave:true,realtime:realtime??undefined,fetch:this.client.fetchLike,randomId:()=>this.platform.randomId(),now:()=>Date.now(),performanceNow:()=>Date.now(),subscribeVisibility:fn=>{const hide=this.platform.onHide(fn),show=this.platform.onShow(()=>fn());return()=>{hide();show();};}});this.cursor=cursor;board.onCursor=point=>cursor.point(point);cursor.start();realtime?.setHidden(this.hidden);realtime?.start();}
-  this.cheer=this.cheersEnabled?new CheerClient({roomId:ticket.room.id,token:ticket.token,playerId:ticket.playerId,name:ticket.room.members.find(member=>member.id===ticket.playerId)?.name??this.client.profile?.name??'我',fetch:this.client.fetchLike,realtime,randomId:()=>{const id=this.platform.randomId().replace(/-/g,'').toLowerCase();return /^[a-f0-9]{32}$/.test(id)?id:Array.from({length:32},()=>Math.floor(Math.random()*16).toString(16)).join('');},onCheer:(cheer,own)=>this.receiveCheer(room,cheer,own)}):null;
+  this.cheer=!local&&this.cheersEnabled?new CheerClient({roomId:ticket.room.id,token:ticket.token,playerId:ticket.playerId,name:ticket.room.members.find(member=>member.id===ticket.playerId)?.name??this.client.profile?.name??'我',fetch:this.client.fetchLike,realtime,randomId:()=>{const id=this.platform.randomId().replace(/-/g,'').toLowerCase();return /^[a-f0-9]{32}$/.test(id)?id:Array.from({length:32},()=>Math.floor(Math.random()*16).toString(16)).join('');},onCheer:(cheer,own)=>this.receiveCheer(room,cheer,own)}):null;
   this.cheer?.setActive(this.modal==='completion');
   this.unsubscribeRoom=room.subscribe(()=>{this.syncCompletion(room);this.checkVariantCompany(room);});
   const photo=activeRoomPhoto(ticket.room,photoMap.get(ticket.room.puzzle.imageId));this.roomImage=this.client.asset(ticket.room.customImage?customPhoto(ticket.room.customImage,ticket.room.id).src:photo?.src??'');
   this.beginStoryIntro((ticket.room as typeof ticket.room&{levelId?:string}).levelId);
-  this.invalidate();if(this.nineGridRoom)board.setUnderlay(Date.now()+86400000);else if(!local)void this.loadAssistance();
+  this.invalidate();if(this.nineGridRoom)board.setUnderlay(Date.now()+86400000);else if(postcard)this.aid={grants:[],freeRemaining:{hint:3,underlay:99},newcomerProtected:false,serverTime:Date.now()};else if(!local)void this.loadAssistance();
   try{if(!this.roomImage)throw Error('这张拼图的图片暂不可用');await board.setImage(this.roomImage);if(this.room!==room||this.board!==board)return;this.imageReady=board.imagePreparation.phase==='ready';this.roomViewPending=this.imageReady;}catch(error){if(this.room!==room||this.board!==board)return;this.imageError=errorText(error);this.note(this.imageError,true);}this.invalidate();
  }
  private syncCompletion(room:RoomClient){
   if(this.room!==room)return;const chapter=this.chapterForLevel(this.room.snapshot.levelId??this.room.snapshot.mobileResult?.levelClear?.levelId);if(chapter)this.syncComicClear(chapter);if(!room.snapshot.completedAt)this.completionLive=true;
-  if(room.snapshot.completedAt&&this.completedId!==room.snapshot.id){this.completedId=room.snapshot.id;if(this.nineGridRoom)this.note('九格已拼好，可以重新摆放继续测试');else{this.telemetry?.endAttempt('win');this.telemetry?.milestone('new_user','完成首局拼图');this.telemetry?.milestone('global','完成任意拼图');const clearedLevelId=room.snapshot.levelId??room.snapshot.mobileResult?.levelClear?.levelId;if(clearedLevelId==='ch1-1')this.telemetry?.milestone('global','通关故事1-1');if(chapter?.id==='ch1'&&(room.snapshot.mobileResult?.levelClear?.chapterComplete===true||chapter.levels.every(lv=>lv.status==='cleared'||lv.id===clearedLevelId)))this.telemetry?.milestone('global','通关第一章');if(this.offlineRoom){room.flushSoloNow();}else if(this.postcardRoom){room.flushSoloNow();const pic=this.postcards.cardOf(room.snapshot.id);if(pic){const bonus=pic.pieces>=300?120:pic.pieces>=108?60:30;void this.client.post<{applied?:number}>('/api/mobile/tuanzi-v2/wallet',{source:'main-postcard:'+pic.cardId+':'+pic.pieces,delta:bonus}).then(res=>{this.postcardRewardCoins=res?.applied??0;settlePostcard(this.platform.storage,pic.cardId);void this.client.refresh().catch(()=>{});this.invalidate();}).catch(()=>{});}}else{void this.client.refresh().then(()=>this.checkLevelMilestone()).catch(()=>{});void this.loadCollection();void this.loadGallery();void this.tuanziV2?.refreshSummary(this.ownerKey(),true);}if(this.completionLive&&this.imageReady&&this.board)this.beginCompletionTransition();else{if(this.board)this.board.completionReveal=1;this.showModal('completion');}}}if(this.offlineRoom&&room.snapshot.completedAt)this.syncOffline();this.invalidate();
+  if(room.snapshot.completedAt&&this.completedId!==room.snapshot.id){this.completedId=room.snapshot.id;if(this.nineGridRoom)this.note('九格已拼好，可以重新摆放继续测试');else{this.telemetry?.endAttempt('win');this.telemetry?.milestone('new_user','完成首局拼图');this.telemetry?.milestone('global','完成任意拼图');const clearedLevelId=room.snapshot.levelId??room.snapshot.mobileResult?.levelClear?.levelId;if(clearedLevelId==='ch1-1')this.telemetry?.milestone('global','通关故事1-1');if(chapter?.id==='ch1'&&(room.snapshot.mobileResult?.levelClear?.chapterComplete===true||chapter.levels.every(lv=>lv.status==='cleared'||lv.id===clearedLevelId)))this.telemetry?.milestone('global','通关第一章');if(this.offlineRoom){room.flushSoloNow();}else if(this.postcardRoom){room.flushSoloNow();const pic=this.postcards.cardOf(room.snapshot.id);if(pic){const pendingState={uid:pic.uid||'',cardId:pic.cardId,pieces:pic.pieces,coinsAwarded:0,ticketsAwarded:0,newlyDeveloped:false,newlyCleared48:false,unlockedGallery:false,galleryPhotoId:'',canDouble:false,doubleClaimed:false,doubleBonusCoins:0,doubleBonusTickets:0,synced:false};this.postcardCompletion=pendingState;void this.client.post<{uid?:string;coinsAwarded?:number;ticketsAwarded?:number;newlyDeveloped?:boolean;newlyCleared48?:boolean;unlockedGallery?:boolean;galleryPhotoId?:string;canDouble?:boolean;doubleClaimed?:boolean}>('/api/mobile/tuanzi-v2/postcard/complete',{uid:pic.uid||'',cardId:pic.cardId,pieces:pic.pieces}).then(res=>{if(this.room===room){this.postcardCompletion={uid:res?.uid||pic.uid||pic.cardId,cardId:pic.cardId,pieces:pic.pieces,coinsAwarded:res?.coinsAwarded??0,ticketsAwarded:res?.ticketsAwarded??0,newlyDeveloped:res?.newlyDeveloped===true,newlyCleared48:res?.newlyCleared48===true,unlockedGallery:res?.unlockedGallery===true,galleryPhotoId:res?.galleryPhotoId||'',canDouble:res?.canDouble===true,doubleClaimed:res?.doubleClaimed===true,doubleBonusCoins:0,doubleBonusTickets:0,synced:true};}this.postcardRewardCoins=res?.coinsAwarded??0;settlePostcard(this.platform.storage,pic.cardId,pic.pieces);void this.client.refresh().catch(()=>{});void this.loadGallery();void this.tuanziV2?.refreshSummary(this.ownerKey(),true);this.invalidate();}).catch(()=>{if(this.room===room&&this.postcardCompletion===pendingState){this.postcardCompletion={...pendingState,synced:true};this.invalidate();}});}}else{void this.client.refresh().then(()=>this.checkLevelMilestone()).catch(()=>{});void this.loadCollection();void this.loadGallery();void this.tuanziV2?.refreshSummary(this.ownerKey(),true);}if(this.completionLive&&this.imageReady&&this.board)this.beginCompletionTransition();else{if(this.board)this.board.completionReveal=1;this.showModal('completion');}}}if(this.offlineRoom&&room.snapshot.completedAt)this.syncOffline();this.invalidate();
  }
  private clearCompletionTransition(){if(this.completionFxFrame!=null)this.platform.cancelFrame(this.completionFxFrame);this.completionFxFrame=null;this.completionFx=null;this.completionFxRect=null;this.completionCheerQueue=[];this.completionLive=false;this.settleButtonRect=null;}
  private beginCompletionTransition(){
@@ -942,6 +963,37 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
  private async activateAssistance(kind:'hint'|'underlay'){
   if(this.offlineRoom){this.note(OFFLINE_REQUIRED);return;}
   if(!this.room||!this.aid)return;if(this.activeAid(kind))return;
+  if(this.postcardRoom){
+   const board=this.board,aid=this.aid,now=Date.now();if(!board)return;
+   if(kind==='underlay'){
+    aid.grants=[...aid.grants.filter(g=>g.kind!=='underlay'),{kind:'underlay',requestId:this.platform.randomId(),expiresAt:now+30000,startedAt:now}];
+    this.applyAssistance();this.note('底图已开启 30 秒');return;
+   }
+   const ids=selectHintPieceIds(board.state,[],{},{count:3});
+   if(!ids.length){this.note('所有拼块都已归位啦');return;}
+   const freeLeft=aid.freeRemaining?.hint??0;
+   if(freeLeft>0){
+    if(aid.freeRemaining)aid.freeRemaining.hint=freeLeft-1;
+    aid.grants=[...aid.grants.filter(g=>g.kind!=='hint'),{kind:'hint',requestId:this.platform.randomId(),pieceIds:ids,expiresAt:now+3600000,lasting:true}];
+    this.applyAssistance();this.note('已标出提示拼块，拼好前一直有效');return;
+   }
+   if(!this.supplyAdAvailable){this.note('本局免费提示已用完，可以点「底图」对照拼哦');return;}
+   await this.run(async()=>{
+    const room=this.room!,requestId=this.platform.randomId();
+    const challenge=await this.client.post<{rewardToken:string}>('/api/mobile/tuanzi-v2/ad/challenge',{placement:'puzzleHint',requestId},5000);
+    const outcome=await this.watchTuanziRewardedAd('tuanzi_puzzle_hint');
+    if(outcome!=='completed'){
+     void this.client.post('/api/mobile/tuanzi-v2/ad/cancel',{placement:'puzzleHint',requestId,rewardToken:challenge.rewardToken}).catch(()=>{});
+     throw Error(outcome==='closed'?'广告未完整观看，未开启提示':'广告暂时加载不出来，请稍后再试');
+    }
+    await this.client.post('/api/mobile/tuanzi-v2/ad/redeem',{placement:'puzzleHint',requestId,rewardToken:challenge.rewardToken,completed:true});
+    if(this.room!==room||!this.board||!this.aid)return;
+    const freshIds=selectHintPieceIds(this.board.state,[],{},{count:3});
+    this.aid.grants=[...this.aid.grants.filter(g=>g.kind!=='hint'),{kind:'hint',requestId,pieceIds:freshIds,expiresAt:Date.now()+3600000,lasting:true}];
+    this.applyAssistance();this.note('已标出新的提示拼块，拼好前一直有效');
+   });
+   return;
+  }
   await this.run(async()=>{const room=this.room!,key='aid-ad:'+room.ticket.room.id+':'+kind,headers={Authorization:'Bearer '+room.ticket.token,'Content-Type':'application/json'},path='/api/rooms/'+room.ticket.room.id+'/assistance',context='room/'+room.ticket.room.id,storageKey='jigsaw:ad:'+this.platform.config.apiBase+':'+(this.client.profile?.code??'')+':'+key;
    let pending:any=null;try{const stored=JSON.parse(this.platform.storage.get(storageKey)||'null');if(stored?.kind===kind&&stored.context===context&&stored.completed===true)pending=stored;}catch{}
    const requestId=pending?.requestId??this.attempt(key),wantLasting=kind==='hint';if(pending&&!wantLasting)delete pending.lasting;let usedAd=!!pending,data:any;
@@ -1023,6 +1075,31 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
    this.telemetry?.milestone('global','解锁图包或合成装饰');
    try{this.platform.playSound?.('assets/audio/mobile-coin.wav');}catch{}
    this.note('「'+title+'」已永久解锁'+(resumed||'，可以开拼了'));
+  });
+ }
+ private async claimPostcardDouble(){
+  const comp=this.postcardCompletion;
+  if(!comp||!comp.canDouble||comp.doubleClaimed)return;
+  await this.run(async()=>{
+   if(!this.supplyAdAvailable)throw Error('广告暂未开放，暂时无法翻倍领取');
+   const room=this.room,requestId=this.platform.randomId(),cardUid=comp.uid||comp.cardId,baseCoins=Math.max(30,comp.coinsAwarded||30);
+   const challenge=await this.client.post<{rewardToken:string}>('/api/mobile/tuanzi-v2/ad/challenge',{placement:'puzzleDouble',requestId,cardUid},5000);
+   const outcome=await this.watchTuanziRewardedAd('tuanzi_puzzle_double');
+   if(outcome!=='completed'){
+    void this.client.post('/api/mobile/tuanzi-v2/ad/cancel',{placement:'puzzleDouble',requestId,rewardToken:challenge.rewardToken}).catch(()=>{});
+    throw Error(outcome==='closed'?'广告未完整观看，本次奖励未翻倍':'广告暂时加载不出来，请稍后再试');
+   }
+   const data=await this.client.post<{extraCoins?:number;extraTickets?:number}>('/api/mobile/tuanzi-v2/ad/redeem',{placement:'puzzleDouble',requestId,rewardToken:challenge.rewardToken,completed:true,baseCoins,cardUid,applyTicketToState:true});
+   if(this.room===room&&this.postcardCompletion){
+    const extraCoins=data?.extraCoins??baseCoins,extraTickets=data?.extraTickets??0;
+    this.postcardCompletion={...this.postcardCompletion,canDouble:false,doubleClaimed:true,doubleBonusCoins:extraCoins,doubleBonusTickets:extraTickets};
+    this.postcardRewardCoins=(this.postcardCompletion.coinsAwarded||0)+extraCoins;
+   }
+   try{this.platform.playSound?.('assets/audio/mobile-coin.wav');}catch{}
+   await this.client.refresh();
+   void this.tuanziV2?.refreshSummary(this.ownerKey(),true);
+   this.note('双倍奖励已到账：金币 +'+(data?.extraCoins??baseCoins)+((data?.extraTickets??0)>0?'、副券 +'+(data?.extraTickets??0):''));
+   this.invalidate();
   });
  }
  /** One completed rewarded ad doubles a finished room's base completion coins & fragments once.
@@ -1461,7 +1538,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
  private toolActive(kind:string){return kind==='organize'?Date.now()<=this.organizeArmedUntil:kind==='edge'?!!this.board?.edgeOnly:kind==='locate'?!!this.board?.locating:kind==='hint'||kind==='underlay'?!!this.activeAid(kind):false;}
  private drawAidBadge(kind:string,right:number,y:number){
   if(kind!=='hint'&&kind!=='underlay')return;const s=this.stage,c=s.ctx,active=this.activeAid(kind),free=this.aid?.freeRemaining?.[kind]??0,pending=!this.aid||this.busy;
-  const badge=active?this.aidBadge(kind):pending?'读取中':this.aid?.newcomerProtected?'新手免费':free>0?'免费'+free+'次':'看广告',ad=!active&&!pending&&!this.aid?.newcomerProtected&&free===0,bw=s.measure(badge,10,600)+8,bx=right-bw;
+  const badge=active?this.aidBadge(kind):pending?'读取中':this.aid?.newcomerProtected?'新手免费':free>=50?'免费':free>0?'免费'+free+'次':'看广告',ad=!active&&!pending&&!this.aid?.newcomerProtected&&free===0,bw=s.measure(badge,10,600)+8,bx=right-bw;
   c.fillStyle=s.color(ad?'#ba667e':active?'#fae7b8':pending?'#eee7db':'#f2efd8');c.fillRect(bx,y,bw,16);s.text(badge,bx+4,y+2,10,ad?'#fffaf0':active?'#83542f':'#7a7244',600,bw-6);
  }
  private roomIcon(kind:string){return kind==='orientation'?'orientation':kind==='organize'?'piece':kind==='more'?'tools':kind==='chat'?'chat':kind;}

@@ -405,3 +405,92 @@ test('Main-game room completions accelerate away Tuanzi trips or grant tickets (
  const doneNextDay=solveRoom([{id:ownerId,token:rNextDay.token}],rNextDay);
  assert.equal(doneNextDay.mobileResult.tuanziBonus.mode,'ticket');
 });
+
+test('tuanzi-v2 native main-game postcard completion: atomic 24p development, gallery unlock, double-reward ticket sync, and 48p bonus',t=>{
+ let now=Date.UTC(2026,10,30,10,0,0);
+ const service=createMobileService({now:()=>now,adEnabled:true});
+ t.after(()=>service.close());
+ const playerId=randomBytes(32).toString('hex');
+ const call=(url,body)=>service.handle({identity:playerId,method:body===undefined?'GET':'POST',url,body});
+ const ok=(url,body)=>{const r=call(url,body);assert.equal(r.status,200,`expected 200 on ${url}: ${JSON.stringify(r.data)}`);return r.data;};
+ const reqId=()=>randomBytes(16).toString('hex');
+
+ // Seed initial state with an undeveloped cn-hangzhou postcard
+ ok('/api/mobile/tuanzi-v2/sync',{
+  state:{
+   version:4,
+   now,
+   status:'home',
+   trip:null,
+   postcards:[{uid:'pc-starter-hz',templateId:'cn-hangzhou',read:false,developed:false}],
+   unlockedMainGallery:['grandma-shop'],
+   cleared48Postcards:[],
+   tickets:1,
+   logs:[],
+  },
+ });
+ const coinsBefore=ok('/api/mobile/tuanzi-v2/state').coins;
+ const galleryBefore=ok('/api/mobile/gallery');
+ assert.ok(!galleryBefore.tuanziImageIds.includes('tuanzi-cn-hangzhou'),'locked before 24p completion');
+
+ // 1. Complete 24p postcard via native main-game PuzzleBoard endpoint
+ const done24=ok('/api/mobile/tuanzi-v2/postcard/complete',{uid:'pc-starter-hz',cardId:'cn-hangzhou',pieces:24});
+ assert.equal(done24.newlyDeveloped,true);
+ assert.equal(done24.coinsAwarded,30);
+ assert.equal(done24.ticketsAwarded,1);
+ assert.equal(done24.unlockedGallery,true);
+ assert.equal(done24.galleryPhotoId,'tuanzi-cn-hangzhou');
+ assert.equal(done24.canDouble,true);
+ assert.equal(done24.coins,coinsBefore+30);
+ assert.ok(done24.unlockedImageIds.includes('tuanzi-cn-hangzhou'));
+
+ // Cloud state & main-game Gallery immediately reflect development + ticket + unlock
+ const stAfter24=ok('/api/mobile/tuanzi-v2/state');
+ assert.equal(stAfter24.state.postcards[0].developed,true);
+ assert.equal(stAfter24.state.postcards[0].read,true);
+ assert.equal(stAfter24.state.tickets,2);
+ const galleryAfter=ok('/api/mobile/gallery');
+ assert.ok(galleryAfter.tuanziImageIds.includes('tuanzi-cn-hangzhou'),'unlocked immediately in main-game Gallery');
+
+ // 2. Re-completing 24p is strictly idempotent (zero duplicate coins/tickets)
+ const replay24=ok('/api/mobile/tuanzi-v2/postcard/complete',{uid:'pc-starter-hz',cardId:'cn-hangzhou',pieces:24});
+ assert.equal(replay24.newlyDeveloped,false);
+ assert.equal(replay24.coinsAwarded,0);
+ assert.equal(replay24.ticketsAwarded,0);
+ assert.equal(replay24.coins,coinsBefore+30);
+
+ // 3. Native CompletionPanel double-reward ad credits +30 coins AND +1 ticket atomically
+ const dblReq=reqId();
+ const chal=ok('/api/mobile/tuanzi-v2/ad/challenge',{placement:'puzzleDouble',requestId:dblReq,cardUid:'pc-starter-hz'});
+ const redeemed=ok('/api/mobile/tuanzi-v2/ad/redeem',{
+  placement:'puzzleDouble',
+  requestId:dblReq,
+  rewardToken:chal.rewardToken,
+  completed:true,
+  baseCoins:30,
+  cardUid:'pc-starter-hz',
+  applyTicketToState:true,
+ });
+ assert.equal(redeemed.extraCoins,30);
+ assert.equal(redeemed.extraTickets,1);
+ assert.equal(redeemed.coins,coinsBefore+60);
+ assert.equal(ok('/api/mobile/tuanzi-v2/state').state.tickets,3);
+
+ // Duplicate double-reward for same cardUid is blocked
+ const dupChal=call('/api/mobile/tuanzi-v2/ad/challenge',{placement:'puzzleDouble',requestId:reqId(),cardUid:'pc-starter-hz'});
+ assert.equal(dupChal.status,409);
+ assert.equal(dupChal.data.code,'TUANZI_AD_ALREADY_CLAIMED');
+
+ // 4. Completing 48p challenge awards +50 coins and +1 ticket once, idempotent on replay
+ const done48=ok('/api/mobile/tuanzi-v2/postcard/complete',{uid:'pc-starter-hz',cardId:'cn-hangzhou',pieces:48});
+ assert.equal(done48.newlyCleared48,true);
+ assert.equal(done48.coinsAwarded,50);
+ assert.equal(done48.ticketsAwarded,1);
+ assert.equal(done48.coins,coinsBefore+110);
+ assert.equal(ok('/api/mobile/tuanzi-v2/state').state.tickets,4);
+
+ const replay48=ok('/api/mobile/tuanzi-v2/postcard/complete',{uid:'pc-starter-hz',cardId:'cn-hangzhou',pieces:48});
+ assert.equal(replay48.newlyCleared48,false);
+ assert.equal(replay48.coinsAwarded,0);
+ assert.equal(replay48.ticketsAwarded,0);
+});

@@ -33,10 +33,15 @@ export type TuanziInboxItem={
 };
 
 export type TuanziMainPuzzleRequest={
+ uid?:string;
+ cardId?:string;
  photoId:string;
  title:string;
  imageSrc:string;
+ thumbSrc?:string;
  pieces:number;
+ returnScreen?:'mailbox'|'scrapbook'|'nook';
+ alreadyDeveloped?:boolean;
 };
 
 export type TuanziGalleryPhotoRequest={
@@ -73,6 +78,7 @@ interface HostBridgeGlobal{
   close:()=>void;
   openPuzzle:(req:TuanziMainPuzzleRequest)=>void;
   openGalleryPhoto:(req:TuanziGalleryPhotoRequest)=>void;
+  getPostcardProgress?:(cardId:string,pieces?:number)=>{placed:number;total:number}|null;
  };
  reportSummary:(summary:Partial<TuanziV2Summary>)=>void;
 }
@@ -113,6 +119,7 @@ export class TuanziV2Controller{
    onChange:()=>void;
    onOpenMainPuzzle:(req:TuanziMainPuzzleRequest)=>void;
    onOpenGalleryPhoto?:(req:TuanziGalleryPhotoRequest)=>void;
+   getPostcardProgress?:(cardId:string,pieces?:number)=>{placed:number;total:number}|null;
    onClose?:()=>void;
    onNote:(msg:string)=>void;
    watchRewardedAd:(placementId:string)=>Promise<'completed'|'closed'|'failed'|'unavailable'>;
@@ -146,9 +153,9 @@ export class TuanziV2Controller{
   try{return new URL(prefixed,base).href;}catch{return '/'+prefixed;}
  }
 
- entryUrl(screen?:string):string{
+ entryUrl(screen?:string,cardUid?:string):string{
   const base=resolvePackageBase();
-  const query='?embed=1'+(screen?'&screen='+encodeURIComponent(screen):'');
+  const query='?embed=1'+(screen?'&screen='+encodeURIComponent(screen):'')+(cardUid?'&cardUid='+encodeURIComponent(cardUid):'');
   try{return new URL('tuanzi-v2/index.html'+query,base).href;}catch{return '/tuanzi-v2/index.html'+query;}
  }
 
@@ -202,7 +209,7 @@ export class TuanziV2Controller{
   await run;
  }
 
- open(screen?:string):boolean{
+ open(screen?:string,cardUid?:string):boolean{
   if(!this.available||this.overlay)return false;
   const hostWindow=window as unknown as {__JIGSAW_TUANZI_BRIDGE__?:HostBridgeGlobal};
   hostWindow.__JIGSAW_TUANZI_BRIDGE__={
@@ -270,6 +277,7 @@ export class TuanziV2Controller{
      this.close();
      this.hooks.onOpenGalleryPhoto?.(req);
     },
+    getPostcardProgress:(cardId:string,pieces?:number)=>this.hooks.getPostcardProgress?.(cardId,pieces)??null,
    },
    reportSummary:(partial:Partial<TuanziV2Summary>)=>{
     this.summary={...this.summary,...partial,loaded:true};
@@ -284,7 +292,7 @@ export class TuanziV2Controller{
   container.style.cssText='position:fixed;inset:0;z-index:9999;background:#1c120c;display:flex;align-items:center;justify-content:center;touch-action:auto;';
 
   const frame=document.createElement('iframe');
-  frame.src=this.entryUrl(screen);
+  frame.src=this.entryUrl(screen,cardUid);
   frame.title='团子去旅行 2.0';
   frame.setAttribute('allow','autoplay');
   frame.style.cssText='width:100%;height:100%;border:0;display:block;background:#1c120c;';

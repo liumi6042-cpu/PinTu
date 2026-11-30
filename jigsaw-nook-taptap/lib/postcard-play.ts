@@ -1,4 +1,4 @@
-// 团子去旅行 2.0 华夏明信片高片数（108 / 300 片）主游戏本地拼图房桥接：
+// 团子去旅行 2.0 华夏明信片（24 / 48 / 108 / 300 片）主游戏本地拼图房桥接：
 // 直接复用主游戏 PuzzleBoard / puzzle-engine（异形拼块、双指缩放、小地图、拖盘、音效），不消耗体力，不污染公开图库。
 import {createFittedPuzzle,placedCount,restorePuzzle,shuffleLoose,type PuzzleState} from './puzzle-engine';
 import {applySoloDrop,type SoloStorage} from './solo-play';
@@ -15,7 +15,7 @@ const write=(s:SoloStorage,k:string,v:unknown)=>{try{s.set(k,JSON.stringify(v));
 const drop=(s:SoloStorage,k:string)=>{try{s.remove(k);}catch{}};
 const clone=<T>(v:T):T=>JSON.parse(JSON.stringify(v));
 
-export type PostcardPicture={cardId:string;imageId:string;title:string;src:string;thumbSrc:string;width:number;height:number;cols:number;rows:number;pieces:number};
+export type PostcardPicture={cardId:string;uid?:string;returnScreen?:'mailbox'|'scrapbook'|'nook';alreadyDeveloped?:boolean;imageId:string;title:string;src:string;thumbSrc:string;width:number;height:number;cols:number;rows:number;pieces:number};
 export type PostcardDone={cardId:string;roomId:string;pieces:number;elapsedMs:number;requestId:string};
 type Stored={v:1;id:string;picture:PostcardPicture;puzzle:PuzzleState;revision:number;startedAt:number|null;completedAt:number|null;createdAt:number;updatedAt:number};
 const validPicture=(p:any):p is PostcardPicture=>object(p)&&typeof p.cardId==='string'&&p.cardId.length<=64&&typeof p.imageId==='string'&&typeof p.src==='string'&&typeof p.thumbSrc==='string'&&count(p.width)&&count(p.height)&&count(p.cols)&&count(p.rows)&&p.cols*p.rows>0&&count(p.pieces)&&typeof p.title==='string';
@@ -24,8 +24,8 @@ export function pendingPostcards(storage:SoloStorage):PostcardDone[]{
  const value=read(storage,PENDING);
  return Array.isArray(value)?value.filter(item=>object(item)&&typeof item.cardId==='string'&&hex(item.roomId)&&hex(item.requestId)&&count(item.elapsedMs)):[];
 }
-export function settlePostcard(storage:SoloStorage,cardId:string){
- const rest=pendingPostcards(storage).filter(item=>item.cardId!==cardId);if(rest.length)write(storage,PENDING,rest);else drop(storage,PENDING);
+export function settlePostcard(storage:SoloStorage,cardId:string,pieces?:number){
+ const rest=pendingPostcards(storage).filter(item=>!(item.cardId===cardId&&(pieces===undefined||item.pieces===pieces)));if(rest.length)write(storage,PENDING,rest);else drop(storage,PENDING);
 }
 
 export function createPostcardRooms({storage,now,randomId,playerName='我'}:{storage:SoloStorage;now:()=>number;randomId:()=>string;playerName?:string}){
@@ -56,7 +56,7 @@ export function createPostcardRooms({storage,now,randomId,playerName='我'}:{sto
   const time=now();room.puzzle=result.puzzle;room.startedAt??=time;room.updatedAt=time;room.revision++;
   if(result.completed&&room.completedAt===null){
    room.completedAt=time;
-   const pending=pendingPostcards(storage).filter(item=>item.cardId!==room.picture.cardId);
+   const pending=pendingPostcards(storage).filter(item=>!(item.cardId===room.picture.cardId&&item.pieces===room.picture.pieces));
    write(storage,PENDING,[...pending,{cardId:room.picture.cardId,roomId:room.id,pieces:room.picture.pieces,elapsedMs:elapsed(room,time),requestId:id()}]);
   }
   persist(room);return true;
@@ -64,7 +64,7 @@ export function createPostcardRooms({storage,now,randomId,playerName='我'}:{sto
  function open(picture:PostcardPicture):RoomTicket{
   if(!validPicture(picture))throw new Error('这张明信片暂时不能拼');
   const existing=[...rooms.values()].find(room=>room.picture.cardId===picture.cardId&&room.picture.imageId===picture.imageId&&room.picture.pieces===picture.pieces&&room.completedAt===null);
-  if(existing)return {...me(),room:snapshot(existing)};
+  if(existing){existing.picture={...existing.picture,...picture};persist(existing);return {...me(),room:snapshot(existing)};}
   const time=now(),room:Stored={v:1,id:id(),picture,puzzle:createFittedPuzzle(picture.imageId,picture.cols,picture.rows,time>>>0),revision:0,startedAt:null,completedAt:null,createdAt:time,updatedAt:time};
   persist(room);return {...me(),room:snapshot(room)};
  }

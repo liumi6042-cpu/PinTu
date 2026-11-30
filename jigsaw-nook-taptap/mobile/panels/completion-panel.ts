@@ -72,16 +72,57 @@ export function drawCompletionBarPanel(this:AppHost,r:Rect){
 export function drawCompletionContentPanel(this:AppHost,left:number,cy:number,width:number,landscape=false,panel?:Rect){
   if(this.offlineRoom)return this.offline.drawCompletion(this.stage,{...this.room!.ticket,room:this.room!.snapshot},left,cy,width,landscape,panel,{picture:r=>this.drawCompletionPicture(r),paragraph:(...args)=>this.paragraph(...args),launch:input=>void this.run(()=>this.launchOffline(input)),back:()=>this.exitRoom(),comic:{available:id=>this.hasLevelComic(id),open:id=>this.openLevelComic(id,{fromClear:true})},story:id=>{const story=this.storyCompletionLines(id,this.offline.view?.chapters??[],Math.floor(width/13));return story?[story.progress+(story.reward?' · '+story.reward:''),...(story.teaser?[story.teaser]:[])]:null;},nextButton:(r,label,action)=>this.breathButton(r,label,action)});
   if(this.postcardRoom){
-   const s=this.stage,room=this.room,snap=room?.snapshot,ink=this.colors.ink,muted=this.colors.muted;
-   const pieces=room?room.state.cols*room.state.rows:108;
-   if(landscape&&panel){const side=Math.min(240,panel.h-90,panel.w*.43);this.drawCompletionPicture({x:panel.x+16,y:panel.y+45,w:side,h:side});left=panel.x+side+32;width=panel.x+panel.w-left-16;cy=panel.y+48;}
-   else{const h=Math.min(width*.62,230);this.drawCompletionPicture({x:left,y:cy,w:width,h});cy+=h+16;}
-   const title=(snap?.title||'华夏明信片')+' · '+pieces+' 片完成！';
-   s.text(title,left,cy,landscape?17:20,ink,800,width);cy+=landscape?28:32;
-   const rewardText=this.postcardRewardCoins>0?`已入账主游戏金币 +${this.postcardRewardCoins}（不消耗体力）`:'《华夏行记》高片数挑战已完成，已保存纪念进度。';
-   cy=this.paragraph(rewardText,left,cy,width,13)+18;
-   s.button({x:left,y:cy,w:width,h:42},'回到团子的小窝',()=>{this.exitRoom();this.openTuanziV2('scrapbook');},{tone:'berry',fontSize:15});cy+=50;
-   s.button({x:left,y:cy,w:width,h:40},'返回大厅',()=>this.exitRoom(),{fontSize:14});return cy+48;
+   const s=this.stage,room=this.room,snap=room?.snapshot,ink=this.colors.ink,muted=this.colors.muted,center=(text:string,y:number,size:number,color:string,weight=700)=>s.text(text,left+Math.max(0,(width-s.measure(text,size,weight))/2),y,size,color,weight,width);
+   const pieces=room?room.state.cols*room.state.rows:24;
+   const comp=this.postcardCompletion as {uid:string;cardId:string;pieces:number;coinsAwarded:number;ticketsAwarded:number;newlyDeveloped:boolean;newlyCleared48:boolean;unlockedGallery:boolean;galleryPhotoId:string;canDouble:boolean;doubleClaimed:boolean;doubleBonusCoins:number;doubleBonusTickets:number;synced:boolean}|null;
+   if(landscape&&panel){const side=Math.min(240,panel.h-90,panel.w*.43);this.drawCompletionPicture({x:panel.x+16,y:panel.y+45,w:side,h:side});left=panel.x+side+32;width=panel.x+panel.w-left-16;cy=panel.y+44;}
+   else{const h=Math.min(width*.62,225);this.drawCompletionPicture({x:left,y:cy,w:width,h});cy+=h+14;}
+   const title=(snap?.title||'华夏明信片')+'，'+(pieces===24?'显影完成！':pieces+' 片完成！');
+   center(title,cy,landscape?17:19,ink,800);cy+=landscape?24:28;
+   center(pieces+' 片 · 团子明信片 · 不耗体力',cy,landscape?11.5:12.5,muted,600);cy+=landscape?20:24;
+   if(comp?.synced){
+    const totalCoins=(comp.coinsAwarded||0)+(comp.doubleClaimed?(comp.doubleBonusCoins||0):0);
+    const totalTickets=(comp.ticketsAwarded||0)+(comp.doubleClaimed?(comp.doubleBonusTickets||0):0);
+    const tiles:{icon:string;label:string;gold?:boolean}[]=[];
+    if(totalCoins>0)tiles.push({icon:'coin',label:'金币 +'+totalCoins,gold:comp.doubleClaimed});
+    if(totalTickets>0)tiles.push({icon:'ticket',label:'副券 +'+totalTickets,gold:comp.doubleClaimed});
+    if(comp.unlockedGallery)tiles.push({icon:'book',label:comp.newlyDeveloped?'解锁图库建房':'已收录图库',gold:comp.newlyDeveloped});
+    if(tiles.length){
+     const gap=8,columns=Math.min(tiles.length,3),tileH=landscape?54:60,tw=(width-gap*(columns-1))/columns;
+     tiles.forEach((tile,index)=>{
+      const r={x:left+(index%columns)*(tw+gap),y:cy+Math.floor(index/columns)*(tileH+gap),w:tw,h:tileH};
+      s.frame(r,tile.gold?'panel-gold':'button-linen-normal');
+      s.icon(tile.icon,{x:r.x+(tw-24)/2,y:r.y+6,w:24,h:24});
+      const base=tw<95?11.5:12.5,size=Math.min(base,base*(tw-8)/Math.max(1,s.measure(tile.label,base,700)));
+      s.text(tile.label,r.x+Math.max(4,(tw-s.measure(tile.label,size,700))/2),r.y+(landscape?33:35),size,ink,700,tw-8);
+     });
+     cy+=Math.ceil(tiles.length/columns)*(tileH+gap)+6;
+    }
+    if(comp.doubleClaimed&&comp.doubleBonusCoins>0){
+     center('已看广告双倍领取（额外 +'+comp.doubleBonusCoins+' 金币'+(comp.doubleBonusTickets>0?'、+'+comp.doubleBonusTickets+' 副券':'')+'）',cy,landscape?11:12,this.colors.berry,700);
+     cy+=landscape?18:22;
+    }
+    const note=comp.newlyDeveloped?'隐形墨水后记已显现，并已解锁至主游戏图库（可免费开 48/108/300/500 片公开房）。':comp.newlyCleared48?'48 片进阶挑战首次达成，奖励已入账主游戏与小窝！':totalCoins>0?'奖励已入账主游戏金币，回小窝即可继续下一段旅途。':'重温完成！该明信片已收录至主游戏图库，可随时开公开房邀请好友共拼。';
+    cy=this.paragraph(note,left,cy,width,landscape?12:13)+10;
+   }else{
+    cy=this.paragraph('正在同步显影奖励并解锁主游戏图库…',left,cy,width,13)+12;
+   }
+   if(comp?.synced&&comp.canDouble&&!comp.doubleClaimed&&this.supplyAdAvailable){
+    const dCoins=Math.max(30,comp.coinsAwarded||30);
+    const label='看广告双倍领取 · +'+dCoins+' 金币 +1 副券';
+    const dh=landscape?34:40,df=Math.max(11.5,Math.min(14,14*(width-34)/Math.max(1,s.measure(label,14,750))));
+    s.button({x:left,y:cy,w:width,h:dh},label,()=>void this.claimPostcardDouble(),{tone:'gold',icon:'coin',fontSize:df,disabled:this.busy});
+    cy+=dh+8;
+   }
+   s.button({x:left,y:cy,w:width,h:landscape?40:44},'回到团子的小窝',()=>this.exitRoom(),{tone:'berrydark',fontSize:15});cy+=landscape?46:52;
+   if(comp?.galleryPhotoId){
+    const half=(width-8)/2;
+    s.button({x:left,y:cy,w:half,h:landscape?34:38},'去图库开公开房',()=>{this.exitRoom({returnToTuanzi:false});void this.openGalleryForTuanziPhoto({photoId:comp.galleryPhotoId,cardId:comp.cardId,title:snap?.title});},{tone:'cream',fontSize:13});
+    s.button({x:left+half+8,y:cy,w:half,h:landscape?34:38},'返回大厅',()=>{this.exitRoom({returnToTuanzi:false});this.navigate('lobby');},{fontSize:13});
+   }else{
+    s.button({x:left,y:cy,w:width,h:landscape?34:38},'返回大厅',()=>{this.exitRoom({returnToTuanzi:false});this.navigate('lobby');},{fontSize:13});
+   }
+   return cy+(landscape?42:46);
   }
   const s=this.stage,room=this.room,snap=room?.snapshot as unknown as {title?:string;tuanziOrigin?:string;photo?:{title?:string;tuanziOrigin?:string};puzzle?:{imageId?:string};startedAt?:number|null;completedAt?:number|null;members?:Array<{name:string;code?:string|null;contribution?:number}>;mobileResult?:any}|undefined,result=snap?.mobileResult,ink=this.colors.ink,muted=this.colors.muted,center=(text:string,y:number,size:number,color:string,weight=700)=>s.text(text,left+Math.max(0,(width-s.measure(text,size,weight))/2),y,size,color,weight,width);
   const seats=this.completionSeats(),levelClear=(result?.levelClear??this.levelDestination()??undefined) as import('../../h5/mobile-api').MobileLevelClear|undefined,chapterComplete=levelClear&&(levelClear.chapterComplete||levelClear.nextLevelId===null),levelLandscape=landscape&&!!levelClear;
@@ -171,8 +212,8 @@ export function drawCompletionContentPanel(this:AppHost,left:number,cy:number,wi
  }
 
 export function drawLandscapeCompletionPanel(this:AppHost){
-  const s=this.stage,v=this.platform.viewport() as ReturnType<Platform['viewport']>&{left?:number;right?:number},available=s.w-(v.left??0)-(v.right??0),seatW=this.landscapeSeatWidth(available),w=Math.min(640,available-(this.completionSeats().length?2*(seatW+18):252)),panel={x:(v.left??0)+(available-w)/2,y:Math.max(8,v.top),w,h:s.h-Math.max(8,v.top)-Math.max(8,v.bottom)};
-  s.ctx.fillStyle=this.colors.overlay;s.ctx.fillRect(0,0,s.w,s.h);s.hit({x:0,y:0,w:s.w,h:s.h},()=>{});s.frame(panel,'panel-cream');this.modalArea=panel;this.modalExtent=0;this.modalScroll=0;this.completionSeatRects.clear();this.drawCompletionSeats(panel);
+  const s=this.stage,v=this.platform.viewport() as ReturnType<Platform['viewport']>&{left?:number;right?:number},available=s.w-(v.left??0)-(v.right??0),seatW=this.landscapeSeatWidth(available),seats=this.postcardRoom?[]:this.completionSeats(),w=Math.min(640,available-(seats.length?2*(seatW+18):this.postcardRoom?60:252)),panel={x:(v.left??0)+(available-w)/2,y:Math.max(8,v.top),w,h:s.h-Math.max(8,v.top)-Math.max(8,v.bottom)};
+  s.ctx.fillStyle=this.colors.overlay;s.ctx.fillRect(0,0,s.w,s.h);s.hit({x:0,y:0,w:s.w,h:s.h},()=>{});s.frame(panel,'panel-cream');this.modalArea=panel;this.modalExtent=0;this.modalScroll=0;this.completionSeatRects.clear();if(!this.postcardRoom)this.drawCompletionSeats(panel);
   s.text('拼图完成',panel.x+16,panel.y+12,17,this.colors.ink,700);s.button({x:panel.x+panel.w-38,y:panel.y+7,w:28,h:28},'',()=>this.closeModal(),{icon:'close'});
   this.drawCompletionContent(panel.x+16,panel.y+40,panel.w-32,true,panel);this.drawCompletionEffects();
  }

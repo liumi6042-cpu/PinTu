@@ -96,28 +96,48 @@ export function drawLandscapeButtonPanel(this:AppHost,r:Rect,label:string,action
 
 export function drawRoomTopBarPanel(this:AppHost,r:Rect,mode:'desktop'|'portrait'|'landscape'){
   if(mode!=='portrait')r={...r,w:Math.min(r.w,this.stage.w-this.menuReserve(r)-r.x)};
-  const s=this.stage,room=this.room!,photo=activeRoomPhoto(room.snapshot,photoMap.get(room.state.imageId)),title=room.snapshot.title||photo?.title||'一起拼图',total=room.state.cols*room.state.rows,placed=placedCount(room.state),percent=Math.floor(placed/Math.max(1,total)*100),members=room.snapshot.members,kind=total+' 片 · '+(room.snapshot.visibility==='private'?'私人房':'公开房'),ink=this.colors.ink;
+  const s=this.stage,room=this.room!,photo=activeRoomPhoto(room.snapshot,photoMap.get(room.state.imageId)),title=room.snapshot.title||photo?.title||'一起拼图',total=room.state.cols*room.state.rows,placed=placedCount(room.state),percent=Math.floor(placed/Math.max(1,total)*100),members=room.snapshot.members,postcard=Boolean(this.postcardRoom),kind=postcard?(total===24?'24 片显影 · 不耗体力':total+' 片 · 团子明信片'):total+' 片 · '+(room.snapshot.visibility==='private'?'私人房':'公开房'),ink=this.colors.ink;
   const tuanziOrigin=(room.snapshot as {tuanziOrigin?:string}).tuanziOrigin??(photo as {tuanziOrigin?:string}|undefined)?.tuanziOrigin??'';
   const showTuanziOrigin=()=>this.note('获得方式：'+tuanziOrigin+'，解锁后可在图库自建房');
   const back=(x:number,y:number)=>{s.button({x,y,w:36,h:36},'',()=>this.exitRoom());s.icon('back',{x:x+7,y:y+7,w:22,h:22});};
   const avatars=(right:number,y:number,size:number)=>{const shown=members.slice(0,3),label=members.length+'/'+seatLimit(room.snapshot),lw=s.measure(label,13,700);let x=right-lw;s.text(label,x,y+(size-13)/2,13,ink,700);x-=6+(shown.length?size+(shown.length-1)*(size*.62):0);const start=x;shown.forEach((_member,index)=>s.icon('avatar',{x:x+index*size*.62,y,w:size,h:size*1.08}));return start;};
   if(mode==='desktop'){
-   back(r.x+12,r.y+12);s.text(title,r.x+58,r.y+11,18,ink,800,300);s.text(tuanziOrigin?kind+' · 团子明信片（团子旅行寄回解锁）':kind,r.x+58,r.y+35,12,tuanziOrigin?'#9a531e':this.colors.muted,tuanziOrigin?700:600,340);if(tuanziOrigin)s.hit({x:r.x+56,y:r.y+6,w:300,h:48},showTuanziOrigin);
+   back(r.x+12,r.y+12);s.text(title,r.x+58,r.y+11,18,ink,800,300);s.text(tuanziOrigin?kind+' · 团子明信片（团子旅行寄回解锁）':kind,r.x+58,r.y+35,12,(tuanziOrigin||postcard)?'#9a531e':this.colors.muted,(tuanziOrigin||postcard)?700:600,340);if(tuanziOrigin)s.hit({x:r.x+56,y:r.y+6,w:300,h:48},showTuanziOrigin);
    const count=placed+' / '+total+'  '+percent+'%',cw=s.measure(count,18,800),mid=84+(s.w-84-300)/2;s.icon('piece',{x:mid-cw/2-28,y:r.y+9,w:22,h:24});s.text(count,mid-cw/2,r.y+10,18,ink,800);s.meter({x:mid-170,y:r.y+38,w:340,h:9},placed/Math.max(1,total));
-   const inviteW=118;s.button({x:r.x+r.w-inviteW-14,y:r.y+12,w:inviteW,h:36},'＋ 邀请朋友',()=>this.showModal('invite'),{tone:'berry',fontSize:14});
-   const start=avatars(r.x+r.w-inviteW-28,r.y+14,28);this.roomMembersArea={x:start-6,y:r.y+6,w:r.x+r.w-start,h:48};s.hit({x:start-6,y:r.y+6,w:r.x+r.w-inviteW-22-start,h:48},()=>this.focusRoomMembers());
+   if(postcard){
+    const nookW=106;s.button({x:r.x+r.w-nookW-14,y:r.y+12,w:nookW,h:36},'回到小窝',()=>this.exitRoom(),{tone:'cream',fontSize:14});
+    this.roomMembersArea={x:0,y:0,w:0,h:0};
+   }else{
+    const inviteW=118;s.button({x:r.x+r.w-inviteW-14,y:r.y+12,w:inviteW,h:36},'＋ 邀请朋友',()=>this.showModal('invite'),{tone:'berry',fontSize:14});
+    const start=avatars(r.x+r.w-inviteW-28,r.y+14,28);this.roomMembersArea={x:start-6,y:r.y+6,w:r.x+r.w-start,h:48};s.hit({x:start-6,y:r.y+6,w:r.x+r.w-inviteW-22-start,h:48},()=>this.focusRoomMembers());
+   }
   }else if(mode==='portrait'){
-   back(r.x+8,r.y+4);const inviteX=r.x+r.w-44-this.menuReserve({...r,h:44});s.button({x:inviteX,y:r.y+6,w:34,h:34},'',()=>this.showModal('invite'),{tone:'berry'});s.icon('plus',{x:inviteX+9,y:r.y+15,w:16,h:16},this.colors.onAccent);
-   const start=avatars(inviteX-8,r.y+9,24);this.roomMembersArea={x:start-4,y:r.y+2,w:inviteX+34-start,h:42};s.hit({x:start-4,y:r.y+2,w:inviteX-start,h:42},()=>this.showModal('chat'));
-   s.text(title,r.x+50,r.y+5,16,ink,800,start-r.x-58);s.text(tuanziOrigin?'团子明信片 · 团子旅行寄回解锁':kind,r.x+50,r.y+26,11,tuanziOrigin?'#9a531e':this.colors.muted,tuanziOrigin?700:600,start-r.x-58);if(tuanziOrigin)s.hit({x:r.x+48,y:r.y+4,w:Math.max(80,start-r.x-54),h:38},showTuanziOrigin);
+   back(r.x+8,r.y+4);
+   let titleRight=r.x+r.w-10-this.menuReserve({...r,h:44});
+   if(postcard){
+    const nookW=68,nookX=titleRight-nookW;
+    s.button({x:nookX,y:r.y+6,w:nookW,h:32},'回小窝',()=>this.exitRoom(),{tone:'cream',fontSize:12});
+    this.roomMembersArea={x:0,y:0,w:0,h:0};
+    titleRight=nookX-8;
+   }else{
+    const inviteX=r.x+r.w-44-this.menuReserve({...r,h:44});s.button({x:inviteX,y:r.y+6,w:34,h:34},'',()=>this.showModal('invite'),{tone:'berry'});s.icon('plus',{x:inviteX+9,y:r.y+15,w:16,h:16},this.colors.onAccent);
+    const start=avatars(inviteX-8,r.y+9,24);this.roomMembersArea={x:start-4,y:r.y+2,w:inviteX+34-start,h:42};s.hit({x:start-4,y:r.y+2,w:inviteX-start,h:42},()=>this.showModal('chat'));
+    titleRight=start-8;
+   }
+   s.text(title,r.x+50,r.y+5,16,ink,800,Math.max(40,titleRight-r.x-50));s.text(tuanziOrigin?'团子明信片 · 团子旅行寄回解锁':kind,r.x+50,r.y+26,11,(tuanziOrigin||postcard)?'#9a531e':this.colors.muted,(tuanziOrigin||postcard)?700:600,Math.max(40,titleRight-r.x-50));if(tuanziOrigin)s.hit({x:r.x+48,y:r.y+4,w:Math.max(80,titleRight-r.x-46),h:38},showTuanziOrigin);
    const line=placed+' / '+total+' · '+percent+'%',lw=s.measure(line,14,800);s.icon('piece',{x:r.x+12,y:r.y+48,w:18,h:20});s.text(line,r.x+34,r.y+50,14,ink,800);s.meter({x:r.x+44+lw,y:r.y+55,w:Math.max(20,r.w-58-lw),h:9},placed/Math.max(1,total));
   }else if(this.platform.config.id==='web'){
    const panel={x:r.x+6,y:r.y+4,w:Math.min(320,r.w*.48),h:r.h-6};s.frame(panel,'button-linen-normal');back(panel.x+5,panel.y+5);
    s.text(title,panel.x+48,panel.y+5,14,ink,800,panel.w-56);if(tuanziOrigin)s.hit({x:panel.x+46,y:panel.y+2,w:panel.w-52,h:22},showTuanziOrigin);const line=placed+'/'+total+' · '+percent+'%',lw=s.measure(line,12,800);s.text(line,panel.x+48,panel.y+25,12,ink,800);s.meter({x:panel.x+56+lw,y:panel.y+29,w:Math.max(20,panel.w-66-lw),h:7},placed/Math.max(1,total));
-   const right=r.x+r.w-8,inviteW=64,box={x:right-inviteW-130,y:r.y+4,w:inviteW+130,h:r.h-6};s.frame(box,'button-linen-normal');s.button({x:right-inviteW-4,y:box.y+5,w:inviteW,h:box.h-10},'邀请',()=>this.showModal('invite'),{tone:'berry',icon:'invite',fontSize:13});
-   avatars(right-inviteW-12,box.y+8,24);this.roomMembersArea={...box};s.hit({x:box.x,y:box.y,w:box.w-inviteW-8,h:box.h},()=>this.showModal('chat'));
+   if(postcard){
+    const nookW=88;s.button({x:r.x+r.w-nookW-8,y:r.y+6,w:nookW,h:r.h-10},'回小窝',()=>this.exitRoom(),{tone:'cream',fontSize:13});
+    this.roomMembersArea={x:0,y:0,w:0,h:0};
+   }else{
+    const right=r.x+r.w-8,inviteW=64,box={x:right-inviteW-130,y:r.y+4,w:inviteW+130,h:r.h-6};s.frame(box,'button-linen-normal');s.button({x:right-inviteW-4,y:box.y+5,w:inviteW,h:box.h-10},'邀请',()=>this.showModal('invite'),{tone:'berry',icon:'invite',fontSize:13});
+    avatars(right-inviteW-12,box.y+8,24);this.roomMembersArea={...box};s.hit({x:box.x,y:box.y,w:box.w-inviteW-8,h:box.h},()=>this.showModal('chat'));
+   }
   }else{
-   const size=26,step=size-7,avatarW=members.length?size+(members.length-1)*step:0,gap=8,inviteW=s.measure('＋ 邀请',13,900)+20;
+   const size=26,step=size-7,avatarW=postcard?0:members.length?size+(members.length-1)*step:0,gap=8,inviteW=postcard?s.measure('回小窝',13,900)+20:s.measure('＋ 邀请',13,900)+20;
    const right=r.x+r.w-12,invite={x:right-inviteW,y:r.y,w:inviteW,h:34},avatarX=invite.x-gap-avatarW;
    const count=placed+'/'+total,percentText=Math.round(placed/Math.max(1,total)*100)+'%',countW=s.measure(count,13,900),percentW=s.measure(percentText,13,900),capsuleW=24+countW+percentW+16+180;
    // Centred on the table area with the full 180px meter. At a crowded small viewport,
@@ -125,13 +145,18 @@ export function drawRoomTopBarPanel(this:AppHost,r:Rect,mode:'desktop'|'portrait
    const capsule={x:r.x+r.w/2-capsuleW/2,y:r.y+2,w:capsuleW,h:25},backRect={x:r.x+12,y:r.y,w:36,h:36},textX=backRect.x+44;
    const stacked=capsule.x<textX+28||capsule.x+capsule.w+gap>avatarX;if(stacked)capsule.y=r.y+44;
    const titleRight=stacked?avatarX-gap:capsule.x-gap;
-   this.drawLandscapeButton(backRect,'<',()=>this.exitRoom(),roomColors.card,20);s.text(title,textX,r.y+2,15,roomColors.ink,900,Math.max(1,titleRight-textX));s.text(tuanziOrigin?total+' 片 · 团子旅行寄回解锁':total+' 片',textX,r.y+21,10.5,tuanziOrigin?'#9a531e':roomColors.muted,tuanziOrigin?700:500,Math.max(1,titleRight-textX));if(tuanziOrigin)s.hit({x:textX,y:r.y,w:Math.max(80,titleRight-textX),h:36},showTuanziOrigin);
+   this.drawLandscapeButton(backRect,'<',()=>this.exitRoom(),roomColors.card,20);s.text(title,textX,r.y+2,15,roomColors.ink,900,Math.max(1,titleRight-textX));s.text(tuanziOrigin?total+' 片 · 团子旅行寄回解锁':postcard?kind:total+' 片',textX,r.y+21,10.5,(tuanziOrigin||postcard)?'#9a531e':roomColors.muted,(tuanziOrigin||postcard)?700:500,Math.max(1,titleRight-textX));if(tuanziOrigin)s.hit({x:textX,y:r.y,w:Math.max(80,titleRight-textX),h:36},showTuanziOrigin);
    this.drawLandscapeSurface(capsule,16,'rgba(255,250,243,.92)',roomColors.lineD,1.5);
    s.textMiddle(count,capsule.x+12,capsule.y+capsule.h/2,13,roomColors.ink,900,'0123456789');
    const meter={x:capsule.x+12+countW+8,y:capsule.y+capsule.h/2-4,w:180,h:8};this.drawLandscapeSurface(meter,4,roomColors.meterTrack);const fill=placed/Math.max(1,total);if(fill>0)this.drawLandscapeSurface({...meter,w:meter.w*fill},4,roomColors.green);
    s.textMiddle(percentText,meter.x+meter.w+8,capsule.y+capsule.h/2,13,roomColors.green,900,'0123456789');s.hit(capsule,()=>{});
-   members.forEach((_member,index)=>s.icon('avatar',{x:avatarX+index*step,y:r.y+4,w:size,h:size}));
-   this.roomMembersArea={x:avatarX,y:r.y,w:avatarW,h:34};s.hit(this.roomMembersArea,()=>this.showModal('chat'));this.drawLandscapeButton(invite,'＋ 邀请',()=>this.showModal('invite'),roomColors.roseD,13);
+   if(postcard){
+    this.roomMembersArea={x:0,y:0,w:0,h:0};
+    this.drawLandscapeButton(invite,'回小窝',()=>this.exitRoom(),roomColors.card,13);
+   }else{
+    members.forEach((_member,index)=>s.icon('avatar',{x:avatarX+index*step,y:r.y+4,w:size,h:size}));
+    this.roomMembersArea={x:avatarX,y:r.y,w:avatarW,h:34};s.hit(this.roomMembersArea,()=>this.showModal('chat'));this.drawLandscapeButton(invite,'＋ 邀请',()=>this.showModal('invite'),roomColors.roseD,13);
+   }
   }
   this.drawRoomFriendBadge();
  }
@@ -205,6 +230,17 @@ export function drawRoomSidePanel(this:AppHost,r:Rect){
    }
    y+=boxH+10;
   }
+  if(this.postcardRoom){
+   const total=room.state.cols*room.state.rows;
+   const copy=total===24?'完成 24 片显影即可获得 +30 金币、+1 副券，并解锁至主游戏图库建房。不消耗体力，中途返回会自动保存进度。':'不消耗体力，中途返回会自动保存当前拼图进度。';
+   const textH=s.wrap(copy,-9999,0,w-20,12,ink,18);
+   const boxH=30+textH+46;
+   s.frame({x,y,w,h:boxH},'panel-gold');
+   s.text('团子明信片 · 显影中',x+10,y+8,13,'#8c4a19',800,w-20);
+   s.wrap(copy,x+10,y+28,w-20,12,ink,18);
+   s.button({x:x+10,y:y+boxH-40,w:w-20,h:32},'回到团子的小窝',()=>this.exitRoom(),{tone:'berry',fontSize:13});
+   return;
+  }
   const members=room.snapshot.members as Array<(typeof room.snapshot.members)[number]&{code?:string;level?:number;contribution?:number}>,me=this.client.profile?.code;
   const columns=r.h<680?2:1,rowW=w/columns;
   if(Date.now()<this.roomMembersHighlight)s.frame({x:x-4,y:y-4,w:w+8,h:28+Math.ceil(members.length/columns)*34},'panel-gold');
@@ -234,7 +270,8 @@ export function drawRoomGuidePanel(this:AppHost){
   const copy=['① 把拼块拖到拼盘里 — 拼对了会自动吸住。双指可以缩放，拖空白处可以移动桌面。','② 工具都在这里 — 边缘、提示、底图…'+(this.platform.config.id==='web'?'':' 找不到拼块就点「定位」，没拼上的块都会闪亮标出'),'③ 叫朋友一起拼 — 同桌越多越快'][step-1],w=Math.min(340,s.w-32);
   let x=Math.min(Math.max(16,r.x+r.w/2-w/2),s.w-w-16),y=step===1?r.y+Math.min(r.h*.55,r.h-150):r.y+r.h+12;if(y+140>s.h)y=Math.max(12,r.y-150);if(step===2&&layout!=='phonePortrait'&&r.x<s.w/2){x=Math.min(s.w-w-16,r.x+r.w+12);y=Math.min(r.y+40,s.h-160);}if(step===2&&layout==='phoneLandscape'){x=r.x-w-12;y=Math.min(r.y+40,s.h-160);}
   const textH=this.stage.wrap(copy,-9999,0,w-32,14,this.colors.ink,21),card={x,y,w,h:textH+70};s.panel(card);s.hit(card,()=>{});
-  this.paragraph(copy,x+16,y+14,w-32,14,this.colors.ink);s.text(step+' / 3',x+16,y+card.h-38,13,this.colors.muted,700);s.button({x:x+w-110,y:y+card.h-46,w:94,h:36},step<3?'下一步':'知道了',()=>{if(step<3){this.roomGuideStep++;this.invalidate();}else this.finishRoomGuide();},{tone:'berrydark',fontSize:14});
+  const maxStep=this.postcardRoom?2:3;
+  this.paragraph(copy,x+16,y+14,w-32,14,this.colors.ink);s.text(step+' / '+maxStep,x+16,y+card.h-38,13,this.colors.muted,700);s.button({x:x+w-110,y:y+card.h-46,w:94,h:36},step<maxStep?'下一步':'知道了',()=>{if(step<maxStep){this.roomGuideStep++;this.invalidate();}else this.finishRoomGuide();},{tone:'berrydark',fontSize:14});
  }
 
 export function drawNineGridPanel(this:AppHost){
@@ -291,10 +328,17 @@ export function drawRoomToolsPanel(this:AppHost,toggle:Rect,landscape:boolean){
    s.frame({x:cx-21,y:y+8,w:42,h:42},this.toolActive(kind)?'button-cream-selected':disabled?'button-cream-disabled':'button-cream-normal');s.icon(this.roomIcon(kind),{x:cx-13,y:y+16,w:26,h:26});s.text(label,cx-s.measure(label,12,700)/2,y+55,12,disabled?this.colors.disabled:this.colors.ink,700);
    this.drawAidBadge(kind,x+cellW-1,box.y+4);if(!disabled)s.hit({x,y:box.y+5,w:cellW,h:76},()=>this.roomTool(kind));});
   s.ctx.fillStyle=this.colors.line;s.ctx.fillRect(box.x+12,box.y+88,box.w-24,1);
-  const members=this.room?.snapshot.members.length??0,unread=this.chatUnread,bw=(box.w-24-12)/3,by=box.y+98;
-  s.button({x:box.x+12,y:by,w:bw,h:40},'',()=>this.roomTool('chat'));for(let i=0;i<Math.min(3,members);i++)s.icon('avatar',{x:box.x+20+i*11,y:by+10,w:18,h:20});s.text('同桌 '+members,box.x+24+Math.min(3,members)*11+8,by+12,13,this.colors.ink,700,bw-40);
-  s.button({x:box.x+18+bw,y:by,w:bw,h:40},'聊天',()=>this.roomTool('chat'),{icon:'chat',fontSize:13});if(unread){const ux=box.x+18+bw*2-18;s.frame({x:ux,y:by-6,w:18,h:18},'segment-berry-selected');s.text(Math.min(99,unread),ux+4,by-4,10,this.colors.onAccent,700);}
-  s.button({x:box.x+24+bw*2,y:by,w:bw,h:40},'更多 ›',()=>this.roomTool('more'),{fontSize:13});
+  const by=box.y+98;
+  if(this.postcardRoom){
+   const hw=(box.w-24-8)/2;
+   s.button({x:box.x+12,y:by,w:hw,h:40},'回到团子小窝',()=>this.exitRoom(),{tone:'cream',fontSize:13});
+   s.button({x:box.x+20+hw,y:by,w:hw,h:40},'更多 ›',()=>this.roomTool('more'),{fontSize:13});
+  }else{
+   const members=this.room?.snapshot.members.length??0,unread=this.chatUnread,bw=(box.w-24-12)/3;
+   s.button({x:box.x+12,y:by,w:bw,h:40},'',()=>this.roomTool('chat'));for(let i=0;i<Math.min(3,members);i++)s.icon('avatar',{x:box.x+20+i*11,y:by+10,w:18,h:20});s.text('同桌 '+members,box.x+24+Math.min(3,members)*11+8,by+12,13,this.colors.ink,700,bw-40);
+   s.button({x:box.x+18+bw,y:by,w:bw,h:40},'聊天',()=>this.roomTool('chat'),{icon:'chat',fontSize:13});if(unread){const ux=box.x+18+bw*2-18;s.frame({x:ux,y:by-6,w:18,h:18},'segment-berry-selected');s.text(Math.min(99,unread),ux+4,by-4,10,this.colors.onAccent,700);}
+   s.button({x:box.x+24+bw*2,y:by,w:bw,h:40},'更多 ›',()=>this.roomTool('more'),{fontSize:13});
+  }
  }
 
 export function drawPublicChatPanel(this:AppHost){

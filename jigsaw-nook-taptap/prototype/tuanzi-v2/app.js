@@ -713,13 +713,30 @@ async function watchRewardedAd(placementId, customDesc = null, extra = {}) {
   }
 }
 
-/** 启动独立全屏异形拼图工作台（默认 24 片显影 / 已解锁可玩 48 片进阶！） */
-function openPuzzleWorkbench(uid, pieceCount = 24, returnScreen = 'mailbox') {
+/** 启动拼图：在主游戏内直接复用原生 PuzzleBoard（24/48 片显影无缝接入），仅在独立原型页回退内置工作台 */
+async function openPuzzleWorkbench(uid, pieceCount = 24, returnScreen = 'mailbox') {
   const card = state.postcards.find(c => c.uid === uid);
   if (!card) return;
   const tpl = POSTCARD_POOL[card.templateId];
   if (!tpl) return;
   const tier = PUZZLE_TIERS[pieceCount] || PUZZLE_TIERS[24];
+
+  if (window.jigsawHost?.openPuzzle) {
+    sound.paperTurn();
+    await flushCloudStateNow(state);
+    window.jigsawHost.openPuzzle({
+      uid: card.uid,
+      cardId: card.templateId,
+      photoId: card.templateId,
+      title: tpl.fullTitle || tpl.title,
+      imageSrc: resolvePostcardFullUrl(tpl),
+      thumbSrc: resolvePostcardThumbUrl(tpl),
+      pieces: tier.count,
+      returnScreen,
+      alreadyDeveloped: Boolean(card.developed),
+    });
+    return;
+  }
 
   destroyWorkbench();
   activeScreen = 'puzzle';
@@ -2001,8 +2018,9 @@ function renderMailboxBook(el) {
     const cardIdx = cards.findIndex(c => c.uid === card.uid);
     const chinaStats = getChinaCollectionStats(state);
     const unlockedMore = card.developed || (state.unlockedMainGallery || []).includes(card.templateId);
+    const hostProg24 = hostBridge?.host?.getPostcardProgress?.(card.templateId, 24);
     const saved24 = getWorkbenchProgress(state, card.uid, 24);
-    const saved24Count = saved24?.lockedIds?.length || 0;
+    const saved24Count = hostProg24 ? (hostProg24.placed || 0) : (saved24?.lockedIds?.length || 0);
     const cardThumbSrc = resolvePostcardThumbUrl(tpl);
     const cardFullSrc = resolvePostcardFullUrl(tpl);
     if (!card.developed) prefetchPostcardFull(tpl);
@@ -2025,12 +2043,12 @@ function renderMailboxBook(el) {
             ${card.developed ? '' : `
               <div class="pc-mist-overlay">
                 <strong style="font-size:17px;">记忆尚未显影</strong>
-                <span style="font-size:13px; line-height:1.5;">进入独立异形拼图台拼完 24 片<br/>即可看清全画并解锁更多片数</span>
+                <span style="font-size:13px; line-height:1.5;">拼完 24 片明信片<br/>即可看清全画并解锁更多片数</span>
               </div>
             `}
             <div class="pc-postmark-mini">
               <span>${tpl.postmark || '拾光镇'}</span>
-              <span>${card.cnDate.slice(0, 4)}</span>
+              <span>${card.cnDate}</span>
             </div>
           </div>
         </div>
@@ -2059,7 +2077,7 @@ function renderMailboxBook(el) {
           </div>
         ` : `
           <div class="pc-hint-strip">
-            未显影明信片不耗体力：进入全屏拼图台完成 24 片异形显影可得 +30 金币，并解锁至主游戏图库建房（支持 48 / 108 / 300 / 500 片多人共拼）。
+            未显影明信片不耗体力：拼完 24 片即可获得 +30 金币与 +1 副券，并解锁至主游戏图库建房（支持 48 / 108 / 300 / 500 片多人共拼）。
           </div>
         `}
       </div>
@@ -2068,16 +2086,16 @@ function renderMailboxBook(el) {
         ${unlockedMore ? `
           <button class="craft-btn book-wax-ribbon-btn" id="btn-pc-open-gallery">
             <img class="rb" src="./assets/uikit/paper-ribbon.webp" alt="" />
-            <span>去图库建房 (48/108/300/500片)</span>
+            <span>去图库开公开房</span>
             <img class="sl" src="./assets/uikit/wax-paw.webp" alt="" />
           </button>
           <div class="pc-main-sync-row">
-            <button class="craft-btn pc-main-sync-btn" id="btn-play-pc" style="width:100%;">${saved24Count > 0 ? `继续 24 片重温（已拼 ${saved24Count}/24）` : '重温 24 片异形拼图'}</button>
+            <button class="craft-btn pc-main-sync-btn" id="btn-play-pc" style="width:100%;">${saved24Count > 0 ? `继续 24 片重温（已拼 ${saved24Count}/24）` : '重温 24 片明信片'}</button>
           </div>
         ` : `
           <button class="craft-btn book-wax-ribbon-btn" id="btn-play-pc">
             <img class="rb" src="./assets/uikit/paper-ribbon.webp" alt="" />
-            <span>${saved24Count > 0 ? `继续 24 片显影（已拼 ${saved24Count}/24）` : '全屏 24 片显影 (+30 金币)'}</span>
+            <span>${saved24Count > 0 ? `继续 24 片显影（已拼 ${saved24Count}/24）` : '开始 24 片显影 (+30 金币)'}</span>
             <img class="sl" src="./assets/uikit/wax-paw.webp" alt="" />
           </button>
         `}
@@ -3270,6 +3288,10 @@ if (urlScene && ROOM_SCENE_MAP[urlScene]) {
   state.weatherOverride = null;
 }
 const initScreen = urlParams.get('screen');
+const initCardUid = urlParams.get('cardUid');
+if (initCardUid) {
+  selectedPostcardUid = initCardUid;
+}
 if (initScreen === 'puzzle') {
   const pieceParam = Number(urlParams.get('pieces') || 24);
   const targetUid = state.postcards[0]?.uid;

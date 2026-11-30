@@ -1013,6 +1013,110 @@ export function createMobileService(options={}){
    syncTuanziUnlocked(p.id,persisted,now);
    return {ok:true,coins:collection.coinsOf(p.id),unlockedImageIds:tuanziUnlockedCards(p.id).map(c=>c.id),adClaims,updatedAt:now,serverNow:now,profile:profileView(p,now)};
   }
+  if(path==='/api/mobile/tuanzi-v2/postcard/complete'){
+   const cardId=typeof input?.cardId==='string'?input.cardId.trim():'';
+   const reqUid=normalizeTuanziCardUid(input?.uid);
+   const pieces=Number(input?.pieces);
+   if(!cardId||cardId.length>64||!/^[a-z0-9-]+$/i.test(cardId))fail(400,'TUANZI_POSTCARD_INVALID','明信片标识无效');
+   if(!Number.isSafeInteger(pieces)||pieces<12||pieces>500)fail(400,'TUANZI_POSTCARD_PIECES_INVALID','拼图片数无效');
+   const metaCard=TUANZI_V2_BY_CARD.get(cardId)??null;
+   const row=db.prepare('SELECT data FROM mobile_tuanzi_v2_state WHERE owner=?').get(p.id);
+   let state=null;
+   if(row?.data){try{const parsed=JSON.parse(row.data);if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed))state=parsed;}catch{state=null;}}
+   const cards=Array.isArray(state?.postcards)?state.postcards:null;
+   const card=cards?(reqUid?cards.find(item=>item&&item.uid===reqUid):null)??cards.find(item=>item&&item.templateId===cardId)??null:null;
+   const effectiveUid=card?.uid||reqUid||cardId;
+   const cardTitle=metaCard?.title||cardId;
+   const dayDate=new Date(now+8*3600000);
+   const cnDate=`${dayDate.getUTCMonth()+1}月${dayDate.getUTCDate()}日`;
+   if(state){
+    if(!Array.isArray(state.unlockedMainGallery))state.unlockedMainGallery=['grandma-shop'];
+    if(!Array.isArray(state.cleared48Postcards))state.cleared48Postcards=[];
+    if(!Array.isArray(state.logs))state.logs=[];
+    if(state.workbenchProgress&&typeof state.workbenchProgress==='object'){
+     delete state.workbenchProgress[`${effectiveUid}:${pieces}`];
+     if(reqUid)delete state.workbenchProgress[`${reqUid}:${pieces}`];
+    }
+   }
+   let coinsAwarded=0;
+   let ticketsAwarded=0;
+   let newlyDeveloped=false;
+   let newlyCleared48=false;
+   if(pieces<=48){
+    if(card){
+     newlyDeveloped=card.developed!==true;
+     card.read=true;
+     card.developed=true;
+    }else if(metaCard){
+     newlyDeveloped=!Boolean(db.prepare('SELECT 1 FROM mobile_tuanzi_v2_unlocked WHERE owner=? AND card_id=?').get(p.id,cardId));
+    }
+    if(state&&!state.unlockedMainGallery.includes(cardId))state.unlockedMainGallery.push(cardId);
+    if(newlyDeveloped){
+     coinsAwarded+=collection.awardCoins(p.id,'tuanzi-v2:tuanzi:postcard:'+effectiveUid,30,now);
+     if(state){
+      state.tickets=(Number(state.tickets)||0)+1;
+      ticketsAwarded+=1;
+      state.logs=[`[${cnDate}] 24 片显影《${cardTitle}》（+30 金币、+1 副券，已解锁主游戏图库建房）。`,...state.logs].slice(0,16);
+     }
+    }
+    if(pieces===48){
+     const already48=state?state.cleared48Postcards.includes(cardId):false;
+     if(!already48){
+      const awarded48=collection.awardCoins(p.id,'tuanzi-v2:tuanzi:postcard48:'+effectiveUid,50,now);
+      if(awarded48>0){
+       newlyCleared48=true;
+       coinsAwarded+=awarded48;
+       if(state){
+        state.cleared48Postcards.push(cardId);
+        state.tickets=(Number(state.tickets)||0)+1;
+        ticketsAwarded+=1;
+        state.logs=[`[${cnDate}] 通关《${cardTitle}》48 片进阶拼图（+50 金币、+1 副券）。`,...state.logs].slice(0,16);
+       }
+      }
+     }
+    }
+   }else{
+    if(card){card.read=true;card.developed=true;}
+    if(state&&!state.unlockedMainGallery.includes(cardId))state.unlockedMainGallery.push(cardId);
+    const highBonus=pieces>=300?120:60;
+    coinsAwarded+=collection.awardCoins(p.id,'tuanzi-v2:main-postcard:'+cardId+':'+pieces,highBonus,now);
+   }
+   const adClaims=tuanziAdSummary(p.id,now);
+   if(metaCard){
+    db.prepare('INSERT OR IGNORE INTO mobile_tuanzi_v2_unlocked(owner,card_id,unlocked_at) VALUES(?,?,?)').run(p.id,cardId,now);
+   }
+   if(state){
+    state.coins=collection.coinsOf(p.id);
+    state.adClaims={dayKey:adClaims.dayKey,counts:{...adClaims.counts}};
+    const encoded=JSON.stringify(state);
+    if(encoded.length<=262144){
+     db.prepare('INSERT INTO mobile_tuanzi_v2_state(owner,data,updated_at) VALUES(?,?,?) ON CONFLICT(owner) DO UPDATE SET data=excluded.data,updated_at=excluded.updated_at').run(p.id,encoded,now);
+    }
+    syncTuanziUnlocked(p.id,state,now);
+   }
+   const alreadyDoubled=Boolean(effectiveUid&&db.prepare("SELECT 1 FROM mobile_tuanzi_v2_ad_claims WHERE owner=? AND placement='puzzleDouble' AND card_uid=? LIMIT 1").get(p.id,effectiveUid));
+   const canDouble=Boolean(adsEnabled&&coinsAwarded>0&&(adClaims.remaining.puzzleDouble??0)>0&&!alreadyDoubled);
+   events.record(p.id,'tuanzi-v2-postcard-complete',null,{cardId,uid:effectiveUid,pieces,coinsAwarded,ticketsAwarded,newlyDeveloped,newlyCleared48},now);
+   return {
+    ok:true,
+    uid:effectiveUid,
+    cardId,
+    pieces,
+    coinsAwarded,
+    ticketsAwarded,
+    newlyDeveloped,
+    newlyCleared48,
+    unlockedGallery:Boolean(metaCard),
+    galleryPhotoId:metaCard?metaCard.id:'',
+    canDouble,
+    doubleClaimed:alreadyDoubled,
+    coins:collection.coinsOf(p.id),
+    unlockedImageIds:tuanziUnlockedCards(p.id).map(c=>c.id),
+    adClaims,
+    serverNow:now,
+    profile:profileView(p,now),
+   };
+  }
   if(path==='/api/mobile/tuanzi-v2/wallet'){
    const rawSource=typeof input?.source==='string'?input.source.trim():'';
    const delta=Number(input?.delta);
@@ -1047,8 +1151,27 @@ export function createMobileService(options={}){
     let coinsAwarded=0;
     if(extraCoins>0)coinsAwarded=collection.awardCoins(p.id,'tuanzi-v2:ad:double:'+input.requestId,extraCoins,now);
     const adClaims=tuanziAdSummary(p.id,now);
-    events.record(p.id,'tuanzi-v2-ad-redeem',null,{placement,extraCoins:coinsAwarded,...(cardUid?{cardUid}:{})},now);
-    return {ok:true,placement,redeemed:true,extraCoins:coinsAwarded,coins:collection.coinsOf(p.id),adClaims,serverNow:now,profile:profileView(p,now)};
+    let extraTickets=0;
+    if(placement==='puzzleDouble'&&input?.applyTicketToState===true){
+     const row=db.prepare('SELECT data FROM mobile_tuanzi_v2_state WHERE owner=?').get(p.id);
+     if(row?.data){
+      try{
+       const parsed=JSON.parse(row.data);
+       if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed)){
+        parsed.tickets=(Number(parsed.tickets)||0)+1;
+        parsed.coins=collection.coinsOf(p.id);
+        parsed.adClaims={dayKey:adClaims.dayKey,counts:{...adClaims.counts}};
+        extraTickets=1;
+        const encoded=JSON.stringify(parsed);
+        if(encoded.length<=262144){
+         db.prepare('INSERT INTO mobile_tuanzi_v2_state(owner,data,updated_at) VALUES(?,?,?) ON CONFLICT(owner) DO UPDATE SET data=excluded.data,updated_at=excluded.updated_at').run(p.id,encoded,now);
+        }
+       }
+      }catch{}
+     }
+    }
+    events.record(p.id,'tuanzi-v2-ad-redeem',null,{placement,extraCoins:coinsAwarded,extraTickets,...(cardUid?{cardUid}:{})},now);
+    return {ok:true,placement,redeemed:true,extraCoins:coinsAwarded,extraTickets,coins:collection.coinsOf(p.id),adClaims,serverNow:now,profile:profileView(p,now)};
    });
   }
   if(path==='/api/mobile/tuanzi-v2/ad/cancel'){
