@@ -208,7 +208,7 @@ body.embed-mode .wood-back {
   transform: translateY(-136px);
 }
 .nook-stage.decor-mode.decor-focus-low {
-  transform: translateY(-238px);
+  transform: translateY(-258px);
 }
 .nook-world {
   position: absolute;
@@ -622,6 +622,60 @@ body.embed-mode .wood-back {
   transition: none !important;
   animation: none !important;
 }
+.tuanzi-actor .tuanzi-anim-wrap {
+  position: relative;
+  width: 100%;
+  transform-origin: center bottom;
+}
+.tuanzi-actor.is-walking .tuanzi-anim-wrap {
+  animation: none !important;
+}
+/* 玩家换上南瓜垫 / 云朵窝且团子出门旅行时，在自定义坐垫正中摆一张手作爪印留言纸条（绝不再叠绿花坐垫！） */
+.tuanzi-custom-note {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 72px;
+  padding: 7px 6px 6px;
+  margin: 0 auto;
+  border-radius: 6px 8px 6px 7px;
+  background: linear-gradient(165deg, #fffdf5 0%, #f5e5c4 100%);
+  border: 1.5px solid #9b6a3b;
+  box-shadow:
+    0 4px 8px rgba(42, 20, 8, 0.30),
+    inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  transform: rotate(-5deg);
+  pointer-events: none;
+}
+.tuanzi-custom-note .tcn-paw {
+  width: 24px;
+  height: 24px;
+  fill: #a9553e;
+  opacity: 0.9;
+}
+.tuanzi-custom-note .tcn-txt {
+  font-family: var(--font-hand);
+  font-size: 11px;
+  font-weight: 700;
+  color: #5b3119;
+  line-height: 1.1;
+  letter-spacing: 0.5px;
+}
+.tuanzi-actor.pose-custom-note {
+  width: 82px;
+}
+.tuanzi-actor.pose-custom-note #tuanzi-sprite,
+.tuanzi-actor.pose-custom-note .tuanzi-ground-shadow {
+  display: none;
+}
+.tuanzi-actor.pose-custom-note .tuanzi-custom-note {
+  display: flex;
+}
+.tuanzi-actor.pose-custom-note .tuanzi-anim-wrap {
+  animation: noteGentle 5s ease-in-out infinite;
+}
 .tuanzi-actor img#tuanzi-sprite {
   width: 100%;
   height: auto;
@@ -665,6 +719,8 @@ body.embed-mode .wood-back {
   left: 60%;
   bottom: 148px;
   width: 266px;
+}
+.tuanzi-actor.pose-nap .tuanzi-anim-wrap {
   animation: catBreathe 4.2s ease-in-out infinite;
 }
 
@@ -673,6 +729,8 @@ body.embed-mode .wood-back {
   left: 61%;
   bottom: 152px;
   width: 204px;
+}
+.tuanzi-actor.pose-wait .tuanzi-anim-wrap {
   animation: catWaitBob 2.8s ease-in-out infinite;
 }
 .nook-stage.decor-mode .tuanzi-actor.pose-wait {
@@ -686,6 +744,8 @@ body.embed-mode .wood-back {
   left: 60%;
   bottom: 150px;
   width: 242px;
+}
+.tuanzi-actor.pose-note .tuanzi-anim-wrap {
   animation: noteGentle 5s ease-in-out infinite;
 }
 
@@ -739,6 +799,8 @@ body.embed-mode .wood-back {
   left: 80%;
   bottom: 192px;
   width: 168px;
+}
+.tuanzi-actor.pose-wave .tuanzi-anim-wrap {
   animation: catWaveGoodbye 0.9s ease-in-out infinite;
 }
 
@@ -754,6 +816,8 @@ body.embed-mode .wood-back {
   left: 47%;
   bottom: 118px;
   width: 194px;
+}
+.tuanzi-actor.pose-reunion .tuanzi-anim-wrap {
   animation: catReunionHop 2.1s ease-in-out infinite;
 }
 
@@ -767,66 +831,88 @@ body.embed-mode .wood-back {
   left: 60.5%;
   bottom: 150px;
   width: 222px;
+}
+.tuanzi-actor.pose-purr .tuanzi-anim-wrap {
   animation: catPurrSway 2.1s ease-in-out infinite;
 }
 .tuanzi-actor.pose-belly {
   left: 60%;
   bottom: 148px;
   width: 262px;
+}
+.tuanzi-actor.pose-belly .tuanzi-anim-wrap {
   animation: catBellyWiggle 1.65s ease-in-out infinite;
 }
 .tuanzi-actor.pose-eat {
   left: 60.5%;
   bottom: 150px;
   width: 214px;
+}
+.tuanzi-actor.pose-eat .tuanzi-anim-wrap {
   animation: catMunchBob 0.52s ease-in-out infinite;
 }
 .tuanzi-actor.pose-play {
   left: 60.5%;
   bottom: 150px;
   width: 224px;
+}
+.tuanzi-actor.pose-play .tuanzi-anim-wrap {
   animation: catPlayPounce 0.54s cubic-bezier(0.32, 0.08, 0.36, 1) infinite;
 }
 .tuanzi-actor.pose-grumpy {
   left: 60%;
   bottom: 150px;
   width: 238px;
+}
+.tuanzi-actor.pose-grumpy .tuanzi-anim-wrap {
   animation: catGrumpyShake 0.42s ease-in-out 2;
 }
 .tuanzi-actor.pose-groom {
   left: 60.5%;
   bottom: 150px;
   width: 214px;
+}
+.tuanzi-actor.pose-groom .tuanzi-anim-wrap {
   animation: catGroomNod 1.92s ease-in-out infinite;
 }
 .tuanzi-actor.pose-stretch {
   left: 60%;
   bottom: 148px;
   width: 256px;
+}
+.tuanzi-actor.pose-stretch .tuanzi-anim-wrap {
   animation: catStretchBreath 3.2s ease-in-out infinite;
 }
 .tuanzi-actor.pose-knead {
   left: 60.5%;
   bottom: 150px;
   width: 222px;
+}
+.tuanzi-actor.pose-knead .tuanzi-anim-wrap {
   animation: catKneadPulse 0.86s ease-in-out infinite;
 }
 .tuanzi-actor.pose-curious {
   left: 60.5%;
   bottom: 150px;
   width: 216px;
+}
+.tuanzi-actor.pose-curious .tuanzi-anim-wrap {
   animation: catCuriousBreath 3.2s ease-in-out infinite;
 }
 .tuanzi-actor.pose-yawn {
   left: 60.5%;
   bottom: 150px;
   width: 212px;
+}
+.tuanzi-actor.pose-yawn .tuanzi-anim-wrap {
   animation: catYawnSwell 2.6s ease-in-out infinite;
 }
 .tuanzi-actor.pose-loaf {
   left: 60%;
   bottom: 148px;
   width: 256px;
+}
+.tuanzi-actor.pose-loaf .tuanzi-anim-wrap {
   animation: catBreathe 4.0s ease-in-out infinite;
 }
 
@@ -900,32 +986,55 @@ body.embed-mode .wood-back {
 }
 .nook-stage.decor-mode .tuanzi-actor.scene-wide.pose-wait {
   left: 46.8%;
-  bottom: 144px;
-  width: 174px;
+  bottom: 122px;
+  width: 158px;
 }
 
 /* Cushion-free roaming / custom-cushion floor poses (window peek, postcard wall admire, cloud/pumpkin cushion!) */
 .tuanzi-actor.pose-floor-sit {
   width: 128px;
+}
+.tuanzi-actor.pose-floor-sit .tuanzi-anim-wrap {
   animation: catCuriousBreath 3.2s ease-in-out infinite;
 }
 .tuanzi-actor.pose-floor-peek {
   width: 144px;
+}
+.tuanzi-actor.pose-floor-peek .tuanzi-anim-wrap {
   animation: catWaitBob 2.6s ease-in-out infinite;
 }
 .tuanzi-actor.pose-floor-nap {
   width: 152px;
+}
+.tuanzi-actor.pose-floor-nap .tuanzi-anim-wrap {
   animation: catBreathe 4.2s ease-in-out infinite;
 }
 .tuanzi-actor.pose-floor-groom {
   width: 136px;
+}
+.tuanzi-actor.pose-floor-groom .tuanzi-anim-wrap {
   animation: catGroomNod 2.1s ease-in-out infinite;
+}
+.tuanzi-actor.on-custom-cushion.pose-floor-nap {
+  width: 142px;
+}
+.tuanzi-actor.on-custom-cushion.pose-floor-sit {
+  width: 118px;
+}
+.tuanzi-actor.on-custom-cushion.pose-floor-groom {
+  width: 124px;
+}
+.tuanzi-actor.on-custom-cushion.pose-floor-peek {
+  width: 132px;
 }
 .tuanzi-actor.pose-floor-sit .tuanzi-ground-shadow,
 .tuanzi-actor.pose-floor-peek .tuanzi-ground-shadow,
 .tuanzi-actor.pose-floor-nap .tuanzi-ground-shadow,
 .tuanzi-actor.pose-floor-groom .tuanzi-ground-shadow {
   opacity: 0.72;
+}
+.tuanzi-actor.on-custom-cushion .tuanzi-ground-shadow {
+  opacity: 0 !important;
 }
 
 /* Outdoor sunset veranda alignment for all interactive & idle poses */
@@ -978,53 +1087,53 @@ body.embed-mode .wood-back {
   100% { transform: scale(1, 1); }
 }
 @keyframes catPurrSway {
-  0%, 100% { transform: translateX(-50%) scale(1, 1); }
-  50% { transform: translateX(-50%) scale(1.024, 0.98) translateY(1px); }
+  0%, 100% { transform: scale(1, 1); }
+  50% { transform: scale(1.024, 0.98) translateY(1px); }
 }
 @keyframes catBellyWiggle {
-  0%, 100% { transform: translateX(-50%) rotate(0deg) scale(1, 1); }
-  25% { transform: translateX(-50%) rotate(-1.8deg) scale(1.018, 0.99); }
-  75% { transform: translateX(-50%) rotate(1.8deg) scale(1.018, 0.99); }
+  0%, 100% { transform: rotate(0deg) scale(1, 1); }
+  25% { transform: rotate(-1.8deg) scale(1.018, 0.99); }
+  75% { transform: rotate(1.8deg) scale(1.018, 0.99); }
 }
 @keyframes catMunchBob {
-  0%, 100% { transform: translateX(-50%) scale(1, 1); }
-  50% { transform: translateX(-50%) scale(1.026, 0.976); }
+  0%, 100% { transform: scale(1, 1); }
+  50% { transform: scale(1.026, 0.976); }
 }
 @keyframes catPlayPounce {
-  0%, 100% { transform: translateX(-50%) translateY(0) scale(1, 1); }
-  45% { transform: translateX(-50%) translateY(-6px) scale(0.985, 1.025); }
-  75% { transform: translateX(-50%) translateY(1px) scale(1.02, 0.985); }
+  0%, 100% { transform: translateY(0) scale(1, 1); }
+  45% { transform: translateY(-6px) scale(0.985, 1.025); }
+  75% { transform: translateY(1px) scale(1.02, 0.985); }
 }
 @keyframes catGrumpyShake {
-  0%, 100% { transform: translateX(-50%) rotate(0deg); }
-  25% { transform: translateX(calc(-50% - 2.5px)) rotate(-1.8deg); }
-  75% { transform: translateX(calc(-50% + 2.5px)) rotate(1.8deg); }
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: translateX(-2.5px) rotate(-1.8deg); }
+  75% { transform: translateX(2.5px) rotate(1.8deg); }
 }
 @keyframes catGroomNod {
-  0%, 100% { transform: translateX(-50%) scale(1, 1); }
-  50% { transform: translateX(-50%) scale(1.015, 0.988); }
+  0%, 100% { transform: scale(1, 1); }
+  50% { transform: scale(1.015, 0.988); }
 }
 @keyframes catStretchBreath {
-  0%, 100% { transform: translateX(-50%) scale(1, 1); }
-  45% { transform: translateX(-50%) scale(1.045, 0.97); }
+  0%, 100% { transform: scale(1, 1); }
+  45% { transform: scale(1.045, 0.97); }
 }
 @keyframes catKneadPulse {
-  0%, 100% { transform: translateX(-50%) scale(1, 1); }
-  50% { transform: translateX(-50%) scale(1.025, 0.976) translateY(1.5px); }
+  0%, 100% { transform: scale(1, 1); }
+  50% { transform: scale(1.025, 0.976) translateY(1.5px); }
 }
 @keyframes catCuriousBreath {
-  0%, 100% { transform: translateX(-50%) scale(1, 1) rotate(0deg); }
-  50% { transform: translateX(-50%) scale(1.016, 0.99) rotate(1.1deg); }
+  0%, 100% { transform: scale(1, 1) rotate(0deg); }
+  50% { transform: scale(1.016, 0.99) rotate(1.1deg); }
 }
 @keyframes catYawnSwell {
-  0%, 100% { transform: translateX(-50%) scale(1, 1); }
-  42% { transform: translateX(-50%) scale(0.98, 1.045) translateY(-2px); }
-  75% { transform: translateX(-50%) scale(1.02, 0.985); }
+  0%, 100% { transform: scale(1, 1); }
+  42% { transform: scale(0.98, 1.045) translateY(-2px); }
+  75% { transform: scale(1.02, 0.985); }
 }
 @keyframes catWaveGoodbye {
-  0%, 100% { transform: translateX(-50%) translateY(0) rotate(0deg) scale(0.88); }
-  35% { transform: translateX(-50%) translateY(-4px) rotate(-2.2deg) scale(0.90); }
-  70% { transform: translateX(-50%) translateY(-2px) rotate(1.8deg) scale(0.89); }
+  0%, 100% { transform: translateY(0) rotate(0deg) scale(0.88); }
+  35% { transform: translateY(-4px) rotate(-2.2deg) scale(0.90); }
+  70% { transform: translateY(-2px) rotate(1.8deg) scale(0.89); }
 }
 @keyframes wandWave {
   0%, 100% { transform: rotate(-18deg) translate(-8px, -2px); }
@@ -1088,16 +1197,16 @@ body.embed-mode .wood-back {
 }
 
 @keyframes catBreathe {
-  0%, 100% { transform: translateX(-50%) scale(1, 1); }
-  50% { transform: translateX(-50%) scale(1.028, 0.968); }
+  0%, 100% { transform: scale(1, 1); }
+  50% { transform: scale(1.028, 0.968); }
 }
 @keyframes catWaitBob {
-  0%, 100% { transform: translateX(-50%) translateY(0) scale(1, 1); }
-  45% { transform: translateX(-50%) translateY(-4px) scale(0.99, 1.02); }
+  0%, 100% { transform: translateY(0) scale(1, 1); }
+  45% { transform: translateY(-4px) scale(0.99, 1.02); }
 }
 @keyframes noteGentle {
-  0%, 100% { transform: translateX(-50%) rotate(0deg); }
-  50% { transform: translateX(-50%) rotate(0.7deg); }
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(0.9deg); }
 }
 @keyframes catPetSquash {
   0% { transform: scale(1, 1) rotate(0deg); }
@@ -1124,9 +1233,9 @@ body.embed-mode .wood-back {
   100% { transform: translateX(-50%) translateY(0) scale(1); opacity: 1; }
 }
 @keyframes catReunionHop {
-  0%, 100% { transform: translateX(-50%) translateY(0) rotate(0deg); }
-  35% { transform: translateX(-50%) translateY(-7px) rotate(-1.6deg) scale(1.02); }
-  65% { transform: translateX(-50%) translateY(-2px) rotate(1.4deg) scale(1.01); }
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  35% { transform: translateY(-7px) rotate(-1.6deg) scale(1.02); }
+  65% { transform: translateY(-2px) rotate(1.4deg) scale(1.01); }
 }
 @keyframes zzzFloat {
   0% { transform: translate(0, 8px) scale(0.75); opacity: 0; }
@@ -1312,7 +1421,7 @@ body.embed-mode .wood-back {
 .trip-status-card {
   position: absolute;
   left: 50%;
-  bottom: 204px;
+  bottom: 278px;
   transform: translateX(-50%);
   width: 266px;
   z-index: 21;
@@ -1325,7 +1434,7 @@ body.embed-mode .wood-back {
   font-family: var(--font-ui);
 }
 .trip-status-card.no-rush {
-  bottom: 152px;
+  bottom: 218px;
 }
 .trip-status-card .ts-top {
   display: flex;
@@ -1404,7 +1513,7 @@ body.embed-mode .wood-back {
 .gugu-rush-pill {
   position: absolute;
   left: 50%;
-  bottom: 146px;
+  bottom: 218px;
   transform: translateX(-50%);
   z-index: 21;
   display: flex;

@@ -383,9 +383,24 @@ let lastWideDragAt = 0;
 
 const WIDE_ROAM_SPOTS = {
   cushion: { left: 46.8, bottom: 136, label: '客厅软坐垫' },
-  window:  { left: 31.4, bottom: 152, label: '阳光窗边' },
-  wall:    { left: 68.2, bottom: 158, label: '明信片展示墙前' },
+  window:  { left: 32.8, bottom: 146, label: '阳光窗边' },
+  wall:    { left: 60.2, bottom: 136, label: '明信片展示墙前' },
 };
+
+/** 按当前窗边地/猫角是否摆有家具动态避让，确保团子散步停脚绝不遮挡阿胖或穿模猫爬架 */
+function getWideRoamSpot(spotId, eq = state?.equippedDecor) {
+  if (spotId === 'window') {
+    return eq?.leftFloor
+      ? { left: 32.8, bottom: 146, label: '阳光窗边' }
+      : { left: 26.5, bottom: 150, label: '阳光窗边' };
+  }
+  if (spotId === 'wall') {
+    return eq?.catCorner
+      ? { left: 60.2, bottom: 136, label: '明信片展示墙前' }
+      : { left: 69.5, bottom: 148, label: '明信片展示墙前' };
+  }
+  return WIDE_ROAM_SPOTS.cushion;
+}
 
 const CAT_POSE_SPRITES = {
   purr: './assets/cat/tuanzi-purr.webp',
@@ -646,8 +661,8 @@ function startCatLifeLoop() {
 /** 团子在 2 屏宽屋内丝滑 60fps 自主散步（窗边看风景 / 展示墙看明信片 / 走回主坐垫） */
 function roamCatToSpot(targetSpot, arrivalPose = null, { followCamera = false } = {}) {
   if (activeScreen !== 'nook' || decorMode || state.status !== 'home') return;
-  const fromMeta = WIDE_ROAM_SPOTS[catRoamSpot] || WIDE_ROAM_SPOTS.cushion;
-  const toMeta = WIDE_ROAM_SPOTS[targetSpot] || WIDE_ROAM_SPOTS.cushion;
+  const fromMeta = getWideRoamSpot(catRoamSpot, state.equippedDecor);
+  const toMeta = getWideRoamSpot(targetSpot, state.equippedDecor);
   if (catRoamSpot === targetSpot) return;
 
   clearTimeout(animTimer);
@@ -1548,13 +1563,15 @@ function renderInSituDecorLayers(activeScene, hideCenterCushionPatch = false) {
     const itemId = eq[slot.id];
     const item = itemId ? DECOR_ITEMS[itemId] : null;
     if (!item?.patch) continue;
-    // 当团子正坐在经典绿花坐垫上用坐垫一体姿态时，隐藏底层绿花贴片避免双层重叠；团子起身溜达或换南瓜/云朵垫时立刻显现！
-    if (slot.id === 'cushion' && hideCenterCushionPatch && itemId === 'cushion-floral') continue;
+    // 当团子正渲染自带坐垫的一体姿态（或穿搭/装扮坐姿）时，隐藏底层坐垫贴片杜绝双层垫重叠；团子起身溜达、换自定义垫且用纯猫姿/爪印纸条时清晰显现！
+    if (slot.id === 'cushion' && hideCenterCushionPatch) continue;
 
-    // 支持按单件道具自定义精细高度，并给所有立式摆件铺上真实融入木纹的底部接触阴影（告别贴纸浮空感！）
-    const hPct = item.heightOverride ? Math.min(b.height, item.heightOverride) : b.height;
+    // 支持按单件道具及跨格槽位自定义精细高度与接触底影（告别浮空感与跨位比例失真！）
+    const tweak = item.slotTweaks?.[slot.id] || {};
+    const hOv = tweak.heightOverride ?? item.heightOverride;
+    const hPct = hOv ? Math.min(b.height, hOv) : b.height;
     const baseTop = slot.anchor === 'bottom' ? (b.top + b.height - hPct) : b.top;
-    const topPct = baseTop + (item.yOffset || 0);
+    const topPct = baseTop + (tweak.yOffset ?? item.yOffset ?? 0);
     const anchorCls = slot.anchor === 'top' ? 'anchor-top' : slot.anchor === 'center' ? 'anchor-center' : 'anchor-bottom';
     const hasContactShadow = slot.anchor === 'bottom' && slot.category !== 'rug';
     const extraCls = [
@@ -1567,8 +1584,8 @@ function renderInSituDecorLayers(activeScene, hideCenterCushionPatch = false) {
     ].filter(Boolean).join(' ');
 
     if (hasContactShadow) {
-      const sw = item.shadowW || slot.shadowW || 72;
-      const sb = item.shadowBottom ?? -1;
+      const sw = tweak.shadowW ?? item.shadowW ?? slot.shadowW ?? 72;
+      const sb = tweak.shadowBottom ?? item.shadowBottom ?? -1;
       patchHtml.push(`
         <div class="decor-unit" style="left:${b.left}%; top:${topPct}%; width:${b.width}%; height:${hPct}%; z-index:${slot.z || 4};">
           <div class="decor-contact-shadow" style="width:${sw}%; bottom:${sb}px;"></div>
@@ -1674,13 +1691,14 @@ function positionDynamicHotspots(activeScene, eq) {
     const foundApang = isWide ? findEquippedSlotByPredicate(eq, it => it.isApang) : null;
     if (foundApang) {
       const b = DECOR_SLOT_MAP[foundApang.slotId].box;
+      const isShortSlot = foundApang.slotId === 'leftFloor';
       apangEl.style.display = 'block';
       apangEl.style.left = `${b.left}%`;
-      apangEl.style.top = `${b.top + b.height * 0.48}%`;
+      apangEl.style.top = `${b.top + b.height * (isShortSlot ? 0.12 : 0.48)}%`;
       apangEl.style.right = 'auto';
       apangEl.style.bottom = 'auto';
       apangEl.style.width = `${b.width}%`;
-      apangEl.style.height = `${b.height * 0.52}%`;
+      apangEl.style.height = `${b.height * (isShortSlot ? 0.88 : 0.52)}%`;
     } else {
       apangEl.style.display = 'none';
     }
@@ -1711,13 +1729,14 @@ function renderNook() {
   $('night-preview-veil').classList.toggle('active', decorMode && canNightPreview && decorNightPreview);
   $('decor-night-label').textContent = decorNightPreview ? '切回日间光线' : '试看雪夜灯效';
 
-  // 先判定团子是否在经典绿花坐垫上使用一体坐垫姿态
+  // 先判定团子是否在经典绿花坐垫上使用一体坐垫姿态，或在自定义南瓜/云朵垫上使用纯猫姿态/爪印纸条
   const outfit = DECOR_ITEMS[eq.outfit] || DECOR_ITEMS['outfit-default'];
   const inWalkCutscene = animOverride === 'departing' || animOverride === 'wave' || animOverride === 'returning' || animOverride === 'roam-right' || animOverride === 'roam-left';
   const usesCustomCushion = isWide && Boolean(eq.cushion && eq.cushion !== 'cushion-floral');
   const isRoamingAwayFromCushion = isWide && !decorMode && !inWalkCutscene && state.status === 'home' && !state.pack?.food && !view.hasPendingReunion && catRoamSpot !== 'cushion';
   const usesFloorPoseOnCustomCushion = usesCustomCushion && !decorMode && !inWalkCutscene && state.status === 'home' && !state.pack?.food && !view.hasPendingReunion && outfit.id === 'outfit-default' && (!animOverride || animOverride.startsWith('floor-'));
-  const hideCenterCushionPatch = isWide && !inWalkCutscene && !isRoamingAwayFromCushion && !usesCustomCushion && (state.status === 'home' || state.status === 'away');
+  const usesCustomNoteOnCushion = usesCustomCushion && !decorMode && !inWalkCutscene && state.status === 'away' && !view.hasPendingReunion;
+  const hideCenterCushionPatch = isWide && !inWalkCutscene && !isRoamingAwayFromCushion && !usesFloorPoseOnCustomCushion && !usesCustomNoteOnCushion && (state.status === 'home' || state.status === 'away');
 
   renderInSituDecorLayers(activeScene, hideCenterCushionPatch);
   positionDynamicHotspots(activeScene, eq);
@@ -1873,10 +1892,22 @@ function renderNook() {
     zzz.classList.remove('show');
     resolvedPose = animOverride;
     if (animOverride.startsWith('floor-') && isWide) {
-      const sp = WIDE_ROAM_SPOTS[catRoamSpot] || WIDE_ROAM_SPOTS.cushion;
+      const sp = getWideRoamSpot(catRoamSpot, eq);
       customLeftPct = sp.left;
-      customBottomPx = catRoamSpot === 'cushion' ? 160 : sp.bottom;
+      if (catRoamSpot === 'cushion' && usesCustomCushion) {
+        actor.classList.add('on-custom-cushion');
+        customBottomPx = eq.cushion === 'cushion-cloud' ? 148 : 150;
+      } else {
+        customBottomPx = catRoamSpot === 'cushion' ? 154 : sp.bottom;
+      }
     }
+  } else if (usesCustomNoteOnCushion) {
+    resolvedSrc = './assets/cat/tuanzi-note.webp';
+    actor.classList.add('pose-custom-note');
+    zzz.classList.remove('show');
+    resolvedPose = 'custom-note';
+    customLeftPct = WIDE_ROAM_SPOTS.cushion.left;
+    customBottomPx = eq.cushion === 'cushion-cloud' ? 156 : 158;
   } else if (state.status === 'away') {
     resolvedSrc = './assets/cat/tuanzi-note.webp';
     actor.classList.add('pose-note');
@@ -1894,7 +1925,7 @@ function renderNook() {
     zzz.classList.remove('show');
     resolvedPose = 'wait';
   } else if (isRoamingAwayFromCushion) {
-    const sp = WIDE_ROAM_SPOTS[catRoamSpot] || WIDE_ROAM_SPOTS.window;
+    const sp = getWideRoamSpot(catRoamSpot, eq);
     const fp = (autoIdlePose && autoIdlePose.startsWith('floor-')) ? autoIdlePose : 'floor-peek';
     resolvedPose = fp;
     resolvedSrc = CAT_POSE_SPRITES[fp] || CAT_POSE_SPRITES['floor-sit'];
@@ -1903,7 +1934,7 @@ function renderNook() {
     customBottomPx = sp.bottom;
     zzz.classList.toggle('show', fp === 'floor-nap');
   } else if (usesFloorPoseOnCustomCushion) {
-    // 玩家换了焦糖南瓜垫或绵绵云朵窝时，团子用无坐垫纯猫姿态直接窝在自定义新坐垫里！
+    // 玩家换了焦糖南瓜垫或绵绵云朵窝时，团子用无坐垫纯猫姿态稳稳窝在自定义新坐垫正中央！
     const baseIdle = autoIdlePose || getHomeIdlePose(state, getLiveNow());
     const mapFloor = {
       nap: 'floor-nap',
@@ -1917,9 +1948,9 @@ function renderNook() {
     const fp = baseIdle.startsWith('floor-') ? baseIdle : (mapFloor[baseIdle] || 'floor-nap');
     resolvedPose = fp;
     resolvedSrc = CAT_POSE_SPRITES[fp];
-    actor.classList.add(`pose-${fp}`);
+    actor.classList.add(`pose-${fp}`, 'on-custom-cushion');
     customLeftPct = WIDE_ROAM_SPOTS.cushion.left;
-    customBottomPx = 158;
+    customBottomPx = eq.cushion === 'cushion-cloud' ? 148 : 150;
     zzz.classList.toggle('show', fp === 'floor-nap');
   } else {
     const idlePose = outfit.id !== 'outfit-default'
@@ -1955,8 +1986,9 @@ function renderNook() {
     }
   }
   if (zzz) {
-    const zLeft = customLeftPct !== null ? customLeftPct - 1.5 : (isWide ? 45.2 : 56);
-    const zBot = customBottomPx !== null ? customBottomPx + 116 : (isWide ? 268 : 300);
+    const isVeranda = activeScene.id === 'sunset-veranda';
+    const zLeft = customLeftPct !== null ? customLeftPct - 1.5 : (isVeranda ? 52 : isWide ? 45.2 : 56);
+    const zBot = customBottomPx !== null ? customBottomPx + 106 : (isVeranda ? 376 : isWide ? 268 : 300);
     zzz.style.left = `${zLeft}%`;
     zzz.style.bottom = `${zBot}px`;
   }
@@ -3652,7 +3684,7 @@ function triggerPetCat(ev) {
 
 function getSceneWalkCoords(activeScene) {
   if (activeScene?.layout === 'wide') {
-    const sp = WIDE_ROAM_SPOTS[catRoamSpot] || WIDE_ROAM_SPOTS.cushion;
+    const sp = getWideRoamSpot(catRoamSpot, state.equippedDecor);
     return { startLeft: sp.left, startBottom: sp.bottom, doorLeft: 89.2, doorBottom: 174, isWide: true };
   }
   if (activeScene?.actorClass === 'in-evolved') {

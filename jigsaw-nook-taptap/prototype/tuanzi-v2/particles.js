@@ -400,10 +400,10 @@ export class NookAtmosphere {
         'firefly-lantern': { lx: this.w * 0.082, ly: this.h * 0.525, r: 156, a: 0.28 },
         'veranda-lantern': { lx: this.w * 0.228, ly: this.h * 0.205, r: 128, a: 0.30 },
         candle: this.windowMode === 'wide'
-          ? { lx: this.w * 0.089, ly: this.h * 0.495, r: nightBoost ? 255 : 168, a: nightBoost ? 0.44 : 0.22 }
+          ? { lx: this.w * 0.087, ly: this.h * 0.486, r: nightBoost ? 255 : 168, a: nightBoost ? 0.44 : 0.22 }
           : { lx: this.w * 0.075, ly: this.h * 0.495, r: nightBoost ? 175 : 132, a: nightBoost ? 0.38 : 0.18 },
         amber: this.windowMode === 'wide'
-          ? { lx: this.w * 0.089, ly: this.h * 0.485, r: nightBoost ? 260 : 172, a: nightBoost ? 0.42 : 0.20 }
+          ? { lx: this.w * 0.087, ly: this.h * 0.468, r: nightBoost ? 260 : 172, a: nightBoost ? 0.42 : 0.20 }
           : { lx: this.w * 0.075, ly: this.h * 0.495, r: nightBoost ? 175 : 132, a: nightBoost ? 0.38 : 0.18 },
       };
       const cfg = lampCoords[activeLamp] || lampCoords.amber;
