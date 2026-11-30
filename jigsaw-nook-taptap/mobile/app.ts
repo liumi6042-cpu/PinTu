@@ -871,7 +871,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
  }
  private async launch(input:MobileRoomInput){
   if(this.offline?.active&&!this.ready){if(input.mode==='level')await this.run(()=>this.launchOffline({kind:'level',levelId:input.levelId!}));else this.note(OFFLINE_REQUIRED);return;}
-  if(input.mode!=='level'&&!this.formalWeb&&this.ownedRoomCount>=this.ownRoomLimit){this.showModal('manage');return;}
+  if(input.mode!=='level'&&input.mode!=='daily'&&!this.formalWeb&&this.ownedRoomCount>=this.ownRoomLimit){this.showModal('manage');return;}
   await this.run(async()=>{
    const key='create:'+JSON.stringify(input),requestId=this.attempt(key);
    let ticket:RoomTicket;
@@ -881,6 +881,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
      catch(error){if(input.mode!=='level'||!isOfflineFallbackError(error)||retry>=2)throw error;await new Promise(resolve=>setTimeout(resolve,[800,2000][retry]));}
     }
    }catch(error){
+    if((error as {code?:string}|null)?.code==='ROOM_LIMIT'){this.attempts.delete(key);this.showModal('manage');this.note(errorText(error));return;}
     if(input.mode!=='level'||!isOfflineFallbackError(error)||!this.offline.catalog?.chapters.some(chapter=>chapter.levels.some(level=>level.id===input.levelId)))throw error;
     this.note('网络不可用，先离线拼，联网后自动同步通关');ticket=this.offline.createRoom({kind:'level',levelId:input.levelId!});
    }
@@ -1579,8 +1580,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
  private get dailyLeft(){const now=this.dailyNow(),next=(Math.floor((now+8*3600000)/86400000)+1)*86400000-8*3600000,minutes=Math.max(1,Math.ceil((next-now)/60000)),hours=Math.floor(minutes/60);return '还剩 '+(hours?hours+' 小时 '+minutes%60+' 分':minutes+' 分钟');}
  private heroTextHeight(compact:boolean){const photo=this.dailyPhoto,description=typeof (photo as {description?:unknown}|null)?.description==='string';return compact?8+16+20+6+34+10:10+18+28+8+(description?20:0)+40+12;}
  private launchDaily(){void this.launch({mode:'daily',pieces:108,visibility:'public'});}
- // The invite flow shares the current room, so the daily table is opened first.
- private async inviteToDaily(){await this.launch({mode:'daily',pieces:108,visibility:'public'});if(this.room)this.showModal('invite');}
+ private launchPrivateDaily(){void this.launch({mode:'daily',pieces:108,visibility:'private'});}
  private drawDailyHero(r:Rect,compact:boolean){return drawDailyHeroPanel.call(this.host,r,compact);}
  private drawContinueRoom(room:MobileOwnedRoom,r:Rect){return drawContinueRoomPanel.call(this.host,room,r);}
  private quickJoin(){

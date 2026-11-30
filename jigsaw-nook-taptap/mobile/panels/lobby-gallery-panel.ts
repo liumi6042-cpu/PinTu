@@ -195,7 +195,7 @@ export function drawDailyHeroPanel(this:AppHost,r:Rect,compact:boolean){
   const description=(photo as {description?:unknown}|null)?.description;if(!compact&&typeof description==='string'&&description){s.text(description,x,y,12,this.colors.muted,500,w);y+=20;}
   const bh=compact?34:40,primary=Math.round(w*.58);
   s.button({x,y,w:primary,h:bh},'开始拼 · 108 片',()=>this.launchDaily(),{tone:'berrydark',icon:'daily',fontSize:compact?12:14,disabled:busy});
-  s.button({x:x+primary+8,y,w:w-primary-8,h:bh},'叫上朋友',()=>void this.inviteToDaily(),{icon:'invite',fontSize:compact?12:14,disabled:busy});
+  s.button({x:x+primary+8,y,w:w-primary-8,h:bh},'自己拼',()=>this.launchPrivateDaily(),{icon:'person',fontSize:compact?12:14,disabled:busy});
   s.ornaments(r,compact?14:18);
   return r.y+r.h;
  }

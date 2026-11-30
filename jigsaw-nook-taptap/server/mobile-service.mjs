@@ -1148,7 +1148,6 @@ export function createMobileService(options={}){
    const pieces=level?level.pieces:mode==='daily'?108:input.pieces,visibility=level?'private':input.visibility??'public';
    if(!['random','selected','daily','level'].includes(mode)||!level&&!MOBILE_COUNTS.includes(pieces)||!['public','private'].includes(visibility))fail(400,'INVALID_ROOM_OPTIONS','请选择48、108、300或500片及有效房间类型');
    if(!level&&p.level<pieceLevel(pieces))fail(403,'PIECES_LEVEL_LOCKED',pieceLevel(pieces)+'级解锁'+pieces+'片房间，先拼小一点的吧',{requiredLevel:pieceLevel(pieces),level:p.level});
-   if(mode==='daily'&&visibility!=='public')fail(400,'INVALID_ROOM_OPTIONS','每日拼图为公开房间');
    const direction=input.direction??'all';if(!['all','portrait','landscape','square'].includes(direction))fail(400,'INVALID_DIRECTION','图片方向无效');
    let photo;
    if(level)photo=engine.RESTORABLE_PHOTOS.find(photo=>photo.id===level.imageId);
@@ -1161,11 +1160,17 @@ export function createMobileService(options={}){
    if(!web&&mode==='selected'&&collection.packedImageIds(now).includes(photo.id)&&!collection.freeImageIds(now).includes(photo.id)&&!collection.ownsImage(p.id,photo.id,now))fail(403,'PACK_LOCKED',collection.albumOf(photo.id,now)?.id&&AD_UNLOCK_ALBUM_IDS.has(collection.albumOf(photo.id,now).id)?'这张图看两次广告就能解锁（每日限 1 张），解锁后再来开拼':'这张图在未解锁的图包里，请先解锁图包');
    const artwork=creationArtwork(photo,pieces,request),grid=mobileGridForPhoto({...photo,...artwork},pieces,mode);if(!grid)fail(400,'UNSUPPORTED_RESOLUTION','图片不支持该片数');
    if(mode==='daily'){
-    const matchDaily=openPublicRooms().find(r=>r.mobileDay===engine.dailyPuzzleDate(dailyClock(now))&&r.mobileMode==='daily'&&r.expiresAt>now&&r.members.filter(m=>now-m.lastSeen<engine.ONLINE_MS).length<seatLimit(r)&&r.acceptingNew!==false&&engine.resolveRoomArtwork(r,engine.RESTORABLE_PHOTOS)?.revision===artwork.revision);
-    if(matchDaily)return join(readRoom(matchDaily.id),p,{},now,request);
+    const today=engine.dailyPuzzleDate(dailyClock(now));
+    if(visibility==='public'){
+     const matchDaily=openPublicRooms().find(r=>r.mobileDay===today&&r.mobileMode==='daily'&&r.expiresAt>now&&r.members.filter(m=>now-m.lastSeen<engine.ONLINE_MS).length<seatLimit(r)&&r.acceptingNew!==false&&engine.resolveRoomArtwork(r,engine.RESTORABLE_PHOTOS)?.revision===artwork.revision);
+     if(matchDaily)return join(readRoom(matchDaily.id),p,{},now,request);
+    }else{
+     const existingDaily=db.prepare('SELECT data FROM mobile_rooms WHERE owner=? AND visibility=\'private\' AND completed_at IS NULL AND closed_at IS NULL AND NOT EXISTS(SELECT 1 FROM mobile_room_list_removals x WHERE x.owner=mobile_rooms.owner AND x.room_id=mobile_rooms.id) ORDER BY created_at DESC').all(p.id).map(row=>JSON.parse(row.data)).find(r=>r.mobileMode==='daily'&&r.mobileDay===today&&r.puzzle?.imageId===photo.id&&r.expiresAt>now&&engine.resolveRoomArtwork(r,engine.RESTORABLE_PHOTOS)?.revision===artwork.revision);
+     if(existingDaily)return join(readRoom(existingDaily.id),p,{},now,request);
+    }
    }
    const owned=db.prepare('SELECT COUNT(*) n FROM mobile_rooms WHERE owner=? AND completed_at IS NULL AND closed_at IS NULL AND COALESCE(json_extract(data,\'$.mobileMode\'),\'\') NOT IN (\'level\',\'postcard\') AND json_extract(data,\'$.diagnostic\') IS NOT 1 AND NOT EXISTS(SELECT 1 FROM mobile_room_list_removals x WHERE x.owner=mobile_rooms.owner AND x.room_id=mobile_rooms.id)').get(p.id).n;const ownLimit=web?3:5;if(mode!=='level'&&owned>=ownLimit)fail(409,'ROOM_LIMIT','最多保留'+ownLimit+'个未完成的自创房间入口，请先从自己的房间列表删除一间',{ownedRooms:profileView(p,now).ownedRooms});
-   const needsTicket=mode!=='level'&&!web&&(visibility==='private'||mode==='selected'&&!collection.ownsImage(p.id,photo.id,now)),starter=needsTicket&&p.starterSelectionAvailable;
+   const needsTicket=mode!=='level'&&mode!=='daily'&&!web&&(visibility==='private'||mode==='selected'&&!collection.ownsImage(p.id,photo.id,now)),starter=needsTicket&&p.starterSelectionAvailable;
    if(needsTicket&&!starter&&p.supply.create<1)fail(402,'CREATE_TICKET_REQUIRED','需要1张建房券');
    const room={id:id(),ownerId:p.id,visibility,title:photo.title,artwork,puzzle:engine.createFittedPuzzle(photo.id,grid.cols,grid.rows),mobilePieces:pieces,mobileMode:mode,mobileDay:mode==='daily'?engine.dailyPuzzleDate(dailyClock(now)):null,mobileInviteCode:visibility==='private'?randomBytes(16).toString('hex'):null,revision:0,createdAt:now,expiresAt:now+30*86400000,completedAt:null,retentionVersion:2,lastPlayedAt:now,members:[],leases:{},startedAt:null,participants:{}};
    if(level)room.mobileLevelId=level.id;
