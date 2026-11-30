@@ -205,7 +205,7 @@ export function drawRoomSidePanel(this:AppHost,r:Rect){
 export function drawReconnectBannerPanel(this:AppHost,room:RoomClient){
   const s=this.stage,area=this.roomArea;
   if(room.localPlay){
-   const pending=room.pendingSoloOps,w=Math.min(area.w-24,380),x=area.x+(area.w-w)/2,y=area.y+(this.layout==='phonePortrait'?8:this.layout==='phoneLandscape'?this.currentViewport().top+60:10),r={x,y,w,h:44};
+   const pending=room.pendingSoloOps,w=Math.min(area.w-24,380),x=area.x+(area.w-w)/2,y=area.y+(this.layout==='phonePortrait'?(this.adminDiagEnabled?36:8):this.layout==='phoneLandscape'?this.currentViewport().top+60:(this.adminDiagEnabled?36:10)),r={x,y,w,h:44};
    s.panel(r,'cream');
    s.ctx.fillStyle=this.colors.gold;s.ctx.fillRect(Math.round(x+13),Math.round(y+19),6,6);
    const title=room.offlineFallback?'离线本地继续拼':'网络波动 · 本地继续拼';
@@ -335,7 +335,7 @@ export function drawPublicChatPanel(this:AppHost){
 export function drawAdminDiagnosticsPanel(this:AppHost){
   const s=this.stage,snap=this.roomDiagnosticSnapshot();
   const landscape=this.layout==='phoneLandscape';
-  const hasLag=snap.lag?.slowFrames5s>=3||snap.lag?.slowNet15s>=2||!snap.wsConnected;
+  const hasLag=snap.lag?.slowFrames5s>=5||snap.lag?.severeStalls5s>=2||snap.lag?.slowNet15s>=3||!snap.wsConnected;
   const border=hasLag?'#f08a8a':'#e8c47a';
   let pill:Rect,cardX:number,cardY:number,cardW:number;
   const showQq=this.communityGroupVisible===true;
@@ -401,12 +401,13 @@ export function drawLagAlertBannerPanel(this:AppHost){
   const landscape=this.layout==='phoneLandscape';
   if(landscape&&this.adminDiagEnabled&&this.adminDiagExpanded)return;
   const s=this.stage,baseY=landscape?this.roomHeaderTop()+56:this.roomArea.y+6;
-  const y=landscape?baseY:baseY+(this.adminDiagEnabled?(this.adminDiagExpanded?206:30):0);
+  const diagCardH=14+((this.communityGroupVisible===true?8:7)*15)+36;
+  const y=landscape?baseY:baseY+(this.adminDiagEnabled?(this.adminDiagExpanded?28+diagCardH+8:30):0);
   const leftReserve=landscape&&this.adminDiagEnabled?96:8;
   const maxW=Math.max(180,this.roomArea.w-leftReserve-8);
   const w=Math.min(maxW,410),h=46,x=Math.max(this.roomArea.x+leftReserve,this.roomArea.x+(this.roomArea.w-w)/2),r={x,y,w,h};
   this.drawLandscapeSurface(r,10,'rgba(44,29,28,0.92)','#f0967e',1.5);
-  s.hit(r,()=>this.showModal('lagFeedback'));
+  s.hit(r,()=>{this.lag.dismissAlert();this.showModal('lagFeedback');});
   const closeW=24,copyW=62,closeX=x+w-closeW-6,copyX=closeX-copyW-6,textW=Math.max(60,copyX-x-16);
   s.text(alert.title,x+10,y+7,11,'#fff3e6',800,textW);
   const sub=this.communityGroupVisible?'点此查看或复制日志，加 QQ 群 397229653 反馈':'点此查看或一键复制诊断日志';

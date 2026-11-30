@@ -709,6 +709,7 @@ export class PuzzleBoard implements RoomTable {
   * on its spot while the room never hears of it. An unmoved group is only released. */
  private endDrag(){const drag=this.drag;if(!drag)return;this.clearDrag();this.trayDrag=null;++this.serial;this.mergeLog.release(drag.id,Date.now());const group=this.state.groups.find(g=>g.id===drag.id);if(drag.live&&group&&!group.locked&&!this.destroyed)this.commitDrop(group,drag);else if(!drag.local){this.network?.release(drag.id);this.queueStrandedCheck();}}
  private commitDrop(group:Group,drag:{serial:number;live:boolean;local?:boolean}){
+  if(drag.live&&this.focusedPiece!==null&&group.pieces.includes(this.focusedPiece))this.focusedPiece=null;
   // A tilted piece stays where it was put, on this device only.
   if(drag.local||this.tilted(group)){this.keepLocal(group);if(!this.tilted(group))this.queueSettle(group.id,0);return;}
   const network=this.network;if(!network)return;this.mergeLog.release(group.id,Date.now());if(drag.live)this.assistDrop(group);
@@ -795,10 +796,11 @@ export class PuzzleBoard implements RoomTable {
    if(localDrag!==null)raiseGroup(this.state,localDrag);
    this.state.elapsed=next.elapsed;this.owners=owners;this.remoteOffsets=nextRemote;
    if(keptChanged)this.saveWind();
+   const focusCleared=this.pruneFocus();
    this.pruneHints();
    this.mergeLog.syncRemote(owners,Date.now(),SELF_HOLDER);
    const ownersChanged=this.ownersDiffer(prevOwners,owners);
-   if(moved||ownersChanged||keptChanged||nextRemote.size>0||prevRemoteSize>0||this.flashes.length>0||this.teamBursts.length>0){this.changed();this.animateFeedback();}
+   if(moved||ownersChanged||keptChanged||focusCleared||nextRemote.size>0||prevRemoteSize>0||this.flashes.length>0||this.teamBursts.length>0){this.changed();this.animateFeedback();}
    if(!this.strandedTimer){const reach=snapTolerance(this.state);if(this.state.groups.some(g=>!g.locked&&!owners[g.id]&&Math.hypot(g.dx,g.dy)<=reach))this.queueStrandedCheck();}
    return;
   }
@@ -821,7 +823,9 @@ export class PuzzleBoard implements RoomTable {
   }
   this.remoteOffsets=nextRemote;
   this.syncVariant(before,showFeedback&&!this.feedbackHidden,keptChanged);
+  this.pruneFocus(before);
   this.pruneHints();
+  if(this.drag&&!this.drag.local){const held=this.state.groups.find(g=>g.id===this.drag!.id);if(!held||held.locked)this.cancelNetworkDrag(this.drag.id);}
   if(showFeedback&&!this.feedbackHidden){
    const localIds=new Set([...protectedIds,...this.pendingDrops.keys()]);
    const findPeerColor=(glow:MobileConnectionGlow)=>{
@@ -884,6 +888,16 @@ export class PuzzleBoard implements RoomTable {
    // A hinted piece lying tilted turns upright first, so the hint points at a piece that can go there.
    if(activated)for(const id of this.hintIds)if(this.drag?.id!==id)this.uprightPiece(id);}
   this.scheduleExpiry();this.changed();this.animateFeedback();return activated;
+ }
+ private pruneFocus(before?:readonly Group[]){
+  const id=this.focusedPiece;if(id===null)return false;
+  const group=this.state.groups.find(g=>g.pieces.includes(id));
+  if(!group||group.locked){this.focusedPiece=null;return true;}
+  if(before){
+   const prev=before.find(g=>g.pieces.includes(id));
+   if(prev&&group.pieces.length>prev.pieces.length){this.focusedPiece=null;return true;}
+  }
+  return false;
  }
  private pruneHints(){if(this.hintIds.length)this.hintIds=this.hintUntil>Date.now()?selectHintPieceIds(this.state,this.hintIds,this.owners,{topUp:false}):[];}
  private groupVisible(group:Group){return visibleGroup(group,this.pieces,this.edges)||(this.hintUntil>Date.now()&&group.pieces.some(id=>this.hintIds.includes(id)));}
@@ -1378,19 +1392,20 @@ export class PuzzleBoard implements RoomTable {
   const placedPicture=this.ready&&!!this.atlas&&paint!=='overlays'&&only===undefined;
   try{
   for(const locked of only!==undefined?[false]:[true,false]){const layer=locked&&placedPicture?this.placedLayer():null;if(layer)ctx.drawImage(layer,this.board.x,this.board.y,this.board.width,this.board.height);
-  if(locked&&layer&&!fadeActive&&(paint==='pieces'||this.focusedPiece===null))continue;
-  for(const group of this.state.groups){if(skipped(group.id)||!included(group.id)||group.locked!==locked||!this.groupVisible(group))continue;const owner=this.owners[group.id],{dx,dy}=this.displayOffset(group);
-   const lift=view===this&&this.drag?.id===group.id?this.dragLift(group):null;
+  if(locked&&layer&&!fadeActive)continue;
+  for(const group of this.state.groups){if(skipped(group.id)||!included(group.id)||group.locked!==locked||!this.groupVisible(group))continue;const owner=locked?undefined:this.owners[group.id],{dx,dy}=this.displayOffset(group);
+   const lift=view===this&&!locked&&this.drag?.id===group.id?this.dragLift(group):null;
    if(lift&&paint!=='overlays'){
     // One silhouette under the whole group, so seams inside it never darken.
     ctx.save();ctx.translate(lift.x+2.5/cam.z,lift.y+7/cam.z);ctx.scale(lift.s,lift.s);ctx.translate(-lift.x,-lift.y);ctx.beginPath();
     for(const id of group.pieces){const p=this.pieces[id];appendTurnedPath(ctx,this.paths[id],this.board.x+p.col*w+dx,this.board.y+p.row*h+dy,group.pieces.length===1?this.angleOf(id,now):0,w/2,h/2);}
     ctx.fillStyle=colors.dragShadow;ctx.fill();ctx.restore();
    }
-   const isDragged=this.drag?.id===group.id,isSelected=this.selected===group.id&&this.rotatable(group),single=group.pieces.length===1;
+   const isDragged=!locked&&this.drag?.id===group.id,isSelected=!locked&&this.selected===group.id&&this.rotatable(group),single=group.pieces.length===1;
    const crispGroup=crispEligible&&!locked&&!owner&&(!isDragged||group.pieces.length<=CRISP_LIVE_GROUP_MAX);
    for(const id of group.pieces){const p=this.pieces[id],x=this.board.x+p.col*w+dx,y=this.board.y+p.row*h+dy;if(x+w+pad<vx0||x-pad>vx1||y+h+pad<vy0||y-pad>vy1)continue;
-    const hasOverlay=paint!=='pieces'&&(!!owner||isDragged||this.focusedPiece===id||isSelected);
+    const isFocused=!locked&&this.focusedPiece===id;
+    const hasOverlay=paint!=='pieces'&&(!!owner||isDragged||isFocused||isSelected);
     if(paint==='overlays'&&!hasOverlay)continue;
     const fade=fadeActive?this.fadeOf(group,id,now):0;
     if(locked&&layer&&fade===0&&!hasOverlay)continue;
@@ -1409,7 +1424,7 @@ export class PuzzleBoard implements RoomTable {
      if(fade>0&&this.grayAtlas){const alpha=ctx.globalAlpha;if(fade<1)ctx.globalAlpha=alpha*fade;ctx.drawImage(this.grayAtlas,(id%t.columns)*t.w,Math.floor(id/t.columns)*t.h,t.w,t.h,-pad,-pad,tw,th);ctx.globalAlpha=alpha;}
     }
     if(paint!=='pieces'){
-    if(owner||isDragged||this.focusedPiece===id){tracePuzzlePath(ctx,this.paths[id]);ctx.strokeStyle=owner?.color||colors.focus;ctx.lineWidth=(owner&&this.phoneLandscapeRoom?2.5:2)/cam.z;ctx.stroke();}
+    if(owner||isDragged||isFocused){tracePuzzlePath(ctx,this.paths[id]);ctx.strokeStyle=owner?.color||colors.focus;ctx.lineWidth=(owner&&this.phoneLandscapeRoom?2.5:2)/cam.z;ctx.stroke();}
     else if(isSelected){tracePuzzlePath(ctx,this.paths[id]);ctx.strokeStyle='#f0b44c';ctx.lineWidth=3/cam.z;ctx.stroke();}
     }
     ctx.restore();
@@ -1717,6 +1732,7 @@ export class PuzzleBoard implements RoomTable {
   this.idleSurface=surface;return surface;
  }
  draw(ctx:CanvasRenderingContext2D){
+  this.pruneFocus();
   this.pruneHints();
   if(this.destroyed||!this.rect.w)return;const {rect:r,camera:cam}=this,w=this.board.width/this.state.cols,h=this.board.height/this.state.rows,now=Date.now(),colors=boardThemeColors(this.currentTheme),density=this.canvasDensity(ctx);
   const decorations:{value:RoomDecoration;rect:Rect}[]=[];let surface:DragSurface|null=null,idle:DragSurface|null=null;
@@ -1744,7 +1760,7 @@ export class PuzzleBoard implements RoomTable {
   if(this.ready&&this.completionReveal>0){const b=this.board;ctx.save();ctx.globalAlpha=this.completionReveal;ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(this.picture,b.x,b.y,b.width,b.height);ctx.restore();
    if(this.completionSweep!==null){const slant=Math.tan(Math.PI/9),band=b.width*.35,travel=b.width+band+b.height*slant,x=b.x-band-b.height*slant+travel*this.completionSweep;ctx.save();ctx.beginPath();ctx.rect(b.x,b.y,b.width,b.height);ctx.clip();ctx.globalCompositeOperation='source-over';ctx.transform(1,0,slant,1,x,b.y);const light=ctx.createLinearGradient(0,0,band,0);light.addColorStop(0,'#fff8e000');light.addColorStop(.5,'rgba(255,248,224,.55)');light.addColorStop(1,'#fff8e000');ctx.fillStyle=light;ctx.fillRect(0,0,band,b.height);const core=b.width*.08,coreX=(band-core)/2,bright=ctx.createLinearGradient(coreX,0,coreX+core,0);bright.addColorStop(0,'#fffdf400');bright.addColorStop(.5,'rgba(255,253,244,.8)');bright.addColorStop(1,'#fffdf400');ctx.fillStyle=bright;ctx.fillRect(coreX,0,core,b.height);ctx.restore();}
   }
-  for(const locked of [true,false])for(const group of this.state.groups){const owner=this.owners[group.id];if(group.locked!==locked||!owner?.decoration||!group.pieces.length||!visibleGroup(group,this.pieces,this.edges)||this.cursorShown(owner))continue;const p=this.pieces[group.pieces[0]],{dx,dy}=this.displayOffset(group),x=this.board.x+p.col*w+dx,y=this.board.y+p.row*h+dy;decorations.push({value:owner.decoration,rect:{x:r.x+cam.x+x*cam.z-27,y:r.y+cam.y+y*cam.z-25,w:24,h:24}});}
+  for(const group of this.state.groups){if(group.locked)continue;const owner=this.owners[group.id];if(!owner?.decoration||!group.pieces.length||!visibleGroup(group,this.pieces,this.edges)||this.cursorShown(owner))continue;const p=this.pieces[group.pieces[0]],{dx,dy}=this.displayOffset(group),x=this.board.x+p.col*w+dx,y=this.board.y+p.row*h+dy;decorations.push({value:owner.decoration,rect:{x:r.x+cam.x+x*cam.z-27,y:r.y+cam.y+y*cam.z-25,w:24,h:24}});}
   this.drawSnapFeedback(ctx,now);this.drawFadeSparkles(ctx,now);this.drawTeamBursts(ctx,now);this.drawLocateGlow(ctx,now);
   this.drawHintFeedback(ctx,now);
   ctx.restore();
@@ -1762,5 +1778,5 @@ export class PuzzleBoard implements RoomTable {
    ctx.restore();this.previewThumb={x:left,y:top,w:boxW,h:boxH};}
   if(this.previewLarge&&this.ready)this.drawPreviewZoom(ctx);
  }
- destroy(){if(this.destroyed)return;if(this.drag)this.drag.live=false;this.cancelInput(true);this.clearSettles();this.releaseGrayAtlas();this.releaseTrayTiles();if(this.strandedTimer)clearTimeout(this.strandedTimer);this.strandedTimer=null;if(this.minimapTimer)clearTimeout(this.minimapTimer);this.minimapTimer=null;if(this.minimapCache)this.minimapCache.canvas.width=this.minimapCache.canvas.height=1;this.minimapCache=null;this.releaseSurfaceBuffer();this.releasePaperSurface();this.releasePlacedSurface();this.ownPoint=null;this.onCursor?.(null);this.destroyed=true;this.onCursor=null;this.cursors.clear();this.remoteOffsets.clear();this.cancelImage?.();this.removeHide();this.removeShow();this.flashes=[];this.teamBursts=[];this.mergeLog.clear();this.pendingDrops.clear();this.pendingDropAt.clear();this.contributions.clear();if(this.frame)this.platform.cancelFrame(this.frame);if(this.timer)clearTimeout(this.timer);this.imageSerial++;if(this.atlas)this.atlas.width=this.atlas.height=1;this.atlas=null;this.picture.width=1;this.picture.height=1;}
+ destroy(){if(this.destroyed)return;if(this.drag)this.drag.live=false;this.focusedPiece=null;this.cancelInput(true);this.clearSettles();this.releaseGrayAtlas();this.releaseTrayTiles();if(this.strandedTimer)clearTimeout(this.strandedTimer);this.strandedTimer=null;if(this.minimapTimer)clearTimeout(this.minimapTimer);this.minimapTimer=null;if(this.minimapCache)this.minimapCache.canvas.width=this.minimapCache.canvas.height=1;this.minimapCache=null;this.releaseSurfaceBuffer();this.releasePaperSurface();this.releasePlacedSurface();this.ownPoint=null;this.onCursor?.(null);this.destroyed=true;this.onCursor=null;this.cursors.clear();this.remoteOffsets.clear();this.cancelImage?.();this.removeHide();this.removeShow();this.flashes=[];this.teamBursts=[];this.mergeLog.clear();this.pendingDrops.clear();this.pendingDropAt.clear();this.contributions.clear();if(this.frame)this.platform.cancelFrame(this.frame);if(this.timer)clearTimeout(this.timer);this.imageSerial++;if(this.atlas)this.atlas.width=this.atlas.height=1;this.atlas=null;this.picture.width=1;this.picture.height=1;}
 }

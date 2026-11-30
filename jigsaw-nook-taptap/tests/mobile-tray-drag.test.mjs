@@ -187,3 +187,71 @@ test('in an offline room the pull-out drops onto its spot and counts',async t=>{
  move(board,[{...home,id:lifted.id}]);up(board,[],[{...home,id:lifted.id}]);
  await until(()=>placedCount(client.snapshot.puzzle)===1);assert.equal(client.snapshot.puzzle.groups.find(g=>g.pieces.includes(group.pieces[0])).locked,true);
 });
+
+test('placing, merging, or dragging a tray-focused piece clears its outline and locked pieces never render an outline',async()=>{
+ const {p,board,state}=await boardFixture();
+ const strokes=[];
+ const origStroke=p.ctx.stroke;
+ p.ctx.stroke=(...args)=>{strokes.push(p.ctx.strokeStyle);return origStroke(...args);};
+ const {group,point}=cell(board,0),pieceId=group.pieces[0];
+
+ // 1. Tapping a tray cell focuses the piece and draws a focus outline while loose.
+ down(board,[point]);up(board,[],[point]);
+ assert.equal(board.focusedPiece,pieceId);
+ strokes.length=0;board.draw(p.ctx);
+ assert.ok(strokes.includes('#cb7f90'),'loose focused piece draws focus outline');
+
+ // 2. Locking the piece via syncRemote clears focusedPiece and stops drawing the focus outline.
+ const lockedState=structuredClone(state);
+ const lockedGroup=lockedState.groups.find(g=>g.id===group.id);
+ lockedGroup.dx=0;lockedGroup.dy=0;lockedGroup.locked=true;
+ board.syncRemote(lockedState,{},new Set(),false);
+ assert.equal(board.focusedPiece,null,'locking clears focusedPiece');
+ strokes.length=0;board.draw(p.ctx);
+ assert.equal(strokes.includes('#cb7f90'),false,'placed piece does not draw focus outline');
+
+ // 3. Even if focusedPiece or owners somehow still reference a locked piece, draw() clears focus and draws zero outlines on it.
+ board.focusedPiece=pieceId;
+ board.owners={[group.id]:{name:'队友',color:'#88aaee'}};
+ strokes.length=0;board.draw(p.ctx);
+ assert.equal(board.focusedPiece,null,'draw() prunes focus pointing to a locked piece');
+ assert.equal(strokes.includes('#cb7f90'),false,'no focus stroke on locked group');
+ assert.equal(strokes.includes('#88aaee'),false,'no owner stroke on locked group');
+
+ // 4. Merging a focused loose piece into a bigger unlocked group clears focusedPiece.
+ const looseA=board.state.groups.find(g=>!g.locked&&g.pieces.length===1);
+ const looseB=board.state.groups.find(g=>!g.locked&&g.id!==looseA.id);
+ board.focusMobilePiece(looseA.pieces[0]);
+ assert.equal(board.focusedPiece,looseA.pieces[0]);
+ const mergedState=structuredClone(board.state);
+ const mergedTarget=mergedState.groups.find(g=>g.id===looseA.id);
+ mergedTarget.pieces.push(...looseB.pieces);
+ mergedState.groups=mergedState.groups.filter(g=>g.id!==looseB.id);
+ board.syncRemote(mergedState,{},new Set(),false);
+ assert.equal(board.focusedPiece,null,'merging into a larger group clears focusedPiece');
+
+ // 5. Dragging and dropping a focused piece clears focusedPiece on drop commit.
+ const looseC=board.state.groups.find(g=>!g.locked&&g.pieces.length===1);
+ board.focusMobilePiece(looseC.pieces[0]);
+ assert.equal(board.focusedPiece,looseC.pieces[0]);
+ const cPt=screenOf(board,looseC.pieces[0],looseC.dx,looseC.dy);
+ down(board,[cPt]);
+ const moved={...cPt,x:cPt.x+DRAG_SLOP+10};
+ move(board,[moved]);
+ up(board,[],[moved]);
+ assert.equal(board.focusedPiece,null,'dropping a dragged focused piece clears focusedPiece');
+ board.destroy();
+});
+
+test('RoomClient strips stale server leases on locked groups so placed pieces never keep teammate outlines',async t=>{
+ const f=roomFixture(t,false);
+ const otherId='d'.repeat(32);
+ addMember(f.room,otherId,'小满','digest2',Date.now());
+ const target=f.room.puzzle.groups[0];
+ target.dx=0;target.dy=0;target.locked=true;
+ // Simulate a stale server lease lingering on an already-locked group.
+ f.room.leases[target.id]={playerId:otherId,until:Date.now()+60_000};
+ const ticket={token,playerId,room:snapshot(f.room,Date.now())};
+ const {board}=await attach(t,ticket,f.deps);
+ assert.equal(board.owners[target.id],undefined,'locked group is excluded from board.owners even if server leases contains it');
+});

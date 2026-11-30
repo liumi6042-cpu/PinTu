@@ -199,8 +199,10 @@ export class RoomClient {
         this.table?.cancelNetworkDrag(task.id);
       }
     }
+    const looseIds = new Set<number>();
+    for (const group of s.puzzle.groups) if (!group.locked) looseIds.add(group.id);
     const owners: Record<string,RoomPieceOwner> = {};
-    for (const [id, lease] of Object.entries(s.leases)) if (lease.playerId !== this.ticket.playerId) {
+    for (const [id, lease] of Object.entries(s.leases)) if (lease.playerId !== this.ticket.playerId && looseIds.has(Number(id))) {
       const member = s.members.find(p => p.id === lease.playerId);
       owners[id] = { playerId: lease.playerId, name: member?.name || '朋友', color: member?.color || '#99caf4',level:(member as typeof member & {level?:number})?.level,decoration:(member as typeof member & {decoration?:RoomDecoration|null})?.decoration??null };
     }
