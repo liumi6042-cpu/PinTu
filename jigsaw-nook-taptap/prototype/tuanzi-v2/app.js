@@ -5,9 +5,9 @@ import {
 } from './catalog.js';
 import {
   advanceRealClock, applyMainGameInboxItems, buyItem, claimAdChinaWish, claimAdGachaTicket, claimAdPuzzleDouble, claimAdPuzzleHint,
-  claimAdSillDouble, claimAdTripRush, claimChinaRegionMilestone, claimReunionGift, claimSill, clearDust, clearWorkbenchProgress, completePostcard, createInitialState,
-  dismissOnboarding, equipDecor, feedSnack, getAdRemaining, getBagRouteForecast, getChinaCollectionStats, getChinaRegionMilestones, getDerivedView, getNextSillMs, getOnboardingCue, getSillPortions, getTotalClaimableMilestones, getTripCountdown,
-  getWorkbenchProgress, packBag, replyLetter, saveWorkbenchProgress, sendOffNow, setSceneOverride, setTreatDish, simulateTo, spinGacha,
+  claimAdSillDouble, claimAdTripRush, claimChinaRegionMilestone, claimReunionGift, claimSill, classifyPetZone, clearDust, clearWorkbenchProgress, completePostcard, createInitialState,
+  dismissOnboarding, equipDecor, feedSnack, getAdRemaining, getBagRouteForecast, getChinaCollectionStats, getChinaRegionMilestones, getDerivedView, getHomeIdlePose, getNextSillMs, getOnboardingCue, getSillPortions, getTotalClaimableMilestones, getTripCountdown,
+  getWorkbenchProgress, packBag, playWithWand, replyLetter, saveWorkbenchProgress, sendOffNow, setSceneOverride, setTreatDish, simulateTo, spinGacha,
   syncServerAdClaims, syncWalletCoins, togglePantrySlot,
 } from './engine.js';
 import { NookAtmosphere } from './particles.js';
@@ -351,10 +351,63 @@ let selectedPostcardUid = null;
 let selectedLetterUid = null;
 let activeWorkbench = null; // { uid, pieceCount, returnScreen, freeHintUsed, doubleClaimed, lastResult, api }
 let reunionPageIdx = 0;
-let animOverride = null; // 'departing' | 'returning' | null
+let animOverride = null; // 'departing' | 'returning' | 'purr' | 'belly' | 'eat' | 'play' | 'grumpy' | null
+let animTimer = 0;
+let currentCatPose = 'nap';
+let petComboCount = 0;
+let lastPetAt = 0;
 let ribbonTimer = 0;
 let toastTimer = 0;
 let petIndex = 0;
+let grumpyIndex = 0;
+let wandIndex = 0;
+
+const CAT_POSE_SPRITES = {
+  purr: './assets/cat/tuanzi-purr.webp',
+  belly: './assets/cat/tuanzi-belly.webp',
+  eat: './assets/cat/tuanzi-eat.webp',
+  play: './assets/cat/tuanzi-play.webp',
+  grumpy: './assets/cat/tuanzi-grumpy.webp',
+  groom: './assets/cat/tuanzi-groom.webp',
+  stretch: './assets/cat/tuanzi-stretch.webp',
+};
+
+const BELLY_WHISPERS = [
+  '咕噜咕噜……软乎乎的肚皮给你摸个够，粉红肉垫也摊开啦！',
+  '舒服到直接翻过来打滚啦～再多挠两下嘛！',
+  '四脚朝天投降！你今天摸猫的手艺满分！',
+];
+const GRUMPY_WHISPERS = [
+  '干嘛戳人家尾巴！毛都炸起来啦！',
+  '飞机耳警告——快改摸下巴，不许戳屁股！',
+  '哼，再戳尾巴今晚就不给你踩奶了哦。',
+];
+const WAND_WHISPERS = [
+  '叮铃铃！看我双爪连环扑——抓到羽毛啦！',
+  '别晃那么高呀，我圆圆的肚子都要蹦起来了！',
+  '呼哧呼哧……那根小羽毛飞来飞去太好玩啦！',
+];
+
+function preloadCatInteractionSprites() {
+  for (const src of [...Object.values(CAT_POSE_SPRITES), './assets/icons/feather-wand.webp']) {
+    try { const img = new Image(); img.decoding = 'async'; img.src = src; } catch {}
+  }
+}
+
+function setCatReaction(pose, durationMs = 3400) {
+  clearTimeout(animTimer);
+  animOverride = pose;
+  renderNook();
+  if (durationMs > 0) {
+    animTimer = setTimeout(() => {
+      animTimer = 0;
+      if (animOverride === pose) {
+        animOverride = null;
+        renderNook();
+      }
+    }, durationMs);
+  }
+}
 
 const $ = (id) => document.getElementById(id);
 const phoneEl = $('phone-root');
@@ -1083,6 +1136,17 @@ function renderNook() {
     $('sill-drop-group').style.display = 'none';
   }
   const fishCount = state.inventory.fish || 0;
+  const wandBtn = $('btn-play-wand');
+  if (wandBtn) {
+    if (state.status === 'home' && !view.hasPendingReunion) {
+      wandBtn.style.display = 'flex';
+      const todayKey = new Date((state.now || Date.now()) + 8 * HOUR).toISOString().slice(0, 10);
+      const playedToday = state.playStats?.dayKey === todayKey ? (state.playStats.count || 0) : 0;
+      $('wand-play-label').textContent = playedToday < 3 ? `逗它玩 (${playedToday}/3)` : '逗它玩';
+    } else {
+      wandBtn.style.display = 'none';
+    }
+  }
   if (state.status === 'home' && !view.hasPendingReunion && fishCount > 0) {
     $('btn-feed-snack').style.display = 'flex';
     $('snack-count').textContent = `喂小鱼干 (${fishCount})`;
@@ -1109,41 +1173,64 @@ function renderNook() {
   const actor = $('tuanzi-actor');
   const sprite = $('tuanzi-sprite');
   const zzz = $('zzz-layer');
+  const wandFx = $('wand-teaser-fx');
   const outfit = DECOR_ITEMS[eq.outfit] || DECOR_ITEMS['outfit-default'];
   actor.className = 'tuanzi-actor';
   if (activeScene.actorClass) actor.classList.add(activeScene.actorClass);
   if (state.winterScarfUnlocked) actor.classList.add('has-scarf');
+  if (wandFx) wandFx.classList.toggle('active', !decorMode && animOverride === 'play');
 
+  let resolvedPose = 'nap';
   if (decorMode) {
     sprite.src = outfit.waitSprite || './assets/cat/tuanzi-wait.webp';
     actor.classList.add('pose-wait');
     zzz.classList.remove('show');
+    resolvedPose = 'wait';
   } else if (animOverride === 'departing') {
     sprite.src = './assets/cat/tuanzi-leave.webp';
     actor.classList.add('pose-departing');
     zzz.classList.remove('show');
+    resolvedPose = 'departing';
   } else if (animOverride === 'returning') {
     sprite.src = './assets/cat/tuanzi-return.webp';
     actor.classList.add('pose-returning');
     zzz.classList.remove('show');
+    resolvedPose = 'returning';
+  } else if (animOverride && CAT_POSE_SPRITES[animOverride]) {
+    sprite.src = CAT_POSE_SPRITES[animOverride];
+    actor.classList.add(`pose-${animOverride}`);
+    zzz.classList.remove('show');
+    resolvedPose = animOverride;
   } else if (state.status === 'away') {
     sprite.src = './assets/cat/tuanzi-note.webp';
     actor.classList.add('pose-note');
     zzz.classList.remove('show');
+    resolvedPose = 'note';
   } else if (view.hasPendingReunion) {
     sprite.src = './assets/cat/tuanzi-return.webp';
     actor.classList.add('pose-reunion');
     zzz.classList.remove('show');
     showCatRibbon('你回来啦，下雪那天我给你留了礼物。', 0);
+    resolvedPose = 'reunion';
   } else if (state.pack.food) {
     sprite.src = outfit.waitSprite || './assets/cat/tuanzi-wait.webp';
     actor.classList.add('pose-wait');
     zzz.classList.remove('show');
+    resolvedPose = 'wait';
   } else {
-    sprite.src = outfit.napSprite || './assets/cat/tuanzi-nap.webp';
-    actor.classList.add('pose-nap');
-    zzz.classList.add('show');
+    const idlePose = outfit.id !== 'outfit-default' ? 'nap' : getHomeIdlePose(state, getLiveNow());
+    resolvedPose = idlePose;
+    if (idlePose === 'groom' || idlePose === 'stretch') {
+      sprite.src = CAT_POSE_SPRITES[idlePose];
+      actor.classList.add(`pose-${idlePose}`);
+      zzz.classList.remove('show');
+    } else {
+      sprite.src = outfit.napSprite || './assets/cat/tuanzi-nap.webp';
+      actor.classList.add('pose-nap');
+      zzz.classList.add('show');
+    }
   }
+  currentCatPose = resolvedPose;
 
   // 7. 底部导航 vs 重逢手账入口
   if (view.hasPendingReunion) {
@@ -1158,6 +1245,20 @@ function renderNook() {
     if (state.status === 'away') {
       const foodName = ITEMS[state.trip?.food]?.name || '行囊';
       $('rug-whisper').textContent = `团子背着「${foodName}」出门旅行了，坐垫上留了一张爪印纸条。`;
+    } else if (resolvedPose === 'belly') {
+      $('rug-whisper').textContent = '团子开心得翻出软肚皮，四只小肉垫在空中一晃一晃。';
+    } else if (resolvedPose === 'purr') {
+      $('rug-whisper').textContent = '团子眯起眼睛使劲蹭着你的手心，喉咙里咕噜咕噜响。';
+    } else if (resolvedPose === 'eat') {
+      $('rug-whisper').textContent = '团子抱着香酥小鱼干咔哧咔哧啃得腮帮子鼓鼓的。';
+    } else if (resolvedPose === 'play') {
+      $('rug-whisper').textContent = '团子瞪大圆眼睛高举双爪，跟着羽毛逗猫棒左右扑腾！';
+    } else if (resolvedPose === 'grumpy') {
+      $('rug-whisper').textContent = '团子把耳朵压成飞机耳回头瞪你，尾巴气鼓鼓地蓬起来。';
+    } else if (resolvedPose === 'groom') {
+      $('rug-whisper').textContent = '团子正坐在绿花坐垫上认真舔爪洗脸，毛茸茸的好软。';
+    } else if (resolvedPose === 'stretch') {
+      $('rug-whisper').textContent = '团子伸了个大懒腰打着哈欠，正等你摸摸它或陪它玩。';
     } else if (state.pack.food) {
       $('rug-whisper').textContent = '布包装好啦，你可以轻推小门送它走，或等离开后悄悄出发。';
     } else if (!activeScene.supportsDecor) {
@@ -2597,7 +2698,7 @@ function renderAll() {
 /* =========================================================
    INTERACTIVE EVENTS & ANIMATION TRIGGERS
    ========================================================= */
-function triggerPetCat() {
+function triggerPetCat(ev) {
   const actor = $('tuanzi-actor');
   const view = getDerivedView(state);
   if (state.status === 'away') {
@@ -2605,26 +2706,55 @@ function triggerPetCat() {
     showCatRibbon('坐垫纸条：团子正在路上，晚些寄明信片回来。');
     return;
   }
-  actor.classList.remove('petting');
-  void actor.offsetWidth;
-  actor.classList.add('petting');
-  sound.petCat();
 
   const rect = actor.getBoundingClientRect();
   const phoneRect = phoneEl.getBoundingClientRect();
-  atmosphere.spawnBurst(rect.left - phoneRect.left + rect.width * 0.5, rect.top - phoneRect.top + rect.height * 0.35, 'pet');
+  const relX = ev && rect.width > 0 ? Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width)) : 0.45;
+  const relY = ev && rect.height > 0 ? Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height)) : 0.38;
+  const zone = classifyPetZone(relX, relY, currentCatPose);
 
-  const pool = PET_WHISPERS[view.cal.season] || PET_WHISPERS.autumn;
-  showCatRibbon(pool[petIndex++ % pool.length]);
+  const nowTs = Date.now();
+  if (zone === 'tail') {
+    petComboCount = 0;
+    setCatReaction('grumpy', 2800);
+    sound.hmph();
+    sound.haptic(18);
+    showCatRibbon(GRUMPY_WHISPERS[grumpyIndex++ % GRUMPY_WHISPERS.length], 2800);
+  } else {
+    petComboCount = (nowTs - lastPetAt <= 7000) ? (petComboCount + 1) : 1;
+    lastPetAt = nowTs;
+    const isBellyRoll = zone === 'belly' || petComboCount >= 3;
+    if (isBellyRoll) {
+      setCatReaction('belly', 4400);
+      sound.purr();
+      sound.haptic([12, 35, 16]);
+      atmosphere.spawnBurst(rect.left - phoneRect.left + rect.width * 0.5, rect.top - phoneRect.top + rect.height * 0.4, 'reunion');
+      showCatRibbon(BELLY_WHISPERS[petIndex++ % BELLY_WHISPERS.length], 4000);
+      if (petComboCount >= 4) petComboCount = 0;
+    } else {
+      setCatReaction('purr', 3400);
+      sound.petCat();
+      sound.haptic(12);
+      atmosphere.spawnBurst(rect.left - phoneRect.left + rect.width * 0.5, rect.top - phoneRect.top + rect.height * 0.35, 'pet');
+      const pool = PET_WHISPERS[view.cal.season] || PET_WHISPERS.autumn;
+      showCatRibbon(pool[petIndex++ % pool.length], 3200);
+    }
+  }
+
+  actor.classList.remove('petting');
+  void actor.offsetWidth;
+  actor.classList.add('petting');
 }
 
 function playDepartureAnimation() {
   setScreen('nook');
+  clearTimeout(animTimer);
   animOverride = 'departing';
   renderNook();
   sound.petCat();
   showCatRibbon('喵～背好奶奶的旧布包，我出门旅行啦！', 2400);
-  setTimeout(() => {
+  animTimer = setTimeout(() => {
+    animTimer = 0;
     animOverride = null;
     renderAll();
   }, 2650);
@@ -2632,12 +2762,14 @@ function playDepartureAnimation() {
 
 function playReturnAnimation() {
   setScreen('nook');
+  clearTimeout(animTimer);
   animOverride = 'returning';
   renderNook();
   sound.celebrate();
   atmosphere.spawnBurst(210, 560, 'reunion');
   showCatRibbon('团子背着装满贝壳挂饰的布包小跑回来啦！', 3200);
-  setTimeout(() => {
+  animTimer = setTimeout(() => {
+    animTimer = 0;
     animOverride = null;
     renderAll();
   }, 2350);
@@ -2707,18 +2839,38 @@ $('btn-trip-rush').addEventListener('click', async () => {
   showToast(`咕咕加急送到！团子带着《${title}》提前到家啦`);
 });
 
+$('btn-play-wand')?.addEventListener('click', () => {
+  const res = playWithWand(state);
+  if (!res.ok) return showToast(res.reason);
+  const actor = $('tuanzi-actor');
+  setCatReaction('play', 4000);
+  sound.bellPlay();
+  sound.haptic([10, 30, 10]);
+  const rect = actor.getBoundingClientRect();
+  const phoneRect = phoneEl.getBoundingClientRect();
+  atmosphere.spawnBurst(rect.left - phoneRect.left + rect.width * 0.45, rect.top - phoneRect.top + rect.height * 0.22, 'reunion');
+  showCatRibbon(WAND_WHISPERS[wandIndex++ % WAND_WHISPERS.length], 3600);
+  commit(res.state);
+  if (res.bonusFish > 0) {
+    sound.fishChime();
+    showToast('团子玩嗨啦！从坐垫边扑出 +1 条藏着的小鱼干零食！', 3600);
+  }
+});
+
 $('btn-feed-snack').addEventListener('click', () => {
   const res = feedSnack(state);
   if (!res.ok) return showToast(res.reason);
   const actor = $('tuanzi-actor');
+  setCatReaction('eat', 3600);
   actor.classList.remove('petting');
   void actor.offsetWidth;
   actor.classList.add('petting');
-  sound.petCat();
+  sound.crunch();
+  sound.haptic(14);
   const rect = actor.getBoundingClientRect();
   const phoneRect = phoneEl.getBoundingClientRect();
-  atmosphere.spawnBurst(rect.left - phoneRect.left + rect.width * 0.5, rect.top - phoneRect.top + rect.height * 0.35, 'pet');
-  showCatRibbon('咔哧咔哧……窗台晒好的小鱼干最香啦！', 3400);
+  atmosphere.spawnBurst(rect.left - phoneRect.left + rect.width * 0.5, rect.top - phoneRect.top + rect.height * 0.35, 'fish');
+  showCatRibbon('咔哧咔哧……抱着香酥小鱼干大口啃最幸福啦！', 3500);
   commit(res.state);
 });
 
@@ -3142,6 +3294,7 @@ if (initScreen === 'puzzle') {
   $('screen-book').classList.toggle('hidden', !['shop', 'mailbox', 'scrapbook', 'reunion'].includes(initScreen));
 }
 
+preloadCatInteractionSprites();
 renderAll();
 reportHostSummary(state);
 if (hostBridge?.loadState) {

@@ -709,8 +709,73 @@ export function feedSnack(prevState) {
   state.traits.town = (state.traits.town || 0) + 1;
   addBondXp(state, 'apang', 4);
   const cal = getCalendarInfo(state.now);
-  state.logs = [`[${cal.cnDate}] 给团子喂了一条香酥小鱼干，它开心得直呼噜。`, ...state.logs].slice(0, 16);
+  state.logs = [`[${cal.cnDate}] 给团子喂了一条香酥小鱼干，它抱在怀里咔哧咔哧啃得超开心。`, ...state.logs].slice(0, 16);
   return { state, ok: true };
+}
+
+/** 玩家行为：免费拿逗猫棒陪团子玩耍（每日首 3 次涨亲密度，第 3 次惊喜扑出 +1 小鱼干） */
+export function playWithWand(prevState) {
+  if (!prevState || prevState.status === 'away') {
+    return { state: prevState, ok: false, reason: '团子出门旅行中，回来再挥逗猫棒陪它玩吧', bonusFish: 0, dayCount: 0 };
+  }
+  const state = structuredClone(prevState);
+  const dayKey = beijingDayKey(state.now);
+  const prev = state.playStats && state.playStats.dayKey === dayKey
+    ? state.playStats
+    : { dayKey, count: 0, bonusClaimed: false };
+  const nextCount = (prev.count || 0) + 1;
+  let bonusFish = 0;
+  let bonusClaimed = Boolean(prev.bonusClaimed);
+
+  if (nextCount <= 3) {
+    state.traits.town = (state.traits.town || 0) + 1;
+    addBondXp(state, 'apang', 3);
+  }
+  if (nextCount === 3 && !bonusClaimed) {
+    bonusFish = 1;
+    bonusClaimed = true;
+    state.inventory.fish = (state.inventory.fish || 0) + 1;
+    const cal = getCalendarInfo(state.now);
+    state.logs = [`[${cal.cnDate}] 拿逗猫棒陪团子疯玩了一阵，它从垫子边扑出 +1 条藏着的小鱼干！`, ...(state.logs || [])].slice(0, 16);
+  } else if (nextCount === 1) {
+    const cal = getCalendarInfo(state.now);
+    state.logs = [`[${cal.cnDate}] 挥起羽毛逗猫棒陪团子玩，它圆眼睛亮晶晶地扑个不停。`, ...(state.logs || [])].slice(0, 16);
+  }
+  state.playStats = { dayKey, count: nextCount, bonusClaimed };
+  return { state, ok: true, bonusFish, dayCount: nextCount };
+}
+
+/** 根据现实北京时段自然轮换团子在家的生活姿态（不再永远只睡觉：白天会伸懒腰、舔爪理毛、打盹） */
+export function getHomeIdlePose(state, nowMs = state?.now) {
+  const ts = Number(nowMs) || state?.now || DEFAULT_START_TS;
+  const cal = getCalendarInfo(ts);
+  // 深夜 22:00 ~ 05:59 安稳打盹
+  if (cal.hour >= 22 || cal.hour < 6) return 'nap';
+  // 每 10 分钟平滑轮换一次日常小动作
+  const slot = Math.floor(ts / (10 * 60 * 1000)) % 6;
+  if (cal.hour >= 6 && cal.hour < 11) {
+    return ['stretch', 'groom', 'nap', 'stretch', 'groom', 'nap'][slot];
+  }
+  if (cal.hour >= 11 && cal.hour < 18) {
+    return ['nap', 'groom', 'stretch', 'nap', 'groom', 'nap'][slot];
+  }
+  return ['groom', 'nap', 'stretch', 'groom', 'nap', 'groom'][slot];
+}
+
+/** 区分摸团子的部位（尾巴/屁股傲娇彩蛋 vs 肚皮深撸 vs 摸头蹭手） */
+export function classifyPetZone(relX, relY, pose = 'nap') {
+  const x = Number.isFinite(relX) ? relX : 0.5;
+  const y = Number.isFinite(relY) ? relY : 0.4;
+  if (pose === 'belly' && x >= 0.30 && x <= 0.78 && y >= 0.32 && y <= 0.78) {
+    return 'belly';
+  }
+  if (pose === 'purr' || pose === 'play' || pose === 'eat') {
+    if (x <= 0.24 && y >= 0.36) return 'tail';
+    return 'head';
+  }
+  // 趴睡/伸懒腰/理毛/傲娇时，点尾巴或后臀区触发傲娇飞机耳
+  if (x >= 0.72 && y >= 0.38) return 'tail';
+  return 'head';
 }
 
 export function getSillPortions(state) {

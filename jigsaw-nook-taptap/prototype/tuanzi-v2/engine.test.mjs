@@ -18,6 +18,7 @@ import {
   claimChinaRegionMilestone,
   claimReunionGift,
   claimSill,
+  classifyPetZone,
   clearDust,
   clearWorkbenchProgress,
   completePostcard,
@@ -31,12 +32,14 @@ import {
   getChinaCollectionStats,
   getChinaRegionMilestones,
   getDerivedView,
+  getHomeIdlePose,
   getNextSillMs,
   getOnboardingCue,
   getTotalClaimableMilestones,
   getTripCountdown,
   getWorkbenchProgress,
   packBag,
+  playWithWand,
   replyLetter,
   saveWorkbenchProgress,
   sendOffNow,
@@ -546,4 +549,43 @@ test('6-region China milestones unlock & claim idempotently, bag forecast steers
   // Locked tier (9/9) is blocked cleanly
   const locked = claimChinaRegionMilestone(claimed.state, 'jiangnan:9');
   assert.equal(locked.ok, false);
+});
+
+test('Tuanzi interactive poses: zoned petting classifier, daily idle variety, and free feather-wand playtime bonus', () => {
+  // 1. Zoned petting classifies head, tail poke, and belly rub accurately
+  assert.equal(classifyPetZone(0.35, 0.30, 'nap'), 'head');
+  assert.equal(classifyPetZone(0.84, 0.62, 'nap'), 'tail');
+  assert.equal(classifyPetZone(0.14, 0.55, 'purr'), 'tail');
+  assert.equal(classifyPetZone(0.55, 0.50, 'belly'), 'belly');
+
+  // 2. Daily idle posture sleeps late at night and rotates across stretch/groom/nap during daytime
+  const s = createInitialState(Date.parse('2026-11-30T23:30:00+08:00'));
+  assert.equal(getHomeIdlePose(s, s.now), 'nap');
+  const daytimePoses = new Set();
+  for (let slot = 0; slot < 6; slot++) {
+    daytimePoses.add(getHomeIdlePose(s, Date.parse('2026-11-30T09:00:00+08:00') + slot * 10 * 60 * 1000));
+  }
+  assert.ok(daytimePoses.has('stretch') && daytimePoses.has('groom') && daytimePoses.has('nap'));
+
+  // 3. Free feather-wand playtime awards bonus +1 dried fish once on 3rd play per Beijing day
+  let st = createInitialState(Date.parse('2026-11-30T14:00:00+08:00'));
+  const startFish = st.inventory.fish;
+  const p1 = playWithWand(st);
+  assert.equal(p1.ok, true);
+  assert.equal(p1.bonusFish, 0);
+  assert.equal(p1.dayCount, 1);
+  const p2 = playWithWand(p1.state);
+  assert.equal(p2.bonusFish, 0);
+  const p3 = playWithWand(p2.state);
+  assert.equal(p3.bonusFish, 1);
+  assert.equal(p3.state.inventory.fish, startFish + 1);
+  // 4th play same day still works for fun, no duplicate bonus fish
+  const p4 = playWithWand(p3.state);
+  assert.equal(p4.ok, true);
+  assert.equal(p4.bonusFish, 0);
+  assert.equal(p4.state.inventory.fish, startFish + 1);
+
+  // Away Tuanzi cannot play wand
+  const away = sendOffNow(packBag(p4.state, { food: 'onigiri', tool: null, wish: null })).state;
+  assert.equal(playWithWand(away).ok, false);
 });

@@ -30,8 +30,9 @@
           <!-- 窗外精准裁切雪花/细雨/春樱/秋叶 + 屋内动态台灯光晕 + 可拂金尘 -->
           <canvas class="fx-canvas" id="atmosphere-canvas"></canvas>
 
-          <!-- 活态团子动画层（无缝切换 奶奶旧绿领巾 / 云邮局小圆帽 / 冬日红绒围巾 整猫重绘版！） -->
-          <div class="tuanzi-actor pose-nap" id="tuanzi-actor" title="点一点摸摸团子">
+          <!-- 活态团子动画层（无缝切换 奶奶旧绿领巾 / 云邮局小圆帽 / 冬日红绒围巾 整猫重绘版 + 7 套互动/日常活态动作！） -->
+          <div class="tuanzi-actor pose-nap" id="tuanzi-actor" title="点一点摸摸团子（摸头蹭手、连摸翻肚皮、戳尾巴傲娇）">
+            <img class="wand-teaser-fx" id="wand-teaser-fx" src="./assets/icons/feather-wand.webp" alt="" />
             <img id="tuanzi-sprite" src="./assets/cat/tuanzi-nap.webp" alt="团子" />
           </div>
           <div class="zzz-layer" id="zzz-layer">
@@ -116,6 +117,12 @@
               <strong>咕咕加急送信</strong>
               <span id="trip-rush-sub">▶ 看视频立刻带回明信片</span>
             </div>
+          </button>
+
+          <!-- 免费挥逗猫棒陪团子玩耍 -->
+          <button class="craft-btn sill-drop play-wand-btn" id="btn-play-wand" style="display:none;" title="挥逗猫棒陪团子玩耍（免费）">
+            <img src="./assets/icons/feather-wand.webp" alt="" />
+            <span id="wand-play-label">逗它玩</span>
           </button>
 
           <!-- 喂一条香酥小鱼干零食 -->

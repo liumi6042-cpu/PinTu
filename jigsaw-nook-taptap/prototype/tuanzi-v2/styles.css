@@ -450,8 +450,152 @@ body.embed-mode .wood-back {
 }
 
 /* Petting bounce overlay */
-.tuanzi-actor.petting img {
-  animation: catPetSquash 0.56s cubic-bezier(0.24, 1.4, 0.45, 1) !important;
+.tuanzi-actor.petting img#tuanzi-sprite {
+  animation: catPetSquash 0.52s cubic-bezier(0.24, 1.4, 0.45, 1) !important;
+}
+
+/* ===== 团子 7 套全新互动与日常活态动作（统一贴合各场景坐垫坐标） ===== */
+.tuanzi-actor.pose-purr {
+  left: 60.5%;
+  bottom: 150px;
+  width: 222px;
+  animation: catPurrSway 1.7s ease-in-out infinite;
+}
+.tuanzi-actor.pose-belly {
+  left: 60%;
+  bottom: 148px;
+  width: 262px;
+  animation: catBellyWiggle 1.35s ease-in-out infinite;
+}
+.tuanzi-actor.pose-eat {
+  left: 60.5%;
+  bottom: 150px;
+  width: 214px;
+  animation: catMunchBob 0.56s ease-in-out infinite;
+}
+.tuanzi-actor.pose-play {
+  left: 60.5%;
+  bottom: 150px;
+  width: 224px;
+  animation: catPlayPounce 0.68s cubic-bezier(0.32, 0.08, 0.36, 1) infinite;
+}
+.tuanzi-actor.pose-grumpy {
+  left: 60%;
+  bottom: 150px;
+  width: 238px;
+  animation: catGrumpyShake 0.45s ease-in-out 2;
+}
+.tuanzi-actor.pose-groom {
+  left: 60.5%;
+  bottom: 150px;
+  width: 212px;
+  animation: catGroomNod 2.1s ease-in-out infinite;
+}
+.tuanzi-actor.pose-stretch {
+  left: 60%;
+  bottom: 148px;
+  width: 256px;
+  animation: catStretchBreath 3.2s ease-in-out infinite;
+}
+
+/* Evolved snow room alignment for all interactive & idle poses */
+.tuanzi-actor.in-evolved.pose-purr,
+.tuanzi-actor.in-evolved.pose-eat,
+.tuanzi-actor.in-evolved.pose-play,
+.tuanzi-actor.in-evolved.pose-groom {
+  left: 50.5%;
+  bottom: 186px;
+  width: 206px;
+}
+.tuanzi-actor.in-evolved.pose-belly,
+.tuanzi-actor.in-evolved.pose-stretch {
+  left: 50.5%;
+  bottom: 184px;
+  width: 238px;
+}
+.tuanzi-actor.in-evolved.pose-grumpy {
+  left: 50.5%;
+  bottom: 185px;
+  width: 222px;
+}
+
+/* Outdoor sunset veranda alignment for all interactive & idle poses */
+.tuanzi-actor.scene-veranda.pose-purr,
+.tuanzi-actor.scene-veranda.pose-eat,
+.tuanzi-actor.scene-veranda.pose-play,
+.tuanzi-actor.scene-veranda.pose-groom {
+  left: 54.5%;
+  bottom: 188px;
+  width: 224px;
+}
+.tuanzi-actor.scene-veranda.pose-belly,
+.tuanzi-actor.scene-veranda.pose-stretch {
+  left: 54.5%;
+  bottom: 186px;
+  width: 262px;
+}
+.tuanzi-actor.scene-veranda.pose-grumpy {
+  left: 54.5%;
+  bottom: 187px;
+  width: 242px;
+}
+
+/* Feather wand dangling directly above Tuanzi's batting paws during playtime */
+.tuanzi-actor .wand-teaser-fx {
+  position: absolute;
+  width: 112px;
+  height: auto;
+  top: -66px;
+  left: -42px;
+  z-index: 4;
+  pointer-events: none;
+  opacity: 0;
+  transform-origin: 84% 16%;
+  transition: opacity 0.2s ease;
+  filter: drop-shadow(0 5px 10px rgba(34, 18, 8, 0.34));
+}
+.tuanzi-actor .wand-teaser-fx.active {
+  opacity: 1;
+  animation: wandWave 0.88s ease-in-out infinite;
+}
+
+@keyframes catPurrSway {
+  0%, 100% { transform: translateX(-50%) rotate(0deg) scale(1); }
+  35% { transform: translateX(-50%) rotate(-2.4deg) scale(1.02, 0.99); }
+  70% { transform: translateX(-50%) rotate(2.2deg) scale(1.015, 0.995); }
+}
+@keyframes catBellyWiggle {
+  0%, 100% { transform: translateX(-50%) rotate(0deg) scale(1); }
+  25% { transform: translateX(-50%) rotate(-3.2deg) translateY(-2px); }
+  75% { transform: translateX(-50%) rotate(3.2deg) translateY(-2px); }
+}
+@keyframes catMunchBob {
+  0%, 100% { transform: translateX(-50%) scale(1, 1); }
+  45% { transform: translateX(-50%) scale(1.03, 0.97); }
+}
+@keyframes catPlayPounce {
+  0%, 100% { transform: translateX(-50%) translateY(0) scale(1, 1); }
+  35% { transform: translateX(-50%) translateY(-10px) scale(0.98, 1.035); }
+  65% { transform: translateX(-50%) translateY(1px) scale(1.03, 0.97); }
+}
+@keyframes catGrumpyShake {
+  0%, 100% { transform: translateX(-50%) rotate(0deg); }
+  25% { transform: translateX(calc(-50% - 3px)) rotate(-2.5deg); }
+  75% { transform: translateX(calc(-50% + 3px)) rotate(2.5deg); }
+}
+@keyframes catGroomNod {
+  0%, 100% { transform: translateX(-50%) scale(1, 1); }
+  40% { transform: translateX(-50%) scale(1.015, 0.988) rotate(-1deg); }
+  75% { transform: translateX(-50%) scale(1.005, 0.996) rotate(0.6deg); }
+}
+@keyframes catStretchBreath {
+  0%, 100% { transform: translateX(-50%) scale(1, 1); }
+  50% { transform: translateX(-50%) scale(1.035, 0.985); }
+}
+@keyframes wandWave {
+  0%, 100% { transform: rotate(-16deg) translate(0, 0); }
+  35% { transform: rotate(10deg) translate(12px, -8px); }
+  70% { transform: rotate(-4deg) translate(-8px, -12px); }
 }
 
 .scarf-badge { display: none; }
@@ -859,11 +1003,19 @@ body.embed-mode .wood-back {
   box-shadow: 0 5px 14px rgba(45, 24, 12, 0.28);
   animation: gentleBob 2.8s ease-in-out infinite;
 }
+.sill-drop.play-wand-btn {
+  top: auto;
+  left: auto;
+  right: 12px;
+  bottom: 188px;
+  animation: none;
+}
 .sill-drop.feed-snack-btn {
   top: auto;
   left: auto;
   right: 12px;
   bottom: 148px;
+  animation: none;
 }
 .sill-drop img { width: 20px; height: 20px; object-fit: contain; }
 .sill-drop span {
@@ -984,13 +1136,13 @@ body.embed-mode .wood-back {
   justify-content: center;
 }
 
-/* Paper ribbon speech above Tuanzi */
+/* Paper ribbon speech cleanly above Tuanzi's head & feather wand */
 .tuanzi-ribbon {
   position: absolute;
-  top: 462px;
-  left: 14px;
-  width: 244px;
-  min-height: 56px;
+  top: 276px;
+  left: 50%;
+  width: 280px;
+  min-height: 54px;
   z-index: 23;
   display: flex;
   align-items: center;
@@ -999,12 +1151,12 @@ body.embed-mode .wood-back {
   text-align: center;
   pointer-events: none;
   opacity: 0;
-  transform: translateY(8px);
+  transform: translateX(-50%) translateY(8px);
   transition: opacity 0.3s ease, transform 0.3s ease;
 }
 .tuanzi-ribbon.show {
   opacity: 1;
-  transform: translateY(0);
+  transform: translateX(-50%) translateY(0);
 }
 .tuanzi-ribbon img {
   position: absolute;
