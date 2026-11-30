@@ -255,3 +255,60 @@ test('RoomClient strips stale server leases on locked groups so placed pieces ne
  const {board}=await attach(t,ticket,f.deps);
  assert.equal(board.owners[target.id],undefined,'locked group is excluded from board.owners even if server leases contains it');
 });
+
+test('equipped cursor decoration hides the default pointer arrow and aligns its top-left tip to the cursor point',async()=>{
+ const {p,board,state}=await boardFixture();
+ const drawn=[];
+ board.drawDecoration=(value,r)=>drawn.push({value,r});
+ const paw={id:'cat-paw',title:'猫爪',artKey:'paw',color:'#f0a0a8'};
+ const world={x:board.board.x+board.board.width/2,y:board.board.y+board.board.height/2};
+ const screen=board.worldToScreen(world);
+ const hasArrow=()=>p.commands.some(c=>c[0]==='moveTo'&&c[1]===1&&c[2]===1);
+
+ // 1. Teammate without decoration draws the default arrow pointer and label at x=25.
+ board.setCursors([{playerId:'plain',name:'小晴',level:3,color:'#88aaee',decoration:null,updatedAt:Date.now(),...world}]);
+ p.commands.length=0;drawn.length=0;board.draw(p.ctx);
+ assert.equal(hasArrow(),true,'teammate without decoration keeps the default pointer arrow');
+ assert.equal(drawn.length,0);
+ const plainText=p.commands.find(c=>c[0]==='fillText'&&c[1]==='小晴 · Lv.3');
+ assert.equal(plainText?.[2],25,'plain arrow label stays at x=25');
+
+ // 2. Teammate with cat-paw decoration hides the arrow pointer, aligns top-left tip to cursor point, and shifts label right.
+ board.setCursors([{playerId:'cat',name:'阿喵',level:8,color:'#e9a0b1',decoration:paw,updatedAt:Date.now(),...world}]);
+ p.commands.length=0;drawn.length=0;board.draw(p.ctx);
+ assert.equal(hasArrow(),false,'default pointer arrow is hidden when teammate equips a cursor decoration');
+ assert.equal(drawn.length,1);
+ assert.ok(Math.abs(drawn[0].r.x-screen.x)<1e-6&&Math.abs(drawn[0].r.y-screen.y)<1e-6,'cat-paw top-left tip aligns to exact cursor point');
+ assert.deepEqual([drawn[0].r.w,drawn[0].r.h],[26,26]);
+ const catText=p.commands.find(c=>c[0]==='fillText'&&c[1]==='阿喵 · Lv.8');
+ assert.equal(catText?.[2],33,'decorated cursor label shifts cleanly right of the 26px decoration');
+
+ // 3. Landscape held-piece fallback (off-screen cursor) also hides the arrow when owner has a decoration and aligns decoration to the arrow anchor.
+ board.phoneLandscapeRoom=true;
+ board.setCursors([]);
+ const held=state.groups.find(g=>!g.locked);
+ board.syncRemote(structuredClone(state),{[held.id]:{playerId:'cat',name:'阿喵',color:'#e9a0b1',level:8,decoration:paw}},new Set(),false);
+ p.commands.length=0;drawn.length=0;board.draw(p.ctx);
+ assert.equal(hasArrow(),false,'landscape held-piece fallback hides default arrow when decoration is equipped');
+ assert.equal(drawn.length,1);
+ const piece=board.pieces[held.pieces[0]],w=board.board.width/state.cols,h=board.board.height/state.rows;
+ const anchor=board.worldToScreen({x:board.board.x+piece.col*w+held.dx,y:board.board.y+piece.row*h+held.dy});
+ assert.ok(Math.abs(drawn[0].r.x-anchor.x)<1e-6&&Math.abs(drawn[0].r.y-(anchor.y-7))<1e-6,'landscape held-piece decoration sits right where the arrow anchor was');
+
+ // Without decoration in landscape held-piece fallback, the arrow still renders.
+ board.syncRemote(structuredClone(state),{[held.id]:{playerId:'plain',name:'小晴',color:'#88aaee',level:3,decoration:null}},new Set(),false);
+ p.commands.length=0;drawn.length=0;board.draw(p.ctx);
+ assert.equal(hasArrow(),true,'landscape held-piece fallback without decoration keeps the arrow');
+ assert.equal(drawn.length,0);
+
+ // 4. Own cursor decoration also aligns its top-left tip to the pointer point.
+ board.phoneLandscapeRoom=false;
+ board.syncRemote(structuredClone(state),{},new Set(),false);
+ board.selfDecoration=paw;
+ board.input({type:'move',points:[],changed:[{id:1,...screen}]});
+ const ownScreen=board.worldToScreen(board.screenToWorld(screen));
+ drawn.length=0;board.draw(p.ctx);
+ assert.equal(drawn.length,1);
+ assert.ok(Math.abs(drawn[0].r.x-ownScreen.x)<1e-6&&Math.abs(drawn[0].r.y-ownScreen.y)<1e-6,'own decoration top-left tip aligns to touch/pointer point');
+ board.destroy();
+});

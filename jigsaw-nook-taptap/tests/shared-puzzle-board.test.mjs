@@ -256,13 +256,13 @@ test('shared cursor projection respects the canvas offset and camera without mov
  board.input({type:'move',points:[],changed:[{id:1,...screen}]});assert.deepEqual(sent.at(-1),world);
  board.input({type:'cancel',points:[],changed:[{id:1,...screen}]});assert.deepEqual(sent.at(-1),world);
  const decoration={id:'rose-butterfly',artKey:'butterfly',title:'蝶影',color:'#789'},drawn=[];board.drawDecoration=(value,r)=>drawn.push({value,r});
- board.setCursors([{playerId:'friend',name:'朋友',level:20,color:'#789',decoration,updatedAt:Date.now(),...world}]);board.draw(p.ctx);
- assert.ok(p.commands.some(c=>c[0]==='fillText'&&c[1]==='朋友 · Lv.20'));const teammate=drawn.find(d=>d.value.id===decoration.id);assert.ok(teammate);assert.equal(teammate.r.x+teammate.r.w/2,screen.x);assert.equal(teammate.r.y+teammate.r.h/2,screen.y);assert.equal(JSON.stringify(state),before);board.destroy();
+ board.setCursors([{playerId:'friend',name:'朋友',level:20,color:'#789',decoration,updatedAt:Date.now(),...world}]);p.commands.length=0;board.draw(p.ctx);
+ assert.ok(p.commands.some(c=>c[0]==='fillText'&&c[1]==='朋友 · Lv.20'));assert.equal(p.commands.some(c=>c[0]==='moveTo'&&c[1]===1&&c[2]===1),false,'default arrow pointer is hidden when a decoration is equipped');const teammate=drawn.find(d=>d.value.id===decoration.id);assert.ok(teammate);assert.equal(teammate.r.x,screen.x);assert.equal(teammate.r.y,screen.y);assert.equal(JSON.stringify(state),before);board.destroy();
 });
 
 test('own decoration persists at its room position through release, pointer exit, hiding, tools and camera changes',()=>{
  const {board,state,p}=setup(),before=JSON.stringify(state),sent=[],drawn=[];board.onCursor=point=>sent.push(point);board.selfDecoration={id:'rose-butterfly',artKey:'butterfly',title:'蝶影',color:'#789'};board.drawDecoration=(value,r)=>drawn.push({value,r});
- const world={x:640,y:490},point={id:1,...board.worldToScreen(world)},check=()=>{drawn.length=0;board.draw(p.ctx);assert.equal(drawn.length,1);const {r}=drawn[0],screen=board.worldToScreen(world);assert.ok(Math.abs(r.x+r.w/2-screen.x)<1e-8);assert.ok(Math.abs(r.y+r.h/2-screen.y)<1e-8);};
+ const world={x:640,y:490},point={id:1,...board.worldToScreen(world)},check=()=>{drawn.length=0;board.draw(p.ctx);assert.equal(drawn.length,1);const {r}=drawn[0],screen=board.worldToScreen(world);assert.ok(Math.abs(r.x-screen.x)<1e-8);assert.ok(Math.abs(r.y-screen.y)<1e-8);};
  board.input({type:'down',points:[point],changed:[point]});check();
  board.input({type:'up',points:[],changed:[point]});check();assert.deepEqual(sent.at(-1),world,'the final position stays available to teammates after a finger lifts');assert.equal(JSON.stringify(state),before);
  board.input({type:'cancel',points:[],changed:[]});check();
