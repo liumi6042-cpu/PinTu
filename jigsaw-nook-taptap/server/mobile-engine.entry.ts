@@ -8,3 +8,4 @@ export {photoGuidance} from '../lib/play-guidance';
 export {dailyPuzzle,dailyPuzzleDate} from '../lib/daily-puzzle';
 export {cursorInput,CURSOR_TTL} from '../lib/room-cursors';
 export {currentRoomArtwork,resolveRoomArtwork,roomUsesUpgradedArtwork,roomArtworkPhoto,activeArtworkPhoto} from '../lib/room-artwork';
+export {CUSTOM_UPLOAD_MAX_BYTES,CUSTOM_UPLOAD_THUMB_MAX_BYTES,CUSTOM_UPLOAD_MIN_SIDE,CUSTOM_UPLOAD_MAX_SIDE,CUSTOM_UPLOAD_MAX_ASPECT,validateCustomImageDimensions,customGridForDimensions,supportedCustomPieceCounts,cleanCustomImageBytes} from '../lib/custom-image-policy';

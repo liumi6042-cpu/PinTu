@@ -290,6 +290,14 @@ export function createH5Gateway(options){
         if(!['GET','POST','DELETE','PATCH'].includes(request.method)){json(response,405,{error:'请求方式无效'});return;}
         const path=url.pathname.slice(3);
         if(!allowedApi.test(path)||path.includes('//')||path.startsWith('/api/internal/')){json(response,404,{error:'接口不存在'});return;}
+        const customImageRead=options.mobileService?.readCustomImage&&request.method==='GET'?/^\/api\/mobile\/custom-images\/(custom-[a-f0-9]{32})$/.exec(path):null;
+        if(customImageRead){
+          if(!requestLimit(request,'custom-img',600)){json(response,429,{error:'请稍后再试'},{'Retry-After':'60'});return;}
+          const result=options.mobileService.readCustomImage({id:customImageRead[1],roomId:url.searchParams.get('room')||'',preview:url.searchParams.get('preview')==='1',exp:url.searchParams.get('exp')||'',sig:url.searchParams.get('sig')||''});
+          if(result.status!==200){json(response,result.status,{error:result.error});return;}
+          response.writeHead(200,{'Content-Type':result.contentType,'Cache-Control':'private, max-age=3600','Cross-Origin-Resource-Policy':'cross-origin','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});
+          response.end(result.bytes);return;
+        }
         const session=sessionOf(request);
         if(!session){json(response,401,{error:'连接凭证已过期'},{'X-Jigsaw-H5-Session-Expired':'1'});return;}
         if(!requestLimit(request,'api:'+session.key,4000)){json(response,429,{error:'请稍后再试'},{'Retry-After':'60'});return;}
@@ -298,6 +306,11 @@ export function createH5Gateway(options){
           if(!requestLimit(request,'taptap-bind:'+session.key,12)){json(response,429,{error:'TapTap登录尝试过于频繁，请稍后再试'},{'Retry-After':'60'});return;}
           const input=parseJson(await readBody(request,64*1024));
           const result=await options.mobileService.bindTapTap({identity:session.key,code:input.code,nickname:input.nickname});json(response,result.status,result.data);return;
+        }
+        if(options.mobileService?.uploadCustomImage&&path==='/api/mobile/custom-images'&&request.method==='POST'){
+          if(!requestLimit(request,'custom-upload:'+session.key,30)){json(response,429,{error:'上传图片过于频繁，请稍后再试'},{'Retry-After':'60'});return;}
+          const body=await readBody(request,3*1024*1024);
+          const result=await options.mobileService.uploadCustomImage({identity:session.key,body});json(response,result.status,result.data);return;
         }
         if(options.mobileService){
           const result=options.mobileService.handle({identity:session.key,method:request.method,url:path+url.search,body:request.method==='GET'?undefined:await readBody(request),authorization:request.headers.authorization,artworkSnapshot:request.headers['x-jigsaw-artwork-snapshot']==='1'});json(response,result.status,result.data);return;
@@ -367,7 +380,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).hr
   }
   // Free-text 私信 between mutual friends; MOBILE_PRIVATE_MESSAGES=false turns them off (history and room invites stay).
   // Custom names stay off on mobile (no customNames here, so the service keeps its safe default).
-  const mobileService=createMobileService({databasePath:process.env.MOBILE_DB||resolve('data/mobile-v3.sqlite'),runtimeProfile:process.env.MOBILE_RUNTIME_PROFILE==='web'?'web':'mobile',adEnabled:process.env.H5_AD_ASSISTANCE_ENABLED==='true'&&Boolean(process.env.H5_REWARDED_AD_UNIT),tapTap:{appId:process.env.TAPTAP_APP_ID,secret:process.env.TAPTAP_APP_SECRET,endpoint:process.env.TAPTAP_CODE2SESSION_URL},taskRewardConfigurationPath:process.env.MOBILE_TASK_REWARDS_CONFIG,gameConfigurationPath:process.env.MOBILE_GAME_SETTINGS_CONFIG,albumConfigurationPath:process.env.MOBILE_ALBUMS_CONFIG,albumTarget:process.env.MOBILE_ALBUM_TARGET==='pc'?'pc':'mobile-shared',contentDirectory:process.env.JIGSAW_CONTENT_DIR,assetDir:process.env.MOBILE_ASSET_DIR||resolve('public'),dailyAppearanceDir:process.env.MOBILE_DAILY_APPEARANCES||resolve('work/daily-appearances'),dailyContent,deferDailyStart:true,publicTestPolicy:{privateMessages:process.env.MOBILE_PRIVATE_MESSAGES!=='false'}});
+  const mobileService=createMobileService({databasePath:process.env.MOBILE_DB||resolve('data/mobile-v3.sqlite'),runtimeProfile:process.env.MOBILE_RUNTIME_PROFILE==='web'?'web':'mobile',adEnabled:process.env.H5_AD_ASSISTANCE_ENABLED==='true'&&Boolean(process.env.H5_REWARDED_AD_UNIT),tapTap:{appId:process.env.TAPTAP_APP_ID,secret:process.env.TAPTAP_APP_SECRET,endpoint:process.env.TAPTAP_CODE2SESSION_URL},customUploadEnabled:process.env.MOBILE_CUSTOM_UPLOAD_ENABLED!=='false',customImageDir:process.env.MOBILE_CUSTOM_IMAGE_DIR||undefined,customImageSecret:process.env.MOBILE_CUSTOM_IMAGE_SECRET||undefined,taskRewardConfigurationPath:process.env.MOBILE_TASK_REWARDS_CONFIG,gameConfigurationPath:process.env.MOBILE_GAME_SETTINGS_CONFIG,albumConfigurationPath:process.env.MOBILE_ALBUMS_CONFIG,albumTarget:process.env.MOBILE_ALBUM_TARGET==='pc'?'pc':'mobile-shared',contentDirectory:process.env.JIGSAW_CONTENT_DIR,assetDir:process.env.MOBILE_ASSET_DIR||resolve('public'),dailyAppearanceDir:process.env.MOBILE_DAILY_APPEARANCES||resolve('work/daily-appearances'),dailyContent,deferDailyStart:true,publicTestPolicy:{privateMessages:process.env.MOBILE_PRIVATE_MESSAGES!=='false'}});
   // MOBILE_LEGACY_WEBVIEW=off stops the old-WebView gate (the User-Agent log stays); MOBILE_LEGACY_UA_TOKENS replaces the
   // token pattern (empty: Chrome < 93 only).
   let legacyTokens;

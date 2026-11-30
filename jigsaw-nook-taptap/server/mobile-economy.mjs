@@ -41,7 +41,7 @@ export function applyExperience(profile,xp,now,settings=DEFAULT_GAME_SETTINGS,{e
  }
  return levels;
 }
-export function applyContribution(profile,{protectedRoom=false,freeRoom=false,unlimitedEnergy=false,autoRefill=null,now,randomInt,taskRewards=DEFAULT_TASK_REWARD_SETTINGS,gameSettings=DEFAULT_GAME_SETTINGS,energyEnabled=true,inviteBonus=0}){
+export function applyContribution(profile,{protectedRoom=false,freeRoom=false,unlimitedEnergy=false,noRewards=false,autoRefill=null,now,randomInt,taskRewards=DEFAULT_TASK_REWARD_SETTINGS,gameSettings=DEFAULT_GAME_SETTINGS,energyEnabled=true,inviteBonus=0}){
  if(energyEnabled)restoreEnergy(profile,now,gameSettings,{inviteBonus});let autoUsed=false,autoSupplyUsed=null;
  const cap=effectiveEnergyCap(profile.level,gameSettings,inviteBonus);
  const free=!energyEnabled||freeRoom||unlimitedEnergy||protectedRoom&&gameSettings.energy.firstRoomFree,cost=free?0:gameSettings.energy.contributionCost;
@@ -58,6 +58,10 @@ export function applyContribution(profile,{protectedRoom=false,freeRoom=false,un
  if(profile.energy<cost)return null;
  const latestCap=effectiveEnergyCap(profile.level,gameSettings,inviteBonus);
  if(cost){if(profile.energy>=latestCap)profile.energyAt=now;profile.energy-=cost;}
+ if(noRewards){
+  const reward={xp:0,energySpent:cost,gift:0,giftsAdded:0,levels:0,autoUsed,...(autoSupplyUsed?{autoSupplyUsed}:{}),at:now};
+  return {...reward,pendingGift:null};
+ }
  const levels=applyExperience(profile,gameSettings.energy.contributionXp,now,gameSettings,{energyEnabled,inviteBonus});profile.giftProgress++;let pendingGift=null;
  if(profile.giftProgress>=10){profile.giftProgress-=10;profile.giftSequence=(profile.giftSequence??0)+1;const reward=tenGridReward(taskRewards,profile.level);pendingGift={energy:randomInt(reward.energyMin,reward.energyMax+1),maximum:reward.tierMaximum,energyMin:reward.energyMin,energyMax:reward.energyMax,xp:reward.xp,coins:reward.coins,sequence:profile.giftSequence};}
  const reward={xp:gameSettings.energy.contributionXp,energySpent:cost,gift:0,giftsAdded:0,levels,autoUsed,...(autoSupplyUsed?{autoSupplyUsed}:{}),at:now};profile.lastReward=reward;return {...reward,pendingGift};

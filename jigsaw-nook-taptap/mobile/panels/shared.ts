@@ -22,7 +22,7 @@ export type PanelRoom = Omit<RoomClient, 'snapshot'> & {
  snapshot: RoomClient['snapshot'] & {
   levelId?: string;
   maxPlayers?: number;
-  mobileResult?: {roomId?: string; levelClear?: MobileLevelClear; ranking?: any; coins?: number; fragments?: number; energy?: number; catalog?: any; doubleClaimed?: boolean; doubleBonus?: {coins: number; fragments: number}};
+  mobileResult?: {roomId?: string; customEntertainment?: boolean; levelClear?: MobileLevelClear; ranking?: any; coins?: number; fragments?: number; energy?: number; catalog?: any; doubleClaimed?: boolean; doubleBonus?: {coins: number; fragments: number}};
  };
 };
 
@@ -65,7 +65,7 @@ export interface AppHost {
 
 export type Direction='all'|'portrait'|'landscape'|'square';
 export type PerformanceMode='smooth'|'power-saving';
-export type Modal='orientation'|'weeklyGift'|'welcome'|'members'|'playerCard'|'history'|'filters'|'settings'|'manage'|'invite'|'tools'|'chat'|'social'|'completion'|'levelComic'|'purchase'|'packPreview'|'albums'|'tasks'|'coins'|'fragments'|'privacyRequests'|'redeem'|'lagFeedback'|null;
+export type Modal='orientation'|'weeklyGift'|'welcome'|'members'|'playerCard'|'history'|'filters'|'settings'|'manage'|'invite'|'tools'|'chat'|'social'|'completion'|'levelComic'|'purchase'|'packPreview'|'albums'|'tasks'|'coins'|'fragments'|'privacyRequests'|'redeem'|'lagFeedback'|'customUploadNotice'|null;
 export type PrivacyRequest={requestId:string;type:'access'|'delete';status:string;createdAt:number;verificationCode:string};
 export type RecentPlayer={code:string;name:string;level:number;online:boolean;lastSeenAt:number;roomTitle:string;seenAt:number;requested:boolean};
 export type RoomListing=RoomCard&{actualPieces?:number;photo?:SharedPhoto;thumbSrc?:string;members?:{name:string;level:number;decoration?:{id?:string;artKey:string;color:string}|null}[]};
