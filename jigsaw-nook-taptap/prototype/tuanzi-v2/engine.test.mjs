@@ -3,6 +3,7 @@ import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { MOBILE_COLLECTION_CATALOG, createMobileCollection } from '../../server/mobile-collection.mjs';
 import { CHINA_POSTCARD_IDS, DAY, HOUR, NPCS, POSTCARD_POOL, ROOM_SCENES, getCalendarInfo, matchSynergy } from './catalog.js';
+import { classifyTrayGesture, findClusterMerge } from './puzzle.js';
 import {
   DEFAULT_START_TS,
   advanceRealClock,
@@ -16,6 +17,7 @@ import {
   claimReunionGift,
   claimSill,
   clearDust,
+  clearWorkbenchProgress,
   completePostcard,
   createInitialState,
   equipDecor,
@@ -26,8 +28,10 @@ import {
   getDerivedView,
   getNextSillMs,
   getTripCountdown,
+  getWorkbenchProgress,
   packBag,
   replyLetter,
+  saveWorkbenchProgress,
   sendOffNow,
   setSceneOverride,
   simulateTo,
@@ -367,4 +371,48 @@ test('real-time clock initialization, monotonic advanceRealClock, trip countdown
   const forcedTicket = claimAdGachaTicket(synced, { skipCapCheck: true });
   assert.equal(forcedTicket.ok, true);
   assert.equal(forcedTicket.state.tickets, synced.tickets + 1);
+});
+
+test('workbench progress auto-save/resume, mobile tray anti-mistouch gesture, and loose cluster snapping', () => {
+  // 1. Mobile tray scroll vs upward lift disambiguation
+  assert.equal(classifyTrayGesture({ pointerType: 'touch', dx: 2, dy: 16, scrollDelta: 0, clientY: 650, trayTop: 580, trayCanScroll: true }), 'scroll');
+  assert.equal(classifyTrayGesture({ pointerType: 'touch', dx: 0, dy: -6, scrollDelta: 8, clientY: 640, trayTop: 580, trayCanScroll: true }), 'scroll');
+  assert.equal(classifyTrayGesture({ pointerType: 'touch', dx: 3, dy: -18, scrollDelta: 0, clientY: 610, trayTop: 580, trayCanScroll: true }), 'lift');
+  assert.equal(classifyTrayGesture({ pointerType: 'touch', dx: 2, dy: -10, scrollDelta: 0, clientY: 575, trayTop: 580, trayCanScroll: true }), 'lift');
+  assert.equal(classifyTrayGesture({ pointerType: 'mouse', dx: 5, dy: 1, scrollDelta: 0, clientY: 640, trayTop: 580, trayCanScroll: true }), 'lift');
+
+  // 2. Loose piece-to-piece cluster merge detection
+  const pw = 60, ph = 60;
+  const p0 = { id: 0, row: 0, col: 0, zone: 'table', groupId: 0, x: 100, y: 300 };
+  const p1 = { id: 1, row: 0, col: 1, zone: 'table', groupId: 1, x: 168, y: 305 }; // 8px right, 5px down from exact (160,300)
+  const pFar = { id: 2, row: 0, col: 2, zone: 'table', groupId: 2, x: 320, y: 300 };
+  const merge = findClusterMerge([p1], [p0, p1, pFar], pw, ph, 22);
+  assert.ok(merge, 'adjacent loose pieces within tolerance must snap');
+  assert.equal(merge.anchorPiece.id, 0);
+  assert.equal(merge.shiftX, -8);
+  assert.equal(merge.shiftY, -5);
+  assert.equal(findClusterMerge([pFar], [p0, p1, pFar], pw, ph, 22), null, 'far pieces must not snap');
+
+  // 3. Workbench progress persistence & automatic clearing on completion
+  let s = createInitialState();
+  const uid = s.postcards[0].uid;
+  assert.equal(getWorkbenchProgress(s, uid, 24), null);
+  s = saveWorkbenchProgress(s, uid, 24, {
+    lockedIds: [0, 1, 6],
+    tablePieces: [
+      { id: 2, rx: 1.5, ry: 4.2, groupId: 2 },
+      { id: 3, rx: 2.5, ry: 4.2, groupId: 2 },
+    ],
+    freeHintUsed: true,
+  });
+  const saved = getWorkbenchProgress(s, uid, 24);
+  assert.deepEqual(saved.lockedIds, [0, 1, 6]);
+  assert.equal(saved.tablePieces.length, 2);
+  assert.equal(saved.tablePieces[0].groupId, saved.tablePieces[1].groupId);
+  assert.equal(saved.freeHintUsed, true);
+
+  // Completing the postcard automatically clears its saved workbench breakpoint
+  const done = completePostcard(s, uid, 24);
+  assert.equal(getWorkbenchProgress(done.state, uid, 24), null);
+  assert.equal(getWorkbenchProgress(clearWorkbenchProgress(s, uid, 24), uid, 24), null);
 });

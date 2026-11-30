@@ -1,5 +1,6 @@
 // 「团子去旅行 2.0」独立全屏异形咬合拼图台引擎（24 片默认显影 / 解锁 48 片进阶挑战）
 // 采用与《拼图小窝》主游戏 lib/puzzle-engine.ts 完全一致的三次贝塞尔凹凸咬合曲线！
+// 支持：桌面散块相邻互吸编组、手机托盘竖滑防误触、断点自动保存与跨屏分辨率续拼、轻震动反馈
 
 export const PUZZLE_TIERS = {
   24: { count: 24, cols: 6, rows: 4, label: '24 片显影', rewardCoins: 30, rewardTickets: 1 },
@@ -59,6 +60,70 @@ export function buildJigsawPieces(cols, rows, seed) {
   return pieces;
 }
 
+/**
+ * 纯函数：区分手机端底部托盘「列表滚动」与「上拖取块」意图，避免浏览托盘时误扯拼块
+ * @returns {'scroll' | 'lift' | 'pending'}
+ */
+export function classifyTrayGesture({
+  pointerType = 'touch',
+  dx = 0,
+  dy = 0,
+  scrollDelta = 0,
+  clientY = 0,
+  trayTop = 0,
+  trayCanScroll = true,
+}) {
+  if (pointerType === 'mouse') {
+    return Math.hypot(dx, dy) >= 4 ? 'lift' : 'pending';
+  }
+  // 托盘容器已经发生原生滚动 -> 明确判定为浏览托盘，绝不误取块
+  if (Math.abs(scrollDelta) >= 4) return 'scroll';
+  // 向下拖或近水平滑动且托盘可滚 -> 交给原生滚动
+  if (trayCanScroll && dy >= 10 && Math.abs(dy) >= Math.abs(dx) * 0.9) return 'scroll';
+  // 手指已经拖出托盘上沿进入画布区 -> 立刻起块
+  if (clientY < trayTop + 6 && dy <= -8) return 'lift';
+  // 明显向正上方拖出（且托盘未滚动） -> 起块
+  if (dy <= -14 && -dy >= Math.abs(dx) * 1.15) return 'lift';
+  // 托盘无需滚动时（剩余块很少一屏装下），轻微拖动也可直接起块
+  if (!trayCanScroll && Math.hypot(dx, dy) >= 10) return 'lift';
+  return 'pending';
+}
+
+/**
+ * 纯函数：检测桌面上松散编组与其它桌面相邻拼块之间的互吸合并机会
+ * @returns {{ movingPiece: object, anchorPiece: object, shiftX: number, shiftY: number, seamX: number, seamY: number } | null}
+ */
+export function findClusterMerge(members, allPieces, pw, ph, snapTol) {
+  if (!members || !members.length) return null;
+  const movingGroupId = members[0].groupId;
+  let best = null;
+  let bestDist = Infinity;
+
+  for (const a of members) {
+    for (const b of allPieces) {
+      if (b.zone !== 'table' || b.groupId === movingGroupId) continue;
+      const dRow = a.row - b.row;
+      const dCol = a.col - b.col;
+      if (Math.abs(dRow) + Math.abs(dCol) !== 1) continue;
+      const expectedAx = b.x + dCol * pw;
+      const expectedAy = b.y + dRow * ph;
+      const dist = Math.hypot(a.x - expectedAx, a.y - expectedAy);
+      if (dist <= snapTol && dist < bestDist) {
+        bestDist = dist;
+        best = {
+          movingPiece: a,
+          anchorPiece: b,
+          shiftX: expectedAx - a.x,
+          shiftY: expectedAy - a.y,
+          seamX: b.x + (dCol === 1 ? pw : dCol === -1 ? 0 : pw * 0.5),
+          seamY: b.y + (dRow === 1 ? ph : dRow === -1 ? 0 : ph * 0.5),
+        };
+      }
+    }
+  }
+  return best;
+}
+
 /** 绘制与主游戏 lib/puzzle-engine.ts 同源的圆润凹凸咬合路径 */
 export function traceJigsawPath(ctx, edges, ox, oy, pw, ph) {
   const d = Math.min(pw, ph) * 0.23;
@@ -91,7 +156,7 @@ export function traceJigsawPath(ctx, edges, ox, oy, pw, ph) {
 
 /**
  * 挂载独立全屏异形拼图工作台
- * 支持：真实拖拽吸附、桌面自由暂存、底部木托盘异形缩略块、原图透视、仅看边角、提示归位、邮戳显影动效
+ * 支持：真实拖拽吸附、桌面散块相邻互吸编组、手机端托盘防误触、断点自动保存与续拼、仅看边角、提示归位、轻震动
  */
 export function mountWorkbenchPuzzle({
   canvas,
@@ -101,8 +166,12 @@ export function mountWorkbenchPuzzle({
   seedKey = 'default',
   cols = 6,
   rows = 4,
+  initialProgress = null,
   onSnap,
+  onGroupSnap,
+  onLift,
   onProgress,
+  onStateChange,
   onComplete,
 }) {
   const ctx = canvas.getContext('2d');
@@ -128,7 +197,7 @@ export function mountWorkbenchPuzzle({
   let destroyed = false;
   let rafId = 0;
 
-  // 状态：每块拼图位于 'tray' | 'table' | 'locked'
+  // 状态：每块拼图位于 'tray' | 'table' | 'locked'，同编组散块共享 groupId
   const rng = mulberry32(seed ^ 0x9E3779B9);
   const shuffledIds = topo.map(p => p.id);
   for (let i = shuffledIds.length - 1; i > 0; i--) {
@@ -139,17 +208,115 @@ export function mountWorkbenchPuzzle({
   const pieces = topo.map(p => ({
     ...p,
     zone: 'tray', // 'tray' | 'table' | 'locked'
+    groupId: p.id,
     x: 0,
     y: 0,
     z: 0,
   }));
   let zCounter = 1;
-  let drag = null; // { piece, pointerId, offsetX, offsetY, fromTray }
+  // drag: { groupId, members, anchorPiece, pointerId, pointerStartX, pointerStartY, startPositions: Map<id,{x,y}>, fromTray, moved }
+  let drag = null;
+  // pendingTray: { piece, el, pointerId, pointerType, startX, startY, startScrollTop, holdTimer }
+  let pendingTray = null;
   let flashes = []; // { x, y, w, h, edges, startedAt }
   let sparkles = []; // { x, y, vx, vy, life, maxLife, size }
   let flying = []; // { piece, sx, sy, ex, ey, startedAt, duration }
 
+  function getGroupMembers(groupId) {
+    return pieces.filter(p => p.zone === 'table' && p.groupId === groupId);
+  }
+
+  function clampClusterToCanvas(members) {
+    if (!members.length) return;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const m of members) {
+      if (m.x < minX) minX = m.x;
+      if (m.y < minY) minY = m.y;
+      if (m.x + pw > maxX) maxX = m.x + pw;
+      if (m.y + ph > maxY) maxY = m.y + ph;
+    }
+    let dx = 0;
+    let dy = 0;
+    if (minX < 6) dx = 6 - minX;
+    else if (maxX > stageW - 6) dx = (stageW - 6) - maxX;
+    if (minY < 6) dy = 6 - minY;
+    else if (maxY > stageH - 6) dy = (stageH - 6) - maxY;
+    if (dx !== 0 || dy !== 0) {
+      for (const m of members) {
+        m.x += dx;
+        m.y += dy;
+      }
+    }
+  }
+
+  function exportProgressSnapshot() {
+    const lockedIds = [];
+    const tablePieces = [];
+    for (const p of pieces) {
+      if (p.zone === 'locked') {
+        lockedIds.push(p.id);
+      } else if (p.zone === 'table') {
+        tablePieces.push({
+          id: p.id,
+          rx: Math.round(((p.x - board.x) / pw) * 1000) / 1000,
+          ry: Math.round(((p.y - board.y) / ph) * 1000) / 1000,
+          groupId: p.groupId,
+        });
+      }
+    }
+    return { lockedIds, tablePieces, solved };
+  }
+
+  function emitStateChange() {
+    if (destroyed) return;
+    onStateChange?.(exportProgressSnapshot());
+  }
+
+  function applyInitialProgress(progress) {
+    if (!progress || typeof progress !== 'object') return;
+    const lockedSet = new Set(Array.isArray(progress.lockedIds) ? progress.lockedIds : []);
+    for (const p of pieces) {
+      if (lockedSet.has(p.id)) {
+        p.zone = 'locked';
+        p.groupId = p.id;
+        p.x = board.x + p.col * pw;
+        p.y = board.y + p.row * ph;
+      }
+    }
+    const tableList = Array.isArray(progress.tablePieces) ? progress.tablePieces : [];
+    const restoredGroups = new Map();
+    for (const item of tableList) {
+      if (!item || typeof item.id !== 'number') continue;
+      const p = pieces[item.id];
+      if (!p || p.zone === 'locked') continue;
+      const rx = Number(item.rx);
+      const ry = Number(item.ry);
+      if (!Number.isFinite(rx) || !Number.isFinite(ry)) continue;
+      p.zone = 'table';
+      p.x = board.x + rx * pw;
+      p.y = board.y + ry * ph;
+      p.groupId = Number.isInteger(item.groupId) ? item.groupId : p.id;
+      p.z = ++zCounter;
+      if (!restoredGroups.has(p.groupId)) restoredGroups.set(p.groupId, []);
+      restoredGroups.get(p.groupId).push(p);
+    }
+    for (const members of restoredGroups.values()) {
+      // 统一按首块校准编组内相对间距，确保跨分辨率恢复依然严丝合缝
+      const root = members[0];
+      for (let i = 1; i < members.length; i++) {
+        const m = members[i];
+        m.x = root.x + (m.col - root.col) * pw;
+        m.y = root.y + (m.row - root.row) * ph;
+      }
+      clampClusterToCanvas(members);
+    }
+    if (lockedCount() === total) solved = true;
+  }
+
   function recomputeLayout() {
+    const prevBoard = { ...board };
+    const prevPw = pw;
+    const prevPh = ph;
     const rect = canvas.parentElement?.getBoundingClientRect();
     stageW = Math.max(320, Math.round(rect?.width || 390));
     stageH = Math.max(340, Math.round(rect?.height || 446));
@@ -160,8 +327,6 @@ export function mountWorkbenchPuzzle({
 
     const maxW = stageW - 26;
     const maxH = stageH - 118;
-    const bw = Math.min(maxW, Math.round(maxH * 1.5));
-    const bh = Math.round(bw * (rows / cols) * ((cols / rows) / 1.5));
     // 严格保持 3:2 明信片比例（6×4 与 8×6 恰好均为 3:2！）
     const finalW = Math.min(maxW, Math.round(maxH * 1.5));
     const finalH = Math.round(finalW * (2 / 3));
@@ -175,11 +340,14 @@ export function mountWorkbenchPuzzle({
     ph = board.h / rows;
     tabPad = Math.ceil(Math.min(pw, ph) * 0.28) + 4;
 
-    // 同步已锁定块坐标
+    // 同步已锁定块与桌面散块坐标（按比例缩放以保持编组严丝合缝）
     for (const p of pieces) {
       if (p.zone === 'locked') {
         p.x = board.x + p.col * pw;
         p.y = board.y + p.row * ph;
+      } else if (p.zone === 'table' && prevPw > 0 && prevPh > 0) {
+        p.x = board.x + ((p.x - prevBoard.x) / prevPw) * pw;
+        p.y = board.y + ((p.y - prevBoard.y) / prevPh) * ph;
       }
     }
     if (imgReady) buildPieceSprites();
@@ -189,8 +357,6 @@ export function mountWorkbenchPuzzle({
     spriteCache.clear();
     const cw = Math.ceil((pw + tabPad * 2) * dpr);
     const ch = Math.ceil((ph + tabPad * 2) * dpr);
-    const sxScale = img.naturalWidth / board.w;
-    const syScale = img.naturalHeight / board.h;
 
     for (const p of pieces) {
       const c = document.createElement('canvas');
@@ -202,7 +368,6 @@ export function mountWorkbenchPuzzle({
       g.save();
       traceJigsawPath(g, p.edges, tabPad, tabPad, pw, ph);
       g.clip();
-      // 绘制对应原图切片（cover 裁切到 3:2 画框）
       const drawX = tabPad - p.col * pw;
       const drawY = tabPad - p.row * ph;
       g.drawImage(img, 0, 0, img.naturalWidth, img.naturalHeight, drawX, drawY, board.w, board.h);
@@ -247,22 +412,28 @@ export function mountWorkbenchPuzzle({
     onProgress?.(lockedCount(), total);
   }
 
-  function lockPiece(p, silent = false) {
-    p.zone = 'locked';
-    p.x = board.x + p.col * pw;
-    p.y = board.y + p.row * ph;
-    flashes.push({
-      x: p.x,
-      y: p.y,
-      w: pw,
-      h: ph,
-      edges: p.edges,
-      startedAt: performance.now(),
-    });
-    spawnSnapBurst(p.x + pw * 0.5, p.y + ph * 0.5, 12);
-    if (!silent) onSnap?.();
+  function lockPiecesBatch(targetList, silent = false) {
+    if (!targetList.length) return;
+    const nowTs = performance.now();
+    for (const p of targetList) {
+      p.zone = 'locked';
+      p.groupId = p.id;
+      p.x = board.x + p.col * pw;
+      p.y = board.y + p.row * ph;
+      flashes.push({
+        x: p.x,
+        y: p.y,
+        w: pw,
+        h: ph,
+        edges: p.edges,
+        startedAt: nowTs,
+      });
+      spawnSnapBurst(p.x + pw * 0.5, p.y + ph * 0.5, targetList.length > 1 ? 8 : 12);
+    }
+    if (!silent) onSnap?.(targetList.length);
     renderTray();
     notifyProgress();
+    emitStateChange();
 
     if (!solved && lockedCount() === total) {
       solved = true;
@@ -273,9 +444,59 @@ export function mountWorkbenchPuzzle({
     }
   }
 
+  function lockPiece(p, silent = false) {
+    lockPiecesBatch([p], silent);
+  }
+
+  function clearPendingTray() {
+    if (!pendingTray) return;
+    clearTimeout(pendingTray.holdTimer);
+    pendingTray.el?.classList.remove('lifting');
+    pendingTray = null;
+  }
+
+  function beginDragFromTray(p, clientX, clientY, pointerId) {
+    const rect = canvas.getBoundingClientRect();
+    const cx = clientX - rect.left;
+    const cy = clientY - rect.top;
+    p.zone = 'table';
+    p.groupId = p.id;
+    p.z = ++zCounter;
+    // 拖拽起点在指尖上方微偏，避免手指遮挡拼图块
+    p.x = cx - pw * 0.5;
+    p.y = Math.min(cy - ph * 0.65, stageH - ph * 0.55);
+    const startPositions = new Map([[p.id, { x: p.x, y: p.y }]]);
+    drag = {
+      groupId: p.groupId,
+      members: [p],
+      anchorPiece: p,
+      pointerId,
+      pointerStartX: clientX,
+      pointerStartY: clientY,
+      startPositions,
+      fromTray: true,
+      moved: true,
+    };
+    trayEl?.classList.add('dragging-out');
+    onLift?.();
+    renderTray();
+  }
+
+  function placeTrayPieceOnDesk(p) {
+    p.zone = 'table';
+    p.groupId = p.id;
+    p.z = ++zCounter;
+    p.x = Math.max(12, Math.min(stageW - pw - 12, board.x + rng() * Math.max(12, board.w - pw)));
+    p.y = stageH - ph - 12;
+    onLift?.();
+    renderTray();
+    emitStateChange();
+  }
+
   /** 渲染底部木托盘中的真实凹凸异形拼图块 */
   function renderTray() {
     if (!trayEl) return;
+    const prevScroll = trayEl.scrollTop;
     const inTray = shuffledIds
       .map(id => pieces[id])
       .filter(p => p.zone === 'tray' && (!edgeOnly || p.border));
@@ -321,30 +542,63 @@ export function mountWorkbenchPuzzle({
 
       btn.appendChild(tc);
       btn.addEventListener('pointerdown', (e) => {
-        if (solved || !imgReady) return;
-        e.preventDefault();
-        const rect = canvas.getBoundingClientRect();
-        const cx = e.clientX - rect.left;
-        const cy = e.clientY - rect.top;
-        p.zone = 'table';
-        p.z = ++zCounter;
-        // 拖拽起点在指尖上方微偏，避免手指遮挡拼图块
-        p.x = cx - pw * 0.5;
-        p.y = Math.min(cy - ph * 0.65, stageH - ph * 0.6);
-        drag = {
+        if (solved || !imgReady || drag) return;
+        clearPendingTray();
+        const isMouse = e.pointerType === 'mouse';
+        if (isMouse) {
+          // 桌面鼠标即时响应，丝滑顺手
+          e.preventDefault();
+          const rect = canvas.getBoundingClientRect();
+          const cx = e.clientX - rect.left;
+          const cy = e.clientY - rect.top;
+          p.zone = 'table';
+          p.groupId = p.id;
+          p.z = ++zCounter;
+          p.x = cx - pw * 0.5;
+          p.y = Math.min(cy - ph * 0.65, stageH - ph * 0.6);
+          drag = {
+            groupId: p.groupId,
+            members: [p],
+            anchorPiece: p,
+            pointerId: e.pointerId,
+            pointerStartX: e.clientX,
+            pointerStartY: e.clientY,
+            startPositions: new Map([[p.id, { x: p.x, y: p.y }]]),
+            fromTray: true,
+            moved: false,
+          };
+          renderTray();
+          return;
+        }
+        // 手机触摸端：先进入待判定态（不 preventDefault），竖向滑动自然滚托盘，上拖或轻按 220ms 才起块！
+        const startScrollTop = trayEl.scrollTop;
+        const holdTimer = setTimeout(() => {
+          if (!pendingTray || pendingTray.pointerId !== e.pointerId) return;
+          if (Math.abs(trayEl.scrollTop - pendingTray.startScrollTop) >= 4) {
+            clearPendingTray();
+            return;
+          }
+          const pt = pendingTray;
+          clearPendingTray();
+          beginDragFromTray(pt.piece, pt.lastX, pt.lastY, pt.pointerId);
+        }, 220);
+        btn.classList.add('lifting');
+        pendingTray = {
           piece: p,
+          el: btn,
           pointerId: e.pointerId,
-          offsetX: pw * 0.5,
-          offsetY: ph * 0.65,
-          fromTray: true,
+          pointerType: e.pointerType || 'touch',
           startX: e.clientX,
           startY: e.clientY,
-          moved: false,
+          lastX: e.clientX,
+          lastY: e.clientY,
+          startScrollTop,
+          holdTimer,
         };
-        renderTray();
       });
       trayEl.appendChild(btn);
     }
+    trayEl.scrollTop = prevScroll;
   }
 
   function hitTablePiece(cx, cy) {
@@ -361,74 +615,196 @@ export function mountWorkbenchPuzzle({
 
   function onCanvasPointerDown(e) {
     if (solved || !imgReady) return;
+    clearPendingTray();
     const rect = canvas.getBoundingClientRect();
     const cx = e.clientX - rect.left;
     const cy = e.clientY - rect.top;
     const hit = hitTablePiece(cx, cy);
     if (!hit) return;
     e.preventDefault();
-    hit.z = ++zCounter;
+    const members = getGroupMembers(hit.groupId);
+    const nextZ = ++zCounter;
+    const startPositions = new Map();
+    for (const m of members) {
+      m.z = nextZ;
+      startPositions.set(m.id, { x: m.x, y: m.y });
+    }
     drag = {
-      piece: hit,
+      groupId: hit.groupId,
+      members,
+      anchorPiece: hit,
       pointerId: e.pointerId,
-      offsetX: cx - hit.x,
-      offsetY: cy - hit.y,
+      pointerStartX: e.clientX,
+      pointerStartY: e.clientY,
+      startPositions,
       fromTray: false,
-      startX: e.clientX,
-      startY: e.clientY,
       moved: false,
     };
   }
 
   function onWindowPointerMove(e) {
+    if (pendingTray && e.pointerId === pendingTray.pointerId) {
+      pendingTray.lastX = e.clientX;
+      pendingTray.lastY = e.clientY;
+      const trayRect = trayEl?.getBoundingClientRect();
+      const trayCanScroll = Boolean(trayEl && trayEl.scrollHeight > trayEl.clientHeight + 4);
+      const verdict = classifyTrayGesture({
+        pointerType: pendingTray.pointerType,
+        dx: e.clientX - pendingTray.startX,
+        dy: e.clientY - pendingTray.startY,
+        scrollDelta: (trayEl?.scrollTop || 0) - pendingTray.startScrollTop,
+        clientY: e.clientY,
+        trayTop: trayRect ? trayRect.top : 0,
+        trayCanScroll,
+      });
+      if (verdict === 'scroll') {
+        clearPendingTray();
+        return;
+      }
+      if (verdict === 'lift') {
+        const pt = pendingTray;
+        clearPendingTray();
+        e.preventDefault?.();
+        beginDragFromTray(pt.piece, e.clientX, e.clientY, pt.pointerId);
+      }
+      return;
+    }
+
     if (!drag || e.pointerId !== drag.pointerId) return;
-    if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) > 6) {
+    const dx = e.clientX - drag.pointerStartX;
+    const dy = e.clientY - drag.pointerStartY;
+    if (Math.hypot(dx, dy) > 6) {
       drag.moved = true;
     }
-    const rect = canvas.getBoundingClientRect();
-    const cx = e.clientX - rect.left;
-    const cy = e.clientY - rect.top;
-    drag.piece.x = cx - drag.offsetX;
-    drag.piece.y = cy - drag.offsetY;
+    if (drag.fromTray && drag.members.length === 1) {
+      const rect = canvas.getBoundingClientRect();
+      const p = drag.anchorPiece;
+      p.x = (e.clientX - rect.left) - pw * 0.5;
+      p.y = (e.clientY - rect.top) - ph * 0.65;
+    } else {
+      for (const m of drag.members) {
+        const origin = drag.startPositions.get(m.id);
+        if (!origin) continue;
+        m.x = origin.x + dx;
+        m.y = origin.y + dy;
+      }
+    }
   }
 
   function onWindowPointerUp(e) {
-    if (!drag || e.pointerId !== drag.pointerId) return;
-    const { piece: p, fromTray, moved } = drag;
-    drag = null;
-
-    // 轻点托盘块（未拖动）：自动把该块放到桌面空白处方便查看
-    if (fromTray && !moved) {
-      p.x = Math.max(12, Math.min(stageW - pw - 12, board.x + (rng() * (board.w - pw))));
-      p.y = stageH - ph - 12;
+    if (pendingTray && e.pointerId === pendingTray.pointerId) {
+      const pt = pendingTray;
+      const moved = Math.hypot(e.clientX - pt.startX, e.clientY - pt.startY);
+      const scrolled = Math.abs((trayEl?.scrollTop || 0) - pt.startScrollTop);
+      clearPendingTray();
+      // 轻点托盘块（未拖动且未滚动）：温和放到桌面下方空白处
+      if (e.type !== 'pointercancel' && moved < 9 && scrolled < 4 && pt.piece.zone === 'tray') {
+        placeTrayPieceOnDesk(pt.piece);
+      }
       return;
     }
 
-    // 检查是否拖回底部托盘区域
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    const { members, anchorPiece, fromTray, moved } = drag;
+    drag = null;
+    trayEl?.classList.remove('dragging-out');
+
+    // 鼠标轻点托盘块（未拖动）：放到桌面下方空白处方便观察
+    if (fromTray && !moved && members.length === 1) {
+      const p = members[0];
+      p.x = Math.max(12, Math.min(stageW - pw - 12, board.x + rng() * Math.max(12, board.w - pw)));
+      p.y = stageH - ph - 12;
+      emitStateChange();
+      return;
+    }
+
+    // 单块拖回底部托盘区域时收回托盘（已拼好的多块编组保留在桌面避免误拆）
     const rect = canvas.getBoundingClientRect();
     const cy = e.clientY - rect.top;
-    if (cy > stageH + 8) {
+    if (members.length === 1 && cy > stageH + 8) {
+      const p = members[0];
       p.zone = 'tray';
+      p.groupId = p.id;
       renderTray();
+      emitStateChange();
       return;
     }
 
-    // 磁吸判定：距离正确格位 <= 0.44 * min(pw, ph) 立即丝滑吸附归位！
-    const targetX = board.x + p.col * pw;
-    const targetY = board.y + p.row * ph;
-    const snapTol = Math.min(pw, ph) * 0.44;
-    if (Math.hypot(p.x - targetX, p.y - targetY) <= snapTol) {
-      lockPiece(p);
+    // 1. 画框格位磁吸判定（整个编组一同丝滑归位！）
+    const boardSnapTol = Math.min(pw, ph) * 0.44;
+    const anchorTargetX = board.x + anchorPiece.col * pw;
+    const anchorTargetY = board.y + anchorPiece.row * ph;
+    if (Math.hypot(anchorPiece.x - anchorTargetX, anchorPiece.y - anchorTargetY) <= boardSnapTol) {
+      lockPiecesBatch(members);
       return;
     }
 
-    // 留在工作台桌面内（避免拖出视口丢失）
-    p.x = Math.max(6, Math.min(stageW - pw - 6, p.x));
-    p.y = Math.max(6, Math.min(stageH - ph - 6, p.y));
+    // 2. 桌面散块相邻互吸编组（支持一次落下连吸多块！）
+    let activeMembers = members;
+    let mergedAny = false;
+    const neighborSnapTol = Math.min(pw, ph) * 0.36;
+    for (let pass = 0; pass < 4; pass++) {
+      const match = findClusterMerge(activeMembers, pieces, pw, ph, neighborSnapTol);
+      if (!match) break;
+      const targetGroupId = match.anchorPiece.groupId;
+      const nextZ = ++zCounter;
+      for (const m of activeMembers) {
+        m.x += match.shiftX;
+        m.y += match.shiftY;
+        m.groupId = targetGroupId;
+        m.z = nextZ;
+      }
+      const combined = getGroupMembers(targetGroupId);
+      for (const m of combined) m.z = nextZ;
+      const nowTs = performance.now();
+      flashes.push({
+        x: match.movingPiece.x,
+        y: match.movingPiece.y,
+        w: pw,
+        h: ph,
+        edges: match.movingPiece.edges,
+        startedAt: nowTs,
+      });
+      flashes.push({
+        x: match.anchorPiece.x,
+        y: match.anchorPiece.y,
+        w: pw,
+        h: ph,
+        edges: match.anchorPiece.edges,
+        startedAt: nowTs,
+      });
+      spawnSnapBurst(match.seamX, match.seamY, 10);
+      activeMembers = combined;
+      mergedAny = true;
+    }
+
+    // 若合并后正好贴合画框格位，顺势直接整组归位！
+    if (mergedAny) {
+      const m0 = activeMembers[0];
+      if (Math.hypot(m0.x - (board.x + m0.col * pw), m0.y - (board.y + m0.row * ph)) <= boardSnapTol) {
+        lockPiecesBatch(activeMembers);
+        return;
+      }
+      clampClusterToCanvas(activeMembers);
+      onGroupSnap?.(activeMembers.length);
+      emitStateChange();
+      return;
+    }
+
+    // 留在工作台桌面内（整组刚体限幅，绝不破坏内部接缝）
+    clampClusterToCanvas(activeMembers);
+    emitStateChange();
+  }
+
+  function onTrayScroll() {
+    if (pendingTray && Math.abs((trayEl?.scrollTop || 0) - pendingTray.startScrollTop) >= 4) {
+      clearPendingTray();
+    }
   }
 
   canvas.addEventListener('pointerdown', onCanvasPointerDown);
-  window.addEventListener('pointermove', onWindowPointerMove);
+  trayEl?.addEventListener('scroll', onTrayScroll, { passive: true });
+  window.addEventListener('pointermove', onWindowPointerMove, { passive: false });
   window.addEventListener('pointerup', onWindowPointerUp);
   window.addEventListener('pointercancel', onWindowPointerUp);
 
@@ -485,7 +861,7 @@ export function mountWorkbenchPuzzle({
     ctx.fillStyle = '#f3e7d1';
     ctx.fillRect(board.x, board.y, board.w, board.h);
 
-    // 2. 原图透视底稿（柔和复古淡影）
+    // 2. 底稿与极轻盈咬合参考线
     if (imgReady) {
       if (solved) {
         ctx.drawImage(img, board.x, board.y, board.w, board.h);
@@ -496,7 +872,6 @@ export function mountWorkbenchPuzzle({
           ctx.drawImage(img, board.x, board.y, board.w, board.h);
           ctx.restore();
         }
-        // 极轻盈的异形咬合线参考底纹（清晰又不喧宾夺主）
         ctx.save();
         ctx.strokeStyle = 'rgba(128, 92, 62, 0.22)';
         ctx.lineWidth = 0.85;
@@ -530,30 +905,50 @@ export function mountWorkbenchPuzzle({
       ctx.restore();
     }
 
-    // 5. 桌面上自由摆放的未归位拼图块（按层级绘制，拖拽中微微浮起带投影！）
+    // 5. 桌面上自由摆放的未归位拼图块（按编组整体绘制，拖拽编组绕质心浮起保持接缝严丝合缝！）
     if (imgReady) {
-      const loose = pieces
-        .filter(p => p.zone === 'table')
-        .sort((a, b) => a.z - b.z);
+      const loose = pieces.filter(p => p.zone === 'table');
+      const byGroup = new Map();
       for (const p of loose) {
-        const isHeld = drag?.piece === p;
-        const sp = spriteCache.get(p.id);
-        if (!sp) continue;
+        if (!byGroup.has(p.groupId)) byGroup.set(p.groupId, []);
+        byGroup.get(p.groupId).push(p);
+      }
+      const orderedGroups = [...byGroup.entries()].sort(([, a], [, b]) => {
+        const za = Math.max(...a.map(x => x.z));
+        const zb = Math.max(...b.map(x => x.z));
+        return za - zb;
+      });
+
+      for (const [gid, groupMembers] of orderedGroups) {
+        const isHeld = drag?.groupId === gid;
         ctx.save();
-        const cx = p.x + pw * 0.5;
-        const cy = p.y + ph * 0.5;
-        ctx.translate(cx, cy);
         if (isHeld) {
-          ctx.scale(1.08, 1.08);
-          ctx.shadowColor = 'rgba(24, 12, 4, 0.52)';
+          let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+          for (const m of groupMembers) {
+            if (m.x < minX) minX = m.x;
+            if (m.y < minY) minY = m.y;
+            if (m.x + pw > maxX) maxX = m.x + pw;
+            if (m.y + ph > maxY) maxY = m.y + ph;
+          }
+          const gcx = (minX + maxX) * 0.5;
+          const gcy = (minY + maxY) * 0.5;
+          const liftScale = groupMembers.length > 1 ? 1.04 : 1.08;
+          ctx.translate(gcx, gcy);
+          ctx.scale(liftScale, liftScale);
+          ctx.translate(-gcx, -gcy);
+          ctx.shadowColor = 'rgba(24, 12, 4, 0.50)';
           ctx.shadowBlur = 14;
           ctx.shadowOffsetY = 7;
         } else {
-          ctx.shadowColor = 'rgba(24, 12, 4, 0.34)';
+          ctx.shadowColor = 'rgba(24, 12, 4, 0.32)';
           ctx.shadowBlur = 6;
           ctx.shadowOffsetY = 3;
         }
-        ctx.drawImage(sp, -pw * 0.5 - tabPad, -ph * 0.5 - tabPad, pw + tabPad * 2, ph + tabPad * 2);
+        for (const p of groupMembers) {
+          const sp = spriteCache.get(p.id);
+          if (!sp) continue;
+          ctx.drawImage(sp, p.x - tabPad, p.y - tabPad, pw + tabPad * 2, ph + tabPad * 2);
+        }
         ctx.restore();
       }
     }
@@ -590,8 +985,11 @@ export function mountWorkbenchPuzzle({
     rafId = requestAnimationFrame(renderLoop);
   }
 
-  // 按需加载远程高清明信片原图（带内存缓存 + 本地缩略图兜底），构建异形切片缓存
+  // 初始化布局并恢复上次保存的断点进度
   recomputeLayout();
+  applyInitialProgress(initialProgress);
+
+  // 按需加载远程高清明信片原图（带内存缓存 + 本地缩略图兜底），构建异形切片缓存
   const onImageReady = (loadedImg, cacheKey) => {
     if (destroyed) return;
     img = loadedImg;
@@ -624,14 +1022,16 @@ export function mountWorkbenchPuzzle({
   function placeHintPieces(count = 1) {
     if (solved || !imgReady) return 0;
     const flyingSet = new Set(flying.map(f => f.piece.id));
+    const heldSet = new Set(drag ? drag.members.map(m => m.id) : []);
     const candidates = pieces
-      .filter(p => p.zone !== 'locked' && !flyingSet.has(p.id) && drag?.piece !== p)
+      .filter(p => p.zone !== 'locked' && !flyingSet.has(p.id) && !heldSet.has(p.id))
       .sort((a, b) => Number(b.border) - Number(a.border));
     const picked = candidates.slice(0, count);
     picked.forEach((p, idx) => {
       const sx = p.zone === 'table' ? p.x : board.x + board.w * 0.5 - pw * 0.5;
       const sy = p.zone === 'table' ? p.y : stageH - 12;
       p.zone = 'table';
+      p.groupId = p.id; // 提示块独立飞往画框，不牵动桌面上其它已组好的散块
       p.z = ++zCounter;
       p.x = sx;
       p.y = sy;
@@ -660,6 +1060,9 @@ export function mountWorkbenchPuzzle({
       edgeOnly = Boolean(flag);
       renderTray();
     },
+    getProgress() {
+      return exportProgressSnapshot();
+    },
     hint(count = 1) {
       return placeHintPieces(count);
     },
@@ -667,9 +1070,11 @@ export function mountWorkbenchPuzzle({
       if (solved || !imgReady) return;
       flying = [];
       drag = null;
+      clearPendingTray();
       for (const p of pieces) {
         if (p.zone !== 'locked') {
           p.zone = 'locked';
+          p.groupId = p.id;
           p.x = board.x + p.col * pw;
           p.y = board.y + p.row * ph;
         }
@@ -677,7 +1082,8 @@ export function mountWorkbenchPuzzle({
       solved = true;
       renderTray();
       notifyProgress();
-      onSnap?.();
+      emitStateChange();
+      onSnap?.(total);
       spawnSnapBurst(board.x + board.w * 0.5, board.y + board.h * 0.5, 28);
       setTimeout(() => {
         if (!destroyed) onComplete?.();
@@ -685,8 +1091,11 @@ export function mountWorkbenchPuzzle({
     },
     destroy() {
       destroyed = true;
+      clearPendingTray();
+      trayEl?.classList.remove('dragging-out');
       cancelAnimationFrame(rafId);
       canvas.removeEventListener('pointerdown', onCanvasPointerDown);
+      trayEl?.removeEventListener('scroll', onTrayScroll);
       window.removeEventListener('pointermove', onWindowPointerMove);
       window.removeEventListener('pointerup', onWindowPointerUp);
       window.removeEventListener('pointercancel', onWindowPointerUp);

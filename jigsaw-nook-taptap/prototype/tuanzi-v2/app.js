@@ -5,10 +5,10 @@ import {
 } from './catalog.js';
 import {
   advanceRealClock, buyItem, claimAdChinaWish, claimAdGachaTicket, claimAdPuzzleDouble, claimAdPuzzleHint,
-  claimAdSillDouble, claimAdTripRush, claimReunionGift, claimSill, clearDust, completePostcard, createInitialState,
+  claimAdSillDouble, claimAdTripRush, claimReunionGift, claimSill, clearDust, clearWorkbenchProgress, completePostcard, createInitialState,
   equipDecor, feedSnack, getAdRemaining, getChinaCollectionStats, getDerivedView, getNextSillMs, getSillPortions, getTripCountdown,
-  packBag, replyLetter, sendOffNow, setSceneOverride, setTreatDish, simulateTo, spinGacha, syncServerAdClaims,
-  syncWalletCoins, togglePantrySlot,
+  getWorkbenchProgress, packBag, replyLetter, saveWorkbenchProgress, sendOffNow, setSceneOverride, setTreatDish, simulateTo, spinGacha,
+  syncServerAdClaims, syncWalletCoins, togglePantrySlot,
 } from './engine.js';
 import { NookAtmosphere } from './particles.js';
 import { sound } from './audio.js';
@@ -655,18 +655,29 @@ function openPuzzleWorkbench(uid, pieceCount = 24, returnScreen = 'mailbox') {
   $('wb-complete-modal').classList.add('hidden');
 
   let edgeOnly = false;
+  const savedProgress = getWorkbenchProgress(state, uid, tier.count);
 
   const wb = {
     uid,
     templateId: card.templateId,
     pieceCount: tier.count,
     returnScreen,
-    freeHintUsed: false,
+    freeHintUsed: Boolean(savedProgress?.freeHintUsed),
     doubleClaimed: false,
     lastResult: null,
     api: null,
   };
   activeWorkbench = wb;
+
+  const persistWorkbenchSnapshot = (snap, flushNow = false) => {
+    if (!snap) return;
+    state = saveWorkbenchProgress(state, uid, tier.count, {
+      ...snap,
+      freeHintUsed: wb.freeHintUsed,
+    });
+    saveState(state);
+    if (flushNow) void flushCloudStateNow(state);
+  };
 
   const updateHintBtn = () => {
     const btn = $('btn-wb-hint');
@@ -693,14 +704,27 @@ function openPuzzleWorkbench(uid, pieceCount = 24, returnScreen = 'mailbox') {
     seedKey: `${card.templateId}:${tier.count}`,
     cols: tier.cols,
     rows: tier.rows,
-    onSnap: () => sound.waxSnap(),
+    initialProgress: savedProgress,
+    onSnap: () => {
+      sound.waxSnap();
+      sound.haptic(18);
+    },
+    onGroupSnap: () => {
+      sound.groupSnap();
+      sound.haptic(12);
+    },
+    onLift: () => sound.haptic(10),
     onProgress: (placed, total) => {
       $('wb-progress').textContent = `${total} 片异形拼图 · 已归位 ${placed} / ${total}`;
+    },
+    onStateChange: (snap) => {
+      persistWorkbenchSnapshot(snap, false);
     },
     onComplete: () => {
       const res = completePostcard(state, uid, tier.count);
       wb.lastResult = res;
       sound.celebrate();
+      sound.haptic([24, 48, 38]);
       $('wb-stamp-pop').classList.remove('hidden');
       commit(res.state);
       void flushCloudStateNow(res.state);
@@ -711,8 +735,23 @@ function openPuzzleWorkbench(uid, pieceCount = 24, returnScreen = 'mailbox') {
     },
   });
 
+  if (savedProgress?.lockedIds?.length > 0) {
+    showToast(`已接续上次进度：已归位 ${savedProgress.lockedIds.length} / ${tier.count} 片`);
+  } else if (savedProgress?.tablePieces?.length > 0) {
+    showToast(`已恢复桌面上暂存的 ${savedProgress.tablePieces.length} 块拼图`);
+  }
+
   // 绑定工具栏按钮（用 onclick 覆盖旧监听，干净无泄漏）
-  $('btn-wb-back').onclick = () => setScreen(wb.returnScreen || 'mailbox');
+  $('btn-wb-back').onclick = () => {
+    const snap = wb.api?.getProgress?.();
+    if (snap && !snap.solved) {
+      persistWorkbenchSnapshot(snap, true);
+      if (snap.lockedIds.length > 0) {
+        showToast(`已自动保存进度（${snap.lockedIds.length}/${tier.count}），下次进来直接接着拼`);
+      }
+    }
+    setScreen(wb.returnScreen || 'mailbox');
+  };
   $('btn-wb-edges').onclick = () => {
     edgeOnly = !edgeOnly;
     wb.api?.setEdgeOnly(edgeOnly);
@@ -1774,6 +1813,8 @@ function renderMailboxBook(el) {
     const cardIdx = cards.findIndex(c => c.uid === card.uid);
     const chinaStats = getChinaCollectionStats(state);
     const unlockedMore = card.developed || (state.unlockedMainGallery || []).includes(card.templateId);
+    const saved24 = getWorkbenchProgress(state, card.uid, 24);
+    const saved24Count = saved24?.lockedIds?.length || 0;
     const cardThumbSrc = resolvePostcardThumbUrl(tpl);
     const cardFullSrc = resolvePostcardFullUrl(tpl);
     if (!card.developed) prefetchPostcardFull(tpl);
@@ -1843,12 +1884,12 @@ function renderMailboxBook(el) {
             <img class="sl" src="./assets/uikit/wax-paw.webp" alt="" />
           </button>
           <div class="pc-main-sync-row">
-            <button class="craft-btn pc-main-sync-btn" id="btn-play-pc" style="width:100%;">重温 24 片异形拼图</button>
+            <button class="craft-btn pc-main-sync-btn" id="btn-play-pc" style="width:100%;">${saved24Count > 0 ? `继续 24 片重温（已拼 ${saved24Count}/24）` : '重温 24 片异形拼图'}</button>
           </div>
         ` : `
           <button class="craft-btn book-wax-ribbon-btn" id="btn-play-pc">
             <img class="rb" src="./assets/uikit/paper-ribbon.webp" alt="" />
-            <span>全屏 24 片显影 (+30 金币)</span>
+            <span>${saved24Count > 0 ? `继续 24 片显影（已拼 ${saved24Count}/24）` : '全屏 24 片显影 (+30 金币)'}</span>
             <img class="sl" src="./assets/uikit/wax-paw.webp" alt="" />
           </button>
         `}
@@ -2074,12 +2115,14 @@ function renderScrapbookBook(el) {
           ${filtered.map(item => {
             const t = item.tpl;
             if (item.collected) {
+              const prog24 = !item.developed ? getWorkbenchProgress(state, item.owned.uid, 24) : null;
+              const progLocked = prog24?.lockedIds?.length || 0;
               return `
                 <button class="craft-btn china-card ${item.developed ? 'developed' : 'misty'}" data-china-open="${item.owned.uid}" data-china-dev="${item.developed ? '1' : '0'}">
                   <div class="cc-photo-wrap">
                     <img src="${resolvePostcardThumbUrl(t)}" loading="lazy" decoding="async" alt="${t.fullTitle}" />
                     <span class="cc-postmark">${t.postmark}</span>
-                    ${item.developed ? '' : '<span class="cc-mist-tag">24片显影 +30币</span>'}
+                    ${item.developed ? '' : `<span class="cc-mist-tag">${progLocked > 0 ? `继续显影 ${progLocked}/24` : '24片显影 +30币'}</span>`}
                   </div>
                   <div class="cc-meta">
                     <div class="cc-city">${t.province} · ${t.city}</div>

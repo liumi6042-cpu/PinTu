@@ -2938,12 +2938,18 @@ body.embed-mode .wood-back {
   align-content: start;
   gap: 6px;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
   padding: 4px 2px 6px;
   background: rgba(128, 92, 58, 0.12);
   border-radius: 12px;
   border: 1px inset rgba(112, 74, 42, 0.22);
   scrollbar-width: none;
   touch-action: pan-y;
+}
+.wb-tray.dragging-out {
+  touch-action: none;
+  overflow-y: hidden;
 }
 .wb-tray::-webkit-scrollbar { display: none; }
 .wb-tray-cell {
@@ -2955,14 +2961,22 @@ body.embed-mode .wood-back {
   background: rgba(255, 251, 243, 0.72);
   border: 1px solid rgba(146, 108, 76, 0.24);
   cursor: grab;
-  touch-action: none;
-  transition: transform 0.12s ease, background 0.12s ease;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: transform 0.12s ease, background 0.12s ease, box-shadow 0.12s ease;
 }
 .wb-tray-cell.is-border {
   background: rgba(255, 246, 224, 0.88);
   border-color: rgba(196, 140, 62, 0.42);
 }
-.wb-tray-cell:active { transform: scale(0.94); cursor: grabbing; }
+.wb-tray-cell.lifting {
+  transform: scale(0.92);
+  background: rgba(255, 244, 214, 0.96);
+  box-shadow: 0 0 0 2px rgba(212, 134, 62, 0.55);
+  cursor: grabbing;
+}
+.wb-tray-cell:active { transform: scale(0.95); cursor: grabbing; }
 .wb-tray-empty {
   grid-column: 1 / -1;
   padding: 36px 12px;

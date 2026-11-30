@@ -66,6 +66,20 @@ class CozySound {
     this.tone(520, 0.12, 'sine', 0.045, 0.04);
   }
 
+  /** 桌面散块相邻互吸编组轻脆木块咔嗒声 */
+  groupSnap() {
+    this.tone(420, 0.075, 'triangle', 0.065, 0, 320);
+    this.tone(640, 0.11, 'sine', 0.04, 0.035);
+  }
+
+  /** 轻微触觉震动反馈（静音或不支持震动的平台自动静默忽略） */
+  haptic(pattern = 14) {
+    if (this.muted) return;
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try { navigator.vibrate(pattern); } catch {}
+    }
+  }
+
   /** 显影拼图完成 / 拆重逢礼物 */
   celebrate() {
     [523, 659, 784, 1046].forEach((f, i) => {

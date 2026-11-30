@@ -712,6 +712,75 @@ export function getSillPortions(state) {
 }
 
 /** 玩家行为：完成独立拼图台的明信片拼图（24 片显影解锁高片数 / 48 片进阶挑战） */
+export function workbenchProgressKey(uid, pieceCount = 24) {
+  return `${uid}:${pieceCount >= 48 ? 48 : 24}`;
+}
+
+export function getWorkbenchProgress(state, uid, pieceCount = 24) {
+  const key = workbenchProgressKey(uid, pieceCount);
+  const entry = state?.workbenchProgress?.[key];
+  if (!entry || typeof entry !== 'object') return null;
+  const lockedIds = Array.isArray(entry.lockedIds) ? entry.lockedIds.filter(n => Number.isInteger(n) && n >= 0) : [];
+  const tablePieces = Array.isArray(entry.tablePieces) ? entry.tablePieces.filter(p => p && Number.isInteger(p.id) && Number.isFinite(p.rx) && Number.isFinite(p.ry)) : [];
+  if (!lockedIds.length && !tablePieces.length) return null;
+  return {
+    lockedIds,
+    tablePieces,
+    freeHintUsed: Boolean(entry.freeHintUsed),
+    updatedAt: Number(entry.updatedAt) || 0,
+  };
+}
+
+export function saveWorkbenchProgress(prevState, uid, pieceCount = 24, snapshot = null) {
+  if (!prevState || !uid) return prevState;
+  const key = workbenchProgressKey(uid, pieceCount);
+  const total = pieceCount >= 48 ? 48 : 24;
+  const lockedIds = Array.isArray(snapshot?.lockedIds)
+    ? [...new Set(snapshot.lockedIds.filter(n => Number.isInteger(n) && n >= 0 && n < total))]
+    : [];
+  const lockedSet = new Set(lockedIds);
+  const tablePieces = Array.isArray(snapshot?.tablePieces)
+    ? snapshot.tablePieces
+        .filter(p => p && Number.isInteger(p.id) && p.id >= 0 && p.id < total && !lockedSet.has(p.id) && Number.isFinite(Number(p.rx)) && Number.isFinite(Number(p.ry)))
+        .slice(0, total)
+        .map(p => ({
+          id: p.id,
+          rx: Math.round(Number(p.rx) * 1000) / 1000,
+          ry: Math.round(Number(p.ry) * 1000) / 1000,
+          groupId: Number.isInteger(p.groupId) && p.groupId >= 0 && p.groupId < total ? p.groupId : p.id,
+        }))
+    : [];
+
+  const nextMap = { ...(prevState.workbenchProgress || {}) };
+  if (snapshot?.solved || lockedIds.length >= total || (!lockedIds.length && !tablePieces.length)) {
+    delete nextMap[key];
+  } else {
+    nextMap[key] = {
+      lockedIds,
+      tablePieces,
+      freeHintUsed: Boolean(snapshot?.freeHintUsed),
+      updatedAt: Number(prevState.now) || Date.now(),
+    };
+    const keys = Object.keys(nextMap);
+    if (keys.length > 12) {
+      keys
+        .sort((a, b) => (nextMap[a]?.updatedAt || 0) - (nextMap[b]?.updatedAt || 0))
+        .slice(0, keys.length - 12)
+        .forEach(oldKey => delete nextMap[oldKey]);
+    }
+  }
+  return { ...prevState, workbenchProgress: nextMap };
+}
+
+export function clearWorkbenchProgress(prevState, uid, pieceCount = 24) {
+  if (!prevState?.workbenchProgress) return prevState;
+  const key = workbenchProgressKey(uid, pieceCount);
+  if (!Object.prototype.hasOwnProperty.call(prevState.workbenchProgress, key)) return prevState;
+  const nextMap = { ...prevState.workbenchProgress };
+  delete nextMap[key];
+  return { ...prevState, workbenchProgress: nextMap };
+}
+
 export function completePostcard(prevState, uid, pieceCount = 24) {
   const state = structuredClone(prevState);
   const card = state.postcards.find(c => c.uid === uid);
@@ -720,6 +789,9 @@ export function completePostcard(prevState, uid, pieceCount = 24) {
   const cal = getCalendarInfo(state.now);
   if (!Array.isArray(state.unlockedMainGallery)) state.unlockedMainGallery = ['grandma-shop'];
   if (!Array.isArray(state.cleared48Postcards)) state.cleared48Postcards = [];
+  if (state.workbenchProgress) {
+    delete state.workbenchProgress[workbenchProgressKey(uid, pieceCount)];
+  }
 
   const newlyDeveloped = !card.developed;
   const is48 = pieceCount >= 48;
