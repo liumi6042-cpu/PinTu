@@ -52,7 +52,7 @@ import {drawRoomPanelView,drawDesktopToolsPanel,drawToolColumnPanel,drawLandscap
 import {storyCompletionLinesPanel,drawCompletionTransitionPanel,drawSettleButtonPanel,drawCompletionSeatPanel,drawCompletionSeatsPanel,drawCompletionPicturePanel,drawCompletionBarPanel,drawCompletionContentPanel,drawLandscapeCompletionPanel,drawCompletionEffectsPanel} from './panels/completion-panel';
 
 /** Shown under 更多 so testers can tell which package they are running; bump it with every TapTap package. */
-const CLIENT_PACKAGE_VERSION='v53.50';
+const CLIENT_PACKAGE_VERSION='v53.51';
 /** Server /api/mobile/gifts/open validates 1..20 gifts per request; larger bulk opens are split into sequential batches. */
 const GIFT_OPEN_BATCH_LIMIT=20;
 
@@ -1164,7 +1164,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
    }else this.note('体力包 +1，已存入库存');
   });
  }
- /** Completed rewarded ads advance an ad-album picture (2 watches = permanent unlock, max 2 watches / 1 picture per day).
+ /** Completed rewarded ads advance an ad-album picture (2 watches = permanent unlock, max 4 watches / 2 pictures per day).
   * A finished ad is kept in storage until the server confirms, so a dropped redeem retries without a second video. */
  private async unlockAdImage(imageId:string){
   await this.run(async()=>{const profile=this.client.profile;if(!profile)throw Error('玩家信息尚未就绪，请稍后再试');

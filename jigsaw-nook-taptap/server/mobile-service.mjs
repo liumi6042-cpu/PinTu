@@ -10,7 +10,7 @@ import {createGameSettings} from './game-settings.mjs';
 import {createAlbumContent} from './album-content.mjs';
 import {createMobileManagedContent} from './mobile-managed-content.mjs';
 import {createManagedDailyContent} from './managed-daily-content.mjs';
-import {createMobileCollection,AD_UNLOCK_ALBUM_IDS} from './mobile-collection.mjs';
+import {createMobileCollection,AD_UNLOCK_ALBUM_IDS,AD_UNLOCK_DAILY_UNLOCK_LIMIT} from './mobile-collection.mjs';
 import {createMobileSocial} from './mobile-social.mjs';
 import {createMobilePrivacy} from './mobile-privacy.mjs';
 import {createMobileRoomHistory} from './mobile-room-history.mjs';
@@ -966,7 +966,7 @@ export function createMobileService(options={}){
   if(path==='/api/mobile/collection/buy'&&method==='POST')return replay(p,'collection-buy',input,now,()=>{const purchase=collection.buy(p.id,input.packId,now);return {...collectionView(),purchase};},fieldReceipt('purchase',collectionView));
   if(path==='/api/mobile/collection/craft'&&method==='POST')return replay(p,'collection-craft',input,now,()=>{const crafted=collection.craft(p.id,input.decorationId,now);return {...collectionView(),crafted};},fieldReceipt('crafted',collectionView));
   if(path==='/api/mobile/collection/equip'&&method==='POST')return replay(p,'collection-equip',input,now,()=>{collection.equip(p.id,input.decorationId);return collectionView();},viewReceipt(collectionView));
-  // 治愈时光: two completed rewarded ads unlock one picture permanently, capped at 2 unlock ads (1 picture) per Beijing day.
+  // 治愈时光: two completed rewarded ads unlock one picture permanently, capped at 4 unlock ads (2 pictures) per Beijing day.
   // Only redeemed watches/unlocks consume the daily quota; unredeemed challenges from failed/closed ads
   // must not block retries, while /redeem atomically enforces the daily cap inside the DB transaction.
   if(path==='/api/mobile/collection/unlock/challenge'&&method==='POST'){
@@ -1157,7 +1157,7 @@ export function createMobileService(options={}){
     const pool=galleryPhotos(now).filter(photo=>{const bound={...photo,...creationArtwork(photo,pieces,request)};return collection.randomAllowed(p.id,photo.id,now)&&mobileGridForPhoto(bound,pieces)&&(direction==='all'||directionOf(bound)===direction);});if(!pool.length)fail(400,'NO_IMAGE_AVAILABLE','该条件下没有可用图片');photo=pool[randomInt(0,pool.length)];
    }else photo=galleryPhotos(now).find(p=>p.id===input.imageId);
    if(!photo)fail(400,'INVALID_IMAGE','请选择可用图片');
-   if(!web&&mode==='selected'&&collection.packedImageIds(now).includes(photo.id)&&!collection.freeImageIds(now).includes(photo.id)&&!collection.ownsImage(p.id,photo.id,now))fail(403,'PACK_LOCKED',collection.albumOf(photo.id,now)?.id&&AD_UNLOCK_ALBUM_IDS.has(collection.albumOf(photo.id,now).id)?'这张图看两次广告就能解锁（每日限 1 张），解锁后再来开拼':'这张图在未解锁的图包里，请先解锁图包');
+   if(!web&&mode==='selected'&&collection.packedImageIds(now).includes(photo.id)&&!collection.freeImageIds(now).includes(photo.id)&&!collection.ownsImage(p.id,photo.id,now))fail(403,'PACK_LOCKED',collection.albumOf(photo.id,now)?.id&&AD_UNLOCK_ALBUM_IDS.has(collection.albumOf(photo.id,now).id)?'这张图看两次广告就能解锁（每日限 '+AD_UNLOCK_DAILY_UNLOCK_LIMIT+' 张），解锁后再来开拼':'这张图在未解锁的图包里，请先解锁图包');
    const artwork=creationArtwork(photo,pieces,request),grid=mobileGridForPhoto({...photo,...artwork},pieces,mode);if(!grid)fail(400,'UNSUPPORTED_RESOLUTION','图片不支持该片数');
    if(mode==='daily'){
     const today=engine.dailyPuzzleDate(dailyClock(now));

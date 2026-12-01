@@ -10,8 +10,8 @@ const reject=(status,code,message)=>{throw Object.assign(new Error(message),{sta
  * them as purchasable with price 1 so every server treats the pictures as locked; coins never buy them. */
 export const AD_UNLOCK_ALBUM_IDS=Object.freeze(new Set(['healing-time','four-seasons-table','curiosity-cabinet','mint-pastoral']));
 export const AD_UNLOCK_ADS_PER_IMAGE=2;
-export const AD_UNLOCK_DAILY_WATCH_LIMIT=2;
-export const AD_UNLOCK_DAILY_UNLOCK_LIMIT=1;
+export const AD_UNLOCK_DAILY_WATCH_LIMIT=4;
+export const AD_UNLOCK_DAILY_UNLOCK_LIMIT=2;
 const adAlbum=album=>AD_UNLOCK_ALBUM_IDS.has(album?.id);
 const beijingDay=now=>new Date(now+8*3600000).toISOString().slice(0,10);
 
