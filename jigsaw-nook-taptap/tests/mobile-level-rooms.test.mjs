@@ -214,3 +214,66 @@ test('failed progress write rolls back completion, rewards and events together',
  assert.equal(f.db.prepare('SELECT COUNT(*) n FROM mobile_settlements').get().n,0);assert.equal(f.events('room-complete').length,0);assert.equal(f.events('level-clear').length,0);
  f.db.exec('DROP TRIGGER reject_progress');assert.equal(f.ok(owner,path,input,ticket.token).profile.lastReward.levelClear.energy,30);
 });
+
+test('levels ch1-1 to ch1-3 cost zero energy across live drops and solo batches even at zero stamina, keeping rewards and supplies intact',t=>{
+ const f=fixture(t);
+ for(const levelId of ['ch1-1','ch1-2','ch1-3']){
+  const ticket=f.make(levelId),path='/api/rooms/'+ticket.room.id;
+  assert.equal(ticket.room.energyFree,true,levelId+' exposes energyFree');
+  f.patch(owner,{energy:0,autoSupply:true,supply:{energy:2,create:1},firstRoomCompleted:levelId!=='ch1-1'});
+  const pre=f.stored(owner),coinsBefore=f.ok(owner,'/api/mobile/collection').wallet.coins,g=f.room(ticket).puzzle.groups[1];
+  if(levelId==='ch1-1'){
+   f.ok(owner,path,{type:'claim',groupId:g.id},ticket.token);
+   const drop=f.ok(owner,path,{type:'drop',groupId:g.id,seq:1,dx:0,dy:0,requestId:rid()},ticket.token);
+   assert.equal(drop.profile.energy,0);assert.equal(drop.profile.lastReward.energySpent,0);
+  }else{
+   const batched=f.ok(owner,path,{type:'batch',ops:[{requestId:rid(),groupId:g.id,dx:0,dy:0}]},ticket.token);
+   assert.deepEqual(batched.soloBatch.stopped,null);assert.equal(batched.soloBatch.applied.length,1);
+   assert.equal(batched.profile.energy,0);assert.equal(batched.profile.lastReward.energySpent,0);
+  }
+  assert.equal(f.stored(owner).supply.energy,2,'beginner levels do not touch energy packs');
+  assert.equal(f.stored(owner).totalXp,pre.totalXp+1);
+  assert.ok(f.ok(owner,'/api/mobile/collection').wallet.coins>coinsBefore);
+  const done=f.finish(ticket);
+  assert.equal(done.profile.lastReward.levelClear.energy,30);
+  assert.equal(done.profile.energy,done.profile.lastReward.completion.energy+30);
+ }
+});
+
+test('level ch1-4 and ordinary rooms omit energyFree and keep standard energy deductions',t=>{
+ const f=fixture(t);for(const id of ['ch1-1','ch1-2','ch1-3'])f.clear(id);
+ f.patch(owner,{supply:{energy:0,create:1}});
+ const freeImageId=f.ok(owner,'/api/mobile/gallery').freeImageIds[0];
+ for(const ticket of [f.make('ch1-4'),f.ok(owner,'/api/rooms',{mode:'selected',imageId:freeImageId,pieces:48,visibility:'public',requestId:rid()})]){
+  assert.equal(Object.hasOwn(ticket.room,'energyFree'),false);
+  const path='/api/rooms/'+ticket.room.id,first=f.room(ticket).puzzle.groups.find(g=>!g.locked);
+  f.patch(owner,{energy:0,autoSupply:false});
+  f.ok(owner,path,{type:'claim',groupId:first.id},ticket.token);
+  assert.equal(f.call(owner,path,{type:'drop',groupId:first.id,seq:1,dx:0,dy:0,requestId:rid()},ticket.token).data.code,'ENERGY_EMPTY');
+  f.patch(owner,{energy:10});
+  const placed=f.ok(owner,path,{type:'drop',groupId:first.id,seq:1,dx:0,dy:0,requestId:rid()},ticket.token);
+  assert.equal(placed.profile.lastReward.energySpent,1);assert.equal(placed.profile.energy,9);
+ }
+ assert.equal(Object.hasOwn(fixture(t,{runtimeProfile:'web'}).make('ch1-1').room,'energyFree'),false);
+});
+
+test('veterans with cleared 1-3 or lobby-only history retain existing progress, stamina rules and lobby access',t=>{
+ const f=fixture(t),lobbyVet='c'.repeat(64);
+ f.ok(lobbyVet,'/api/mobile/profile');
+ f.patch(lobbyVet,{level:20,xp:0,totalXp:5000,energy:40,energyAt:f.now,firstRoomCompleted:true,firstRoomId:null,autoSupply:false,supply:{energy:1,create:2}});
+ for(const id of ['ch1-1','ch1-2','ch1-3'])f.clear(id);
+ assert.equal(f.ok(owner,'/api/levels').current.id,'ch1-4');
+ // In-progress ch1-3 table resumed later by a player finishes with 0 stamina spent.
+ f.db.prepare('DELETE FROM mobile_level_progress WHERE owner=? AND level_id=?').run(owner,'ch1-3');
+ const inProgress=f.make('ch1-3');f.patch(owner,{energy:15});
+ const finishedInProgress=f.finish(inProgress);
+ assert.equal(finishedInProgress.profile.energy,15+finishedInProgress.profile.lastReward.completion.energy+30);
+ // Lobby-only veteran with 0 story clears still creates and plays lobby rooms normally without forced story lock.
+ const daily=f.ok(lobbyVet,'/api/rooms',{mode:'daily',pieces:108,visibility:'public',requestId:rid()});
+ assert.equal(Object.hasOwn(daily.room,'energyFree'),false);
+ assert.equal(f.ok(lobbyVet,'/api/lobby?limit=12').rooms.some(r=>r.id===daily.room.id),true);
+ const g=daily.room.puzzle.groups.find(group=>!group.locked),path='/api/rooms/'+daily.room.id;
+ f.ok(lobbyVet,path,{type:'claim',groupId:g.id},daily.token);
+ assert.equal(f.ok(lobbyVet,path,{type:'drop',groupId:g.id,seq:1,dx:0,dy:0,requestId:rid()},daily.token).profile.energy,39);
+ assert.equal(f.db.prepare('SELECT COUNT(*) n FROM mobile_level_progress WHERE owner=?').get(lobbyVet).n,0);
+});
