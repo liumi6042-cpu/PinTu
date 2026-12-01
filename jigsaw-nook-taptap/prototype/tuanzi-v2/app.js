@@ -1816,12 +1816,13 @@ function renderNook() {
     $('btn-feed-snack').style.display = 'none';
   }
   const rushRem = getAdRemaining(state, 'tripRush');
-  const showRush = !inWalkCutscene && state.status === 'away' && Boolean(state.trip) && !view.hasPendingReunion && rushRem > 0;
-  if (showRush) {
-    $('btn-trip-rush').style.display = 'flex';
-    $('trip-rush-sub').textContent = `▶ 看视频立刻带回明信片 (${rushRem}/2)`;
-  } else {
-    $('btn-trip-rush').style.display = 'none';
+  const showRush = !inWalkCutscene && !decorMode && state.status === 'away' && Boolean(state.trip) && !view.hasPendingReunion && rushRem > 0;
+  const rushBtn = $('btn-trip-rush');
+  if (rushBtn) {
+    rushBtn.style.display = showRush ? 'inline-flex' : 'none';
+    if (showRush) {
+      $('trip-rush-sub').textContent = state.trip?.cardSent ? `接团子回家 (${rushRem}/2)` : `咕咕加急 (${rushRem}/2)`;
+    }
   }
   updateLiveTripCountdown(showRush, view.hasPendingReunion);
 
@@ -3569,10 +3570,30 @@ function bindBookCommon(el) {
 /* =========================================================
    RENDER: DEBUG PANEL
    ========================================================= */
+function formatTripEtaCompact(ms, { includeSeconds = false } = {}) {
+  const secTotal = Math.max(0, Math.ceil((Number(ms) || 0) / 1000));
+  if (secTotal <= 0) return '即将到家';
+  const hours = Math.floor(secTotal / 3600);
+  const mins = Math.floor((secTotal % 3600) / 60);
+  const secs = secTotal % 60;
+  if (hours >= 24) {
+    const days = Math.floor(hours / 24);
+    const remH = hours % 24;
+    return remH > 0 ? `${days}天${remH}小时` : `${days}天`;
+  }
+  if (hours >= 1) {
+    return mins > 0 ? `${hours}小时${String(mins).padStart(2, '0')}分` : `${hours}小时`;
+  }
+  if (mins >= 1) {
+    return includeSeconds ? `${mins}分${String(secs).padStart(2, '0')}秒` : `${mins}分钟`;
+  }
+  return `${secs}秒`;
+}
+
 function updateLiveTripCountdown(showRush = null, hasPendingReunion = null) {
   const card = $('trip-status-card');
   if (!card) return;
-  if (animOverride === 'departing' || animOverride === 'wave' || animOverride === 'returning') {
+  if (decorMode || animOverride === 'departing' || animOverride === 'wave' || animOverride === 'returning') {
     card.style.display = 'none';
     return;
   }
@@ -3582,19 +3603,39 @@ function updateLiveTripCountdown(showRush = null, hasPendingReunion = null) {
     card.style.display = 'none';
     return;
   }
-  const rushVisible = showRush === null ? ($('btn-trip-rush')?.style.display !== 'none') : showRush;
+  const rushBtn = $('btn-trip-rush');
+  const rushVisible = showRush === null ? (rushBtn?.style.display !== 'none') : showRush;
   card.style.display = 'block';
   card.classList.toggle('no-rush', !rushVisible);
-  $('trip-status-head').textContent = cd.headline;
+  card.classList.toggle('is-card-sent', cd.cardSent);
+  $('trip-status-head').textContent = cd.cardSent
+    ? '归途中 · 已寄明信片'
+    : `前往「${cd.regionHint}」`;
   $('trip-status-pct').textContent = `${cd.progressPct}%`;
-  $('trip-status-eta').textContent = cd.etaLabel;
+  $('trip-status-eta').textContent = cd.remainingReturnMs > 0
+    ? `约${formatTripEtaCompact(cd.remainingReturnMs, { includeSeconds: cd.remainingReturnMs < 3600 * 1000 })}归来`
+    : '即将到家';
   $('trip-status-fill').style.width = `${cd.progressPct}%`;
   const markEl = $('trip-status-mark');
   if (markEl) {
     markEl.style.left = `${cd.postcardMarkPct}%`;
     markEl.classList.toggle('sent', cd.cardSent);
   }
-  $('trip-status-sub').textContent = cd.subline;
+  const subEl = $('trip-status-sub');
+  if (subEl) {
+    subEl.classList.toggle('is-sent', cd.cardSent);
+    if (cd.cardSent) {
+      subEl.textContent = rushVisible ? '明信片已寄到信箱啦' : '明信片已寄到信箱，快去拆开看看吧';
+    } else {
+      const mailEta = formatTripEtaCompact(cd.remainingPostcardMs, { includeSeconds: false });
+      const packTag = cd.foodName === '空布包轻装溜达' ? '空包轻装溜达' : `带着${cd.foodName}`;
+      subEl.textContent = rushVisible ? `约${mailEta}后寄信` : `约${mailEta}后寄信 · ${packTag}`;
+    }
+  }
+  if (rushVisible && rushBtn) {
+    const rushRem = getAdRemaining(state, 'tripRush');
+    $('trip-rush-sub').textContent = cd.cardSent ? `接团子回家 (${rushRem}/2)` : `咕咕加急 (${rushRem}/2)`;
+  }
 }
 
 function tickRealClock(force = false) {
