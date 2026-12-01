@@ -301,3 +301,19 @@ test('chapters carry their album coin milestones, hidden chapter albums included
  assert.deepEqual(f.view().chapters[0].milestones.map(m=>m.earned),[true,false]);
  assert.deepEqual(f.view().chapters[1].milestones,[]);
 });
+
+test('ch1-3 defaults variant to none without overriding explicit variants or veteran progress',t=>{
+ const f=fixture(t,{config:readLevelConfiguration(),albumContent:{read:()=>({albums:defaultAlbums(readLevelConfiguration())})}});
+ const fresh=f.view();
+ assert.equal(fresh.chapters[0].levels[2].variant,'none');
+ for(const index of [0,1,3,4,5])assert.equal(Object.hasOwn(fresh.chapters[0].levels[index],'variant'),false);
+ assert.equal(Object.hasOwn(fresh.chapters[1].levels[2],'variant'),false);
+ for(const id of ['ch1-1','ch1-2','ch1-3'])f.clear(id);
+ const veteran=f.view();
+ assert.deepEqual(veteran.chapters[0].levels.slice(0,3).map(level=>level.status),['cleared','cleared','cleared']);
+ assert.equal(veteran.current.id,'ch1-4');
+ assert.deepEqual(f.db.prepare('SELECT level_id,room_id,energy FROM mobile_level_progress WHERE owner=? ORDER BY level_id').all(owner).map(r=>({...r})),['ch1-1','ch1-2','ch1-3'].map(level_id=>({level_id,room_id:'fixture-room',energy:30})));
+ const custom=readLevelConfiguration();custom.chapters[0].story=[null,null,{variant:'wind'}];
+ const explicit=fixture(t,{config:custom,albumContent:{read:()=>({albums:defaultAlbums(custom)})}});
+ assert.equal(explicit.view().chapters[0].levels[2].variant,'wind');
+});

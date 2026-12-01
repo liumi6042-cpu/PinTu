@@ -52,6 +52,10 @@ export function readLevelConfiguration(configuration){
  });return {schema:document.schema,firstClearEnergy:document.firstClearEnergy,chapters,...(Object.hasOwn(document,'seriesTitle')?{seriesTitle:document.seriesTitle}:{})};
 }
 
+/** First three story levels form the newcomer onboarding window (no energy cost, no rotation variant spike). */
+export const BEGINNER_PROTECTED_LEVEL_IDS=Object.freeze(['ch1-1','ch1-2','ch1-3']);
+const BEGINNER_NO_VARIANT_LEVEL_IDS=new Set(['ch1-3']);
+
 /** Progress helpers share the caller's transaction; reading levels never grants rewards. */
 export function createMobileLevels({db,photos,collection,configuration}){
  const config=readLevelConfiguration(configuration),photoById=new Map(photos.map(photo=>[photo.id,photo]));
@@ -73,6 +77,8 @@ export function createMobileLevels({db,photos,collection,configuration}){
     const level={id,imageId,title:photo?.title??null,pieces,status,line:chapter.lines?.[index]??null};previous={id,available};
     const story=chapter.story?.[index];
     for(const key of ['timeLabel','intro','comic','comicPage','variant'])if(story&&Object.hasOwn(story,key))level[key]=key==='comic'||key==='comicPage'?structuredClone(story[key]):story[key];
+    // Turn off the built-in ch1-3 wind rotation unless explicitly configured so newcomers glide smoothly through 1-3.
+    if(BEGINNER_NO_VARIANT_LEVEL_IDS.has(id)&&!Object.hasOwn(level,'variant'))level.variant='none';
     for(const key of ['src','thumbSrc'])if(typeof photo?.[key]==='string')level[key]=photo[key];
     if(status==='unlocked'&&current===null)current=level;return level;
    });return {id:chapter.id,title:chapter.title,albumId:chapter.albumId,coverImageId:cover?.id??null,coverSrc:cover?.thumbSrc??null,status:available?'available':'unavailable',levels,milestones:collection.albumMilestones?.(owner,chapter.albumId,now)??[]};
