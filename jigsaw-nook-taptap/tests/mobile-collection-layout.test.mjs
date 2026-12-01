@@ -274,3 +274,42 @@ test('album grids adapt cleanly across phone portrait (2-col), tablet portrait (
   assert.ok(emptyOut.glyphs.some(g=>g.value.includes('换个分类看看')));
  }
 });
+
+test('album detail lets players tap both collected (已收藏) and uncollected pictures to open and play them in gallery',()=>{
+ const data=sampleCollection();
+ data.albums.find(a=>a.id==='free-animals').images[0].collected=true;
+ const {app,render}=collectionFixture({width:390,height:844,collection:data});
+ // Seed gallery so both collected ('z1') and uncollected ('z2') images of 'free-animals' are playable.
+ app.sharedPhotos=[
+  {id:'z1',title:'狐狸',category:'动物',src:'/z1.webp',thumbSrc:'/z1-t.webp'},
+  {id:'z2',title:'小鹿',category:'动物',src:'/z2.webp',thumbSrc:'/z2-t.webp'},
+ ];
+ app.galleryIds=new Set(['z1','z2']);
+ app.unplayedOnly=true;
+ app.openAlbum('free-animals');
+ const out=render();
+ assert.ok(out.glyphs.some(g=>g.value==='已收藏'));
+ assert.ok(out.glyphs.some(g=>g.value==='未收集'));
+
+ const tapCard=title=>{
+  const g=out.glyphs.find(item=>item.value===title);
+  assert.ok(g,'renders album image '+title);
+  const hit=out.hits.find(h=>g.x>=h.r.x&&g.x<=h.r.x+h.r.w&&g.y>=h.r.y&&g.y<=h.r.y+h.r.h);
+  assert.ok(hit,'album image '+title+' has a clickable hit box');
+  hit.fn();
+ };
+
+ // Tapping an already-collected picture opens gallery with it selected and unplayedOnly cleared.
+ tapCard('狐狸');
+ assert.equal(app.route,'gallery');
+ assert.equal(app.selected,'z1');
+ assert.equal(app.unplayedOnly,false);
+
+ // Returning to album detail and tapping an uncollected picture still works identically.
+ app.back();
+ assert.equal(app.route,'collection');
+ tapCard('小鹿');
+ assert.equal(app.route,'gallery');
+ assert.equal(app.selected,'z2');
+ assert.equal(app.unplayedOnly,false);
+});
