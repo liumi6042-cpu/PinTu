@@ -2981,16 +2981,18 @@ function renderMailboxBook(el) {
     const saved24Count = hostProg24 ? (hostProg24.placed || 0) : (saved24?.lockedIds?.length || 0);
     const cardThumbSrc = resolvePostcardThumbUrl(tpl);
     const cardFullSrc = resolvePostcardFullUrl(tpl);
+    const regionShort = tpl.regionLabel ? tpl.regionLabel.split('·')[0].trim() : '';
+    const cleanHiddenNote = String(tpl.hiddenNote || '').replace(/^显影后记[：:]\s*/, '');
     if (!card.developed) prefetchPostcardFull(tpl);
     el.innerHTML = `
       ${topTabs}
-      <div class="book-scroll">
-        <div class="book-heading" style="margin-top:8px;">
-          <h3 style="font-size:21px;">${tpl.fullTitle || tpl.title}</h3>
-          <div class="date-line">
-            ${tpl.isChina
-              ? `<span class="cn-place-pill">${tpl.regionLabel}</span>${card.cnDate} · 寄自${tpl.place}`
-              : `${card.seasonLabel} · ${card.cnDate} · 寄自${tpl.place}`}
+      <div class="book-scroll mb-pc-scroll">
+        <div class="pc-head">
+          <h3>${tpl.fullTitle || tpl.title}</h3>
+          <div class="pc-meta-line">
+            ${tpl.isChina && regionShort
+              ? `<span class="cn-place-pill">${regionShort}</span><span>寄自${tpl.place}</span>`
+              : `<span>${card.seasonLabel} · 寄自${tpl.place}</span>`}
           </div>
         </div>
 
@@ -3000,8 +3002,8 @@ function renderMailboxBook(el) {
             <img src="${card.developed ? cardFullSrc : cardThumbSrc}" alt="${tpl.title}" decoding="async" onerror="this.onerror=null;this.src='${cardThumbSrc}'" />
             ${card.developed ? '' : `
               <div class="pc-mist-overlay">
-                <strong style="font-size:17px;">记忆尚未显影</strong>
-                <span style="font-size:13px; line-height:1.5;">拼完 24 片明信片<br/>即可看清全画并解锁更多片数</span>
+                <strong>记忆待显影</strong>
+                <span>拼完 24 片即可看清全画</span>
               </div>
             `}
             <div class="pc-postmark-mini">
@@ -3012,48 +3014,49 @@ function renderMailboxBook(el) {
         </div>
 
         <div class="pc-pager-row">
-          ${cards.length > 1
-            ? `<button class="craft-btn ink-turn" id="pc-prev" style="${cardIdx <= 0 ? 'opacity:0.35' : ''}">← 上一张</button>
-               <span>第 ${cardIdx + 1} / ${cards.length} 张</span>
-               <button class="craft-btn ink-turn" id="pc-next" style="${cardIdx >= cards.length - 1 ? 'opacity:0.35' : ''}">下一张 →</button>`
-            : `<span>共 ${cards.length} 张明信片</span>`}
+          <div class="pc-pager-ctrl">
+            ${cards.length > 1
+              ? `<button class="craft-btn pc-nav-arrow" id="pc-prev" aria-label="上一张明信片" ${cardIdx <= 0 ? 'disabled' : ''}>‹</button>
+                 <span class="pc-page-num">${cardIdx + 1} / ${cards.length}</span>
+                 <button class="craft-btn pc-nav-arrow" id="pc-next" aria-label="下一张明信片" ${cardIdx >= cards.length - 1 ? 'disabled' : ''}>›</button>`
+              : `<span class="pc-page-num">1 / 1</span>`}
+          </div>
           <button class="craft-btn china-jump-link" id="pc-open-china">华夏集 ${chinaStats.collected}/${chinaStats.total} ›</button>
         </div>
 
-        <div class="pc-quote-card">
-          <div class="pc-quote-text">“${tpl.line}”</div>
-          <div class="letter-sign">—— 团子</div>
-        </div>
-
-        ${card.developed ? `
-          <div class="margin-stamp-row" style="margin-top:4px; padding-top:10px;">
-            <img class="portrait" src="${NPCS[tpl.npcId].portrait}" alt="" style="width:48px; height:48px;" />
-            <div>
-              <div class="ms-title">隐形墨水后记已显现 · 已解锁至主图库</div>
-              <div class="ms-sub">${tpl.hiddenNote}</div>
+        <div class="pc-story-card">
+          <div class="pc-quote-block">
+            <div class="pc-quote-text">“${tpl.line}”</div>
+            <div class="pc-quote-sign">—— 团子</div>
+          </div>
+          ${card.developed ? `
+            <div class="pc-postscript">
+              <img class="ps-avatar" src="${NPCS[tpl.npcId].portrait}" alt="${NPCS[tpl.npcId].name}" />
+              <div class="ps-body">
+                <span class="ps-tag">后记</span>
+                <span class="ps-text">${cleanHiddenNote}</span>
+              </div>
             </div>
-          </div>
-        ` : `
-          <div class="pc-hint-strip">
-            未显影明信片不耗体力：拼完 24 片即可获得 +30 金币与 +1 副券，并解锁至主游戏图库建房（支持 48 / 108 / 300 / 500 片多人共拼）。
-          </div>
-        `}
+          ` : `
+            <div class="pc-unlock-tip">
+              显影后领 +30 金币、+1 副券，并解锁主图库
+            </div>
+          `}
+        </div>
       </div>
 
-      <div class="book-cta-center">
+      <div class="book-cta-center mb-pc-cta">
         ${unlockedMore ? `
           <button class="craft-btn book-wax-ribbon-btn" id="btn-pc-open-gallery">
             <img class="rb" src="./assets/uikit/paper-ribbon.webp" alt="" />
             <span>去图库开公开房</span>
             <img class="sl" src="./assets/uikit/wax-paw.webp" alt="" />
           </button>
-          <div class="pc-main-sync-row">
-            <button class="craft-btn pc-main-sync-btn" id="btn-play-pc" style="width:100%;">${saved24Count > 0 ? `继续 24 片重温（已拼 ${saved24Count}/24）` : '重温 24 片明信片'}</button>
-          </div>
+          <button class="craft-btn pc-sub-link" id="btn-play-pc">${saved24Count > 0 ? `继续 24 片重温（${saved24Count}/24）` : '重温 24 片拼图'}</button>
         ` : `
           <button class="craft-btn book-wax-ribbon-btn" id="btn-play-pc">
             <img class="rb" src="./assets/uikit/paper-ribbon.webp" alt="" />
-            <span>${saved24Count > 0 ? `继续 24 片显影（已拼 ${saved24Count}/24）` : '开始 24 片显影 (+30 金币)'}</span>
+            <span>${saved24Count > 0 ? `继续显影 (${saved24Count}/24)` : '开始显影 (+30金币)'}</span>
             <img class="sl" src="./assets/uikit/wax-paw.webp" alt="" />
           </button>
         `}
@@ -3077,14 +3080,14 @@ function renderMailboxBook(el) {
       void openUnlockedInMainGallery(tpl);
     });
   } else {
-    // 拾光来信（一屏一事，真实折纸回信）
+    // 拾光来信（棉纸信笺 + 紧随信末的折纸回信，无割裂空白）
     const letters = state.letters;
     if (!letters.length) {
       el.innerHTML = `
         ${topTabs}
         <div class="book-heading"><h3>拾光来信</h3></div>
-        <div class="hand-prose" style="margin-top:26px;">
-          还没有收到邻居和动物伙伴的来信。试试给团子装上「鱼肉便当 + 旧相机」，或者把时光快进 +7 天 / +30 天，拾光镇的熟人们就会陆续寄来暖心的信件。
+        <div class="hand-prose" style="margin-top:26px; text-indent:0;">
+          还没有收到伙伴们的来信。给团子装好行囊出门旅行，旅途中结识的熟人们就会陆续给你寄来暖心信件。
         </div>
       `;
       bindBookCommon(el);
@@ -3095,17 +3098,14 @@ function renderMailboxBook(el) {
     const npc = NPCS[letter.npcId];
     const tpl = npc.letters.find(l => l.step === letter.step) || npc.letters[0];
     const idx = letters.findIndex(l => l.uid === letter.uid);
+    const hasReplied = Boolean(letter.chosenReplyId);
 
     el.innerHTML = `
       ${topTabs}
-      <div class="book-scroll">
+      <div class="book-scroll mb-letter-scroll">
         <div class="letter-head">
           <div class="letter-portrait-wrap">
             <img src="${npc.portrait}" alt="${npc.name}" />
-            <div class="red-postmark">
-              <span>${npc.postmark}</span>
-              <span>${letter.cnDate.slice(0, 2)}</span>
-            </div>
           </div>
           <div class="letter-who">
             <h3>${npc.name}的来信</h3>
@@ -3114,38 +3114,45 @@ function renderMailboxBook(el) {
               <span>${npc.scribe} · 第${['一', '二', '三'][letter.step - 1] || letter.step}封</span>
             </div>
           </div>
-        </div>
-
-        <div class="ruled-letter">
-          ${tpl.salutation}<br/>
-          ${tpl.body}
-        </div>
-        <div class="letter-sign">${tpl.sign}</div>
-      </div>
-
-      <div class="reply-zone">
-        <div class="reply-prompt">
-          ${letter.chosenReplyId ? '已托咕咕局长带回你的小纸条：' : '折一张小纸条，托咕咕局长带回去：'}
-        </div>
-        <div class="paper-slips">
-          ${tpl.choices.map(ch => {
-            const picked = letter.chosenReplyId === ch.id;
-            return `
-              <button class="paper-slip ${picked ? 'picked' : ''}" data-reply="${ch.id}" ${letter.chosenReplyId ? 'disabled' : ''}>
-                ${ch.label}
-                ${picked ? `<img class="mini-seal" src="./assets/uikit/wax-paw.webp" alt="" />` : ''}
-              </button>
-            `;
-          }).join('')}
-        </div>
-        ${letters.length > 1 ? `
-          <div style="display:flex; justify-content:space-between; margin-top:10px;">
-            <button class="craft-btn ink-turn" id="lt-prev" style="${idx <= 0 ? 'opacity:0.35' : ''}">← 上一封</button>
-            <span class="book-folio">${idx + 1} / ${letters.length}</span>
-            <button class="craft-btn ink-turn" id="lt-next" style="${idx >= letters.length - 1 ? 'opacity:0.35' : ''}">下一封 →</button>
+          <div class="letter-stamp-tag" aria-label="邮戳 ${npc.postmark} ${letter.cnDate}">
+            <span class="lst-place">${npc.postmark}</span>
+            <span class="lst-date">${letter.cnDate}</span>
           </div>
-        ` : ''}
+        </div>
+
+        <div class="letter-sheet">
+          <img class="letter-tape" src="./assets/uikit/washi-tape.webp" alt="" />
+          <div class="letter-salutation">${tpl.salutation}</div>
+          <div class="ruled-letter">${tpl.body}</div>
+          <div class="letter-sign">${tpl.sign}</div>
+        </div>
+
+        <div class="reply-zone">
+          <div class="reply-prompt ${hasReplied ? 'replied' : ''}">
+            ${hasReplied ? '已盖上火漆，托咕咕带回你的小纸条：' : '挑一张小纸条，托咕咕局长带回信：'}
+          </div>
+          <div class="paper-slips">
+            ${tpl.choices.map(ch => {
+              const picked = letter.chosenReplyId === ch.id;
+              const unpicked = hasReplied && !picked;
+              return `
+                <button class="paper-slip ${picked ? 'picked' : ''} ${unpicked ? 'unpicked' : ''}" data-reply="${ch.id}" ${hasReplied ? 'disabled' : ''}>
+                  <span class="ps-choice-txt">${ch.label}</span>
+                  ${picked ? `<img class="mini-seal" src="./assets/uikit/wax-paw.webp" alt="已盖火漆" />` : ''}
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </div>
       </div>
+
+      ${letters.length > 1 ? `
+        <div class="letter-pager-foot">
+          <button class="craft-btn pc-nav-arrow" id="lt-prev" aria-label="上一封来信" ${idx <= 0 ? 'disabled' : ''}>‹</button>
+          <span class="pc-page-num">第 ${idx + 1} / ${letters.length} 封</span>
+          <button class="craft-btn pc-nav-arrow" id="lt-next" aria-label="下一封来信" ${idx >= letters.length - 1 ? 'disabled' : ''}>›</button>
+        </div>
+      ` : ''}
     `;
     bindBookCommon(el);
     el.querySelectorAll('[data-reply]').forEach(btn => {
