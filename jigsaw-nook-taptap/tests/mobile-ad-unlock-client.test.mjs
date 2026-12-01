@@ -4,8 +4,8 @@ import {build} from 'esbuild';
 const built=await build({stdin:{contents:'export {GameApp} from "./mobile/app";',resolveDir:process.cwd(),loader:'ts'},bundle:true,write:false,platform:'node',format:'esm'});
 const {GameApp}=await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].text).toString('base64'));
 
-// 治愈时光 (2 ads per image, max 1/day) + 完图双倍奖励 client retry/cancel flows.
-const view=(owned,adProgress=owned?2:0,dailyUsed=adProgress)=>({packs:[{id:'healing-time',unlock:'ad',adRequired:2,dailyLimit:2,dailyUsed,dailyUnlocked:owned?1:0,dailyUnlockLimit:1,images:[{id:'p1',title:'爬山虎小店',owned,adProgress,adRequired:2}]}],albums:[],decorations:[],wallet:{coins:0,fragments:0}});
+// 治愈时光 (2 ads per image, max 2/day = 4 ads/day) + 完图双倍奖励 client retry/cancel flows.
+const view=(owned,adProgress=owned?2:0,dailyUsed=adProgress)=>({packs:[{id:'healing-time',unlock:'ad',adRequired:2,dailyLimit:4,dailyUsed,dailyUnlocked:owned?1:0,dailyUnlockLimit:2,images:[{id:'p1',title:'爬山虎小店',owned,adProgress,adRequired:2}]}],albums:[],decorations:[],wallet:{coins:0,fragments:0}});
 function fixture(outcome='completed',{unlockResult}={}){
  const events=[],memory=new Map(),app=Object.create(GameApp.prototype);
  app.run=fn=>fn();app.note=message=>events.push(['note',message]);app.applyCollection=data=>events.push(['apply',data.packs[0].images[0].owned,data.packs[0].images[0].adProgress]);app.loadGallery=async()=>{};app.loadCollection=async()=>{};app.invalidate=()=>events.push(['invalidate']);
@@ -15,7 +15,7 @@ function fixture(outcome='completed',{unlockResult}={}){
   events.push([path,{...body}]);
   if(path.endsWith('/challenge'))return {rewardToken:'b'.repeat(64)};
   if(path==='/api/mobile/collection/unlock/redeem'){
-   const u=unlockResult??{imageId:body.imageId,alreadyOwned:false,unlocked:true,progress:2,required:2,dailyUsed:2,dailyLimit:2};
+   const u=unlockResult??{imageId:body.imageId,alreadyOwned:false,unlocked:true,progress:2,required:2,dailyUsed:2,dailyLimit:4,dailyUnlocked:1,dailyUnlockLimit:2};
    return {...view(u.unlocked!==false,u.progress??2,u.dailyUsed??2),unlocked:u};
   }
   if(path==='/api/mobile/completion/double/redeem')return {doubled:{roomId:body.roomId,coins:54,fragments:10,alreadyClaimed:false}};
@@ -25,14 +25,14 @@ function fixture(outcome='completed',{unlockResult}={}){
 }
 
 test('first ad records 1/2 progress without unlocking; second ad unlocks permanently and clears storage',async()=>{
- const first=fixture('completed',{unlockResult:{imageId:'p1',alreadyOwned:false,unlocked:false,progress:1,required:2,dailyUsed:1,dailyLimit:2}});
+ const first=fixture('completed',{unlockResult:{imageId:'p1',alreadyOwned:false,unlocked:false,progress:1,required:2,dailyUsed:1,dailyLimit:4,dailyUnlocked:0,dailyUnlockLimit:2}});
  await first.app.unlockAdImage('p1');
  assert.deepEqual(first.events.filter(e=>e[0]==='ad'),[['ad','1054323']]);
  assert.ok(first.events.some(e=>e[0]==='apply'&&e[1]===false&&e[2]===1));
  assert.equal(first.memory.size,0);
  assert.match(first.events.find(e=>e[0]==='note')[1],/1\/2.*再看 1 次/);
 
- const second=fixture('completed',{unlockResult:{imageId:'p1',alreadyOwned:false,unlocked:true,progress:2,required:2,dailyUsed:2,dailyLimit:2}});
+ const second=fixture('completed',{unlockResult:{imageId:'p1',alreadyOwned:false,unlocked:true,progress:2,required:2,dailyUsed:2,dailyLimit:4,dailyUnlocked:1,dailyUnlockLimit:2}});
  await second.app.unlockAdImage('p1');
  assert.ok(second.events.some(e=>e[0]==='apply'&&e[1]===true&&e[2]===2));
  assert.equal(second.memory.size,0);

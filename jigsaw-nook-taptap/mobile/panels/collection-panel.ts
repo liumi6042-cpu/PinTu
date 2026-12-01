@@ -201,7 +201,7 @@ export function drawAlbumHeaderPanel(this:AppHost,data:MobileCollectionView,albu
   // Stage.meter clamps the fraction and paints its rounded fill inside the track.
   s.meter({x:px,y:py+27,w:progressW,h:9},album.collected/Math.max(1,album.total));
   let bottom=Math.max(descriptionY+descriptionH,py+36)+12;const pack=this.packFor(data,album.id);
-  if(pack&&!pack.owned){const req=pack.adRequired??2,dailyUnlock=pack.dailyUnlockLimit??1;s.button({x,y:bottom,w:Math.min(w,228),h:compact?28:34},pack.unlock==='ad'?'每张看 '+req+' 次广告解锁 · 每日限 '+dailyUnlock+' 张':pack.price+' 金币 · 解锁图包',()=>this.openPackOffer(pack),{icon:pack.unlock==='ad'?'lock':'coin',tone:'berrydark',fontSize:12,disabled:this.busy});bottom+=compact?34:42;}
+  if(pack&&!pack.owned){const req=pack.adRequired??2,dailyUnlock=pack.dailyUnlockLimit??2;s.button({x,y:bottom,w:Math.min(w,228),h:compact?28:34},pack.unlock==='ad'?'每张看 '+req+' 次广告解锁 · 每日限 '+dailyUnlock+' 张':pack.price+' 金币 · 解锁图包',()=>this.openPackOffer(pack),{icon:pack.unlock==='ad'?'lock':'coin',tone:'berrydark',fontSize:12,disabled:this.busy});bottom+=compact?34:42;}
   return bottom;
  }
 
@@ -277,7 +277,7 @@ export function drawPackPreviewPanel(this:AppHost){
   s.text(pack.title,x+20,y+18,21,this.colors.ink,800,w-80);s.button({x:x+w-45,y:y+12,w:30,h:30},'',()=>this.showModal(null));s.icon('close',{x:x+w-42,y:y+15,w:24,h:24},this.colors.ink);
   this.modalStart=y+80;this.modalArea={x:x+14,y:this.modalStart,w:w-28,h:Math.max(20,footerY-this.modalStart-14)};
   if(this.previewIndex<0){
-   const req=pack.adRequired??2,dailyUsed=pack.dailyUsed??0,dailyLimit=pack.dailyLimit??2;
+   const req=pack.adRequired??2,dailyUsed=pack.dailyUsed??0,dailyLimit=pack.dailyLimit??4;
    s.text(pack.unlock==='ad'?'已解锁 '+pack.images.filter(image=>image.owned).length+'/'+pack.images.length+' · 今日解锁广告 '+dailyUsed+'/'+dailyLimit+' · 每张看 '+req+' 次解锁':pack.images.length+' 张主题图片 · 点击缩略图查看大图',x+20,y+51,w<400?11:13,this.colors.muted,500,w-40);
    this.modalExtent=rows*(rowH+gap)-gap+8;this.modalScroll=clamp(this.modalScroll,0,Math.max(0,this.modalExtent-this.modalArea.h));
    s.clip(this.modalArea,()=>{pack.images.forEach((image,index)=>{
@@ -306,7 +306,7 @@ export function drawPackPreviewPanel(this:AppHost){
   if(pack.unlock==='ad'){
    const image=this.previewIndex>=0?pack.images[this.previewIndex]:null,firstLocked=pack.images.findIndex(item=>!item.owned);
    const req=image?.adRequired??pack.adRequired??2,prog=image?(image.owned?req:(image.adProgress??0)):0;
-   const dailyUsed=pack.dailyUsed??0,dailyLimit=pack.dailyLimit??2,dailyUnlocked=pack.dailyUnlocked??0,dailyUnlockLimit=pack.dailyUnlockLimit??1;
+   const dailyUsed=pack.dailyUsed??0,dailyLimit=pack.dailyLimit??4,dailyUnlocked=pack.dailyUnlocked??0,dailyUnlockLimit=pack.dailyUnlockLimit??2;
    const dailyBlocked=image&&!image.owned&&(dailyUsed>=dailyLimit||(prog+1>=req&&dailyUnlocked>=dailyUnlockLimit));
    const label=image?(image.owned?'已解锁 · 去建房':dailyBlocked?'今日次数已用完 · 明天再来':prog>0?'再看 '+(req-prog)+' 次广告解锁（'+prog+'/'+req+'）':'看广告解锁（0/'+req+'）'):firstLocked<0?'已全部解锁 · 去建房':dailyUsed>=dailyLimit?'今日次数已用完（'+dailyUsed+'/'+dailyLimit+'）':'挑一张看广告解锁';
    s.button({x:buttonX,y:footerY+13,w:buttonW,h:36},label,()=>{if(image&&!image.owned)void this.unlockAdImage(image.id);else if(image||firstLocked<0)this.openPackGallery(pack.id);else{this.previewGridScroll=this.modalScroll;this.previewIndex=firstLocked;this.modalScroll=0;this.stage.retryImages();this.invalidate();}},{tone:'berry',icon:image?(image.owned?'check':'lock'):firstLocked<0?'check':'lock',fontSize:13,disabled:this.busy||Boolean(dailyBlocked)});
