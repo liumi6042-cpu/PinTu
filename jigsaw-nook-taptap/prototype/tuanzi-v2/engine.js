@@ -358,7 +358,7 @@ function planTrip(state, at, pack, source = 'manual') {
   const { food, tool, wish, seasonalLead, directPool, regionPool } = getItemSteeredCandidates(pack, cal);
   const syn = isEmptyBag ? null : matchSynergy(pack);
   const hours = isEmptyBag
-    ? (1.5 + 1.0 * r())
+    ? (6 + 4 * r())
     : (food.hours[0] + (food.hours[1] - food.hours[0]) * r());
   const returnAt = Math.round(at + hours * HOUR);
   const ownedSet = new Set((state.postcards || []).map(c => c.templateId));
@@ -525,7 +525,7 @@ export function simulateTo(prevState, targetNow) {
         state.trip = planTrip(state, t, { food: foodId, tool: autoTool, wish: null }, 'pantry');
         state.status = 'away';
         events.push(`从玄关备品篮叼了「${ITEMS[foodId].name}」自主出发`);
-        settleTripAt(state, Math.min(targetNow, t + 14 * HOUR), events);
+        settleTripAt(state, Math.min(targetNow, t + 48 * HOUR), events);
       }
     }
 
@@ -1756,6 +1756,14 @@ export function claimChinaRegionMilestone(prevState, milestoneId) {
 
 const REGION_LABEL_MAP = Object.fromEntries(CHINA_REGIONS.map(r => [r.id, r.label]));
 
+function formatTripRangeCn(hoursPair) {
+  if (!hoursPair) return '轻装 6~10 小时';
+  const [minH, maxH] = hoursPair;
+  if (maxH <= 22) return `预计 ${minH}~${maxH} 小时`;
+  if (minH < 24) return `预计 ${minH}~${maxH} 小时（约1天）`;
+  return `预计 ${minH}~${maxH} 小时（1~2天）`;
+}
+
 /** 计算行囊打包的方向预报：告诉玩家当前口粮/器物/心愿最容易把团子带去哪些片区与未收集城市 */
 export function getBagRouteForecast(state, pack = state?.pack) {
   const activePack = pack || { food: null, tool: null, wish: null };
@@ -1764,7 +1772,7 @@ export function getBagRouteForecast(state, pack = state?.pack) {
   const food = activePack.food ? ITEMS[activePack.food] : null;
   const tool = activePack.tool ? ITEMS[activePack.tool] : null;
   const wish = activePack.wish ? ITEMS[activePack.wish] : null;
-  const durationLabel = food?.hours ? `预计 ${food.hours[0]}~${food.hours[1]} 小时` : '轻装 1.5~2.5 小时';
+  const durationLabel = formatTripRangeCn(food?.hours);
 
   if (state?.nextGuaranteedCardId && POSTCARD_POOL[state.nextGuaranteedCardId]) {
     const tpl = POSTCARD_POOL[state.nextGuaranteedCardId];
@@ -1782,7 +1790,7 @@ export function getBagRouteForecast(state, pack = state?.pack) {
   if (!food && !tool && !wish) {
     return {
       mode: 'empty',
-      durationLabel: '空包溜达 1.5~2.5 小时',
+      durationLabel: '空包溜达 6~10 小时',
       headline: '空着布包也能出门溜达（随机逛近处）',
       regions: [],
       previewCities: [],

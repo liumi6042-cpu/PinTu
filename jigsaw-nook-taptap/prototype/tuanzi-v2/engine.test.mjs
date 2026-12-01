@@ -77,8 +77,8 @@ test('packing food + tool detects hidden chemistry synergy and immediate send-of
   assert.equal(sent.state.trips, 1);
   assert.equal(sent.state.trip.cardId, 'rainy-bookshop');
 
-  // +12 hours brings Tuanzi home with postcard, bond xp, souvenir, and letter
-  const after = simulateTo(sent.state, sent.state.now + 12 * HOUR).state;
+  // +36 hours brings Tuanzi home with postcard, bond xp, souvenir, and letter
+  const after = simulateTo(sent.state, sent.state.now + 36 * HOUR).state;
   assert.equal(after.status, 'home');
   assert.ok(after.postcards.some(c => c.templateId === 'rainy-bookshop'));
   assert.ok(after.bonds.apang.level >= 1);
@@ -276,7 +276,7 @@ test('50 China travel postcards collect cleanly via travel synergies and track 6
   s = packBag(s, { food: 'osmanthus', tool: 'camera', wish: null });
   const sent = sendOffNow(s);
   assert.equal(sent.state.trip.cardId, 'cn-chengdu');
-  const after = simulateTo(sent.state, sent.state.now + 15 * HOUR).state;
+  const after = simulateTo(sent.state, sent.state.now + 48 * HOUR).state;
   const stats2 = getChinaCollectionStats(after);
   assert.equal(stats2.collected, 2);
   assert.ok(stats2.items.find(i => i.id === 'cn-chengdu')?.collected);
@@ -508,7 +508,7 @@ test('6-region China milestones unlock & claim idempotently, bag forecast steers
   const osmFc = getBagRouteForecast(createInitialState(), { food: 'osmanthus', tool: null, wish: null });
   assert.equal(osmFc.mode, 'forecast');
   assert.ok(osmFc.regions.length >= 1 && osmFc.previewCities.length >= 1);
-  assert.match(osmFc.durationLabel, /8~14/);
+  assert.match(osmFc.durationLabel, /30~44/);
   const synFc = getBagRouteForecast(createInitialState(), { food: 'osmanthus', tool: 'camera', wish: null });
   assert.equal(synFc.mode, 'synergy');
   assert.match(synFc.headline, /成都/);
@@ -689,18 +689,18 @@ test('30 new travel items (14 foods, 12 tools, 13 wishes), synergy routing, half
   const afterWish = advanceRealClock(sentWish.state, sentWish.state.trip.returnAt + 5000).state;
   assert.ok(afterWish.postcards.some(c => c.templateId === 'cn-harbin'));
 
-  // 5. Empty-bag stroll departs cleanly for 1.5~2.5h, still sends a surprise postcard halfway, grants lighter bond XP (+12) and no rare souvenir
+  // 5. Empty-bag stroll departs cleanly for 6~10h, still sends a surprise postcard halfway, grants lighter bond XP (+12) and no rare souvenir
   const emptyStart = createInitialState();
   const emptyFc = getBagRouteForecast(emptyStart, { food: null, tool: null, wish: null });
   assert.equal(emptyFc.mode, 'empty');
-  assert.match(emptyFc.durationLabel, /1\.5~2\.5/);
+  assert.match(emptyFc.durationLabel, /6~10/);
   const sentEmpty = sendOffNow(emptyStart);
   assert.equal(sentEmpty.departed, true);
   assert.equal(sentEmpty.isEmptyBag, true);
   assert.equal(sentEmpty.state.trip.isEmptyBag, true);
   assert.equal(sentEmpty.state.trip.souvenirId, null, 'empty-bag stroll does not drop rare shelf souvenir');
   const emptyDurHours = (sentEmpty.state.trip.returnAt - sentEmpty.state.trip.departedAt) / HOUR;
-  assert.ok(emptyDurHours >= 1.49 && emptyDurHours <= 2.51, `empty-bag duration ${emptyDurHours}h in 1.5~2.5h`);
+  assert.ok(emptyDurHours >= 5.99 && emptyDurHours <= 10.01, `empty-bag duration ${emptyDurHours}h in 6~10h`);
   const emptyHalf = advanceRealClock(sentEmpty.state, sentEmpty.state.trip.postcardAt + 2000);
   assert.equal(emptyHalf.postcardArrived, true, 'empty-bag stroll still sends back a surprise postcard at halfway');
   const emptyHome = advanceRealClock(emptyHalf.state, emptyHalf.state.trip.returnAt + 2000);
