@@ -92,6 +92,7 @@ export const TEST_GROUPS = {
     {file: 'tests/mobile-cheers.test.mjs', ts: false},
     {file: 'tests/room-realtime-cheers.test.mjs', ts: false},
     {file: 'tests/multiplayer-lag-optimizations.test.mjs', ts: true},
+    {file: 'tests/mobile-500-clarity.test.mjs', ts: true},
   ],
   h5: [
     {file: 'tests/h5-gateway.test.mjs', ts: false},
