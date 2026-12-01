@@ -413,7 +413,8 @@ export function drawCreatePanelView(this:AppHost,r:Rect,photo:SharedPhoto|null,o
     y+=23;
    }
    this.drawPictureButton({x,y,w,h:44},createLabel,createAction,'berrydark','players',15,19,disabled);y+=54;
-   if(!sheet)this.drawPictureButton({x,y,w,h:38},'随机开一桌（公开 · 免费）',()=>void this.launch({mode:'random',pieces:this.pieces,visibility:'public',direction:this.direction}),'cream','dice',compact?12:13,16,this.busy||!p);
+   if(this.localBenchmarkAvailable){this.drawPictureButton({x,y,w,h:38},compact?'专用：本机 1000 片测试':'专用：本机 1000 片测清晰度/卡顿',()=>void this.launchLocal1000CustomTest(),'gold','piece',compact?12:13,16,this.busy);y+=48;}
+   if(!sheet&&y+38<=r.y+r.h-4)this.drawPictureButton({x,y,w,h:38},'随机开一桌（公开 · 免费）',()=>void this.launch({mode:'random',pieces:this.pieces,visibility:'public',direction:this.direction}),'cream','dice',compact?12:13,16,this.busy||!p);
    return;
   }
   // Creation rules are unchanged: owned public rooms are free, otherwise the first choice or a ticket.
@@ -439,7 +440,8 @@ export function drawCreatePanelView(this:AppHost,r:Rect,photo:SharedPhoto|null,o
   if(tables.length){const label='这张图有 '+tables.length+' 桌公开房正在拼 · 去加入 ›';s.text(label,x,y,12,this.colors.berry,700,w);s.hit({x:x-4,y:y-6,w,h:26},()=>{const best=[...tables].sort((a,b)=>b.placed/Math.max(1,b.actualPieces??b.pieces)-a.placed/Math.max(1,a.actualPieces??a.pieces))[0];if(best)void this.enterRoom(best.id);});y+=26;}
   if(this.usesCreationTickets){const cost=freeOwned?'这张图的公开房免费':freeFirst?'首次开桌免费':'需要 1 张建房券';s.text(cost+' · 私人房或其他图用 1 张建房券',x,y,12,this.colors.ink,600,w);y+=19;const stock='建房券 '+(p?.supply.create??0)+'/3';s.text(stock,x,y,12,this.colors.muted,700);if(this.ticketClaimAvailable){const lx=x+s.measure(stock,12,700)+8,label='· 观看 TapTap 广告';s.text(label,lx,y,12,this.colors.berry,700);s.hit({x:lx-4,y:y-6,w:s.measure(label,12,700)+8,h:26},()=>void this.claimSupply('create'));}y+=23;}
   this.drawPictureButton({x,y,w,h:44},createLabel,createAction,'berrydark','players',16,19,disabled);y+=54;
-  if(!sheet)this.drawPictureButton({x,y,w,h:38},'随机开一桌（公开 · 免费）',()=>void this.launch({mode:'random',pieces:this.pieces,visibility:'public',direction:this.direction}),'cream','dice',compact?12:13,16,this.busy||!p);
+  if(this.localBenchmarkAvailable){this.drawPictureButton({x,y,w,h:38},compact?'专用：本机 1000 片测试':'专用：本机 1000 片测清晰度/卡顿',()=>void this.launchLocal1000Test(photo),'gold','piece',compact?12:13,16,this.busy||!photo);y+=48;}
+  if(!sheet&&y+38<=r.y+r.h-4)this.drawPictureButton({x,y,w,h:38},'随机开一桌（公开 · 免费）',()=>void this.launch({mode:'random',pieces:this.pieces,visibility:'public',direction:this.direction}),'cream','dice',compact?12:13,16,this.busy||!p);
  }
 
 export function drawPictureButtonPanel(this:AppHost,r:Rect,label:string,fn:()=>void,tone='cream',icon='',fontSize=11,iconSize=16,disabled=false,selected=false){

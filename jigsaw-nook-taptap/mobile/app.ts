@@ -4,6 +4,9 @@ import {Stage} from './ui';
 import {comicFor,reducedComicMotion,type Comic,type ComicPageState} from './story-comic';
 import {OfflineMode,OFFLINE_REQUIRED,type OfflineInput} from './offline-mode';
 import {cacheServerLevels,isOfflineFallbackError,preferOfflineLevelRoom} from '../lib/offline-play';
+import {createLocalTestRoomServer,LOCAL_TEST_PIECES} from '../lib/local-test-room';
+import {currentRoomArtwork} from '../lib/room-artwork';
+import {photoGuidance} from '../lib/play-guidance';
 import {PuzzleBoard,DRAG_SLOP,TRAY_LANDSCAPE_BOTTOM} from './puzzle-board';
 import {SocialPanel} from './social-panel';
 import {RoomInviteQueue,InviteSeenStore,pickIncomingInvite,type IncomingInvite,type InviteJob} from './friend-invite';
@@ -66,7 +69,12 @@ export class GameApp{
  private startupPending:Promise<void>|null=null;private startupError='';private startupHooks=false;private startupQuery:Record<string,string>|null=null;
  private soloOutboxesFlushed=false;
  private readonly offline:OfflineMode;
+ private localTestServer:ReturnType<typeof createLocalTestRoomServer>|null=null;
  private get offlineRoom(){return this.offline?.isRoom(this.room?.ticket?.room?.id)??false;}
+ private get localTestRoom(){return !!this.room&&this.localTestServer?.isRoom(this.room.ticket.room.id)===true;}
+ private get localOnlyRoom(){return this.offlineRoom||this.localTestRoom;}
+ private get localBenchmarkAvailable(){return this.adminDiagnosticsAllowed;}
+ private ensureLocalTestServer(){return this.localTestServer??=createLocalTestRoomServer({now:()=>Date.now(),randomId:()=>this.platform.randomId()});}
  private syncOffline(){if(this.ready)void this.offline?.sync(this.client,levels=>{this.levels=levels;this.levelsOwner=this.ownerKey();this.invalidate();},message=>this.note(message));}
  private enterOffline(){this.offline.active=true;this.initTelemetryOnce(this.client.profile);this.route='chapter';this.scroll=0;this.modal=null;this.invalidate();}
  private async launchOffline(input:OfflineInput){await this.attachTicket(this.offline.createRoom(input));}
@@ -187,23 +195,29 @@ export class GameApp{
  private roomDiagnosticSnapshot(){
   const now=Date.now(),lag=this.lag.snapshot(now);
   const room=this.room,snap=room?.snapshot,d=this.realtime?.diagnostics?.() as Record<string,any>|undefined,host=this.platform.onlineBattleDiagnostics?.();
-  const wsConnected=d?.connected===true,localSolo=room?.localPlay===true,offline=this.offlineRoom===true;
+  const wsConnected=d?.connected===true,localSolo=room?.localPlay===true,localTest=this.localTestRoom===true,offline=this.offlineRoom===true;
   const members=snap?.members?.length??0,leases=Object.keys(snap?.leases??{}).length,cursors=this.board?.remoteCursorCount??0,rev=snap?.revision??0;
   const pieces=snap?.puzzle?snap.puzzle.cols*snap.puzzle.rows:(this.board?.performanceDetails?.().pieces??0);
-  const mode=room?(offline?'离线':room.offlineFallback?'断连本地':localSolo?'单人本地':'多人联机'):'大厅/未入房';
+  const mode=room?(localTest?'本机1000片测试':offline?'离线':room.offlineFallback?'断连本地':localSolo?'单人本地':'多人联机'):'大厅/未入房';
   const latestTiming=[...(this.roomTimings?.values()??[])].filter(t=>t.action!=='drop-start'&&t.action!=='drop-queue'&&t.action!=='drop-total').sort((a,b)=>b.at-a.at)[0];
   const rttShort=latestTiming?Math.round(latestTiming.ms)+'ms':'—';
   const hasPreview=d?.preview==='taptap-test',previewOn=d?.previewConnected===true,previewHybrid=previewOn&&d?.previewHybrid===true;
-  const wsTag=room?(offline?'离线':localSolo?'本地':wsConnected?'WS✓':'WS断'):'大厅';
+  const wsTag=room?(localTest?'本机测':offline?'离线':localSolo?'本地':wsConnected?'WS✓':'WS断'):'大厅';
   const previewTag=hasPreview?(previewHybrid?'混合✓':previewOn?'平台✓':'平台退'):'原通道';
   const fpsTag=lag.fps!==null?` · ${lag.fps}fps`:'';
-  const pill=`诊断 · ${wsTag} · ${previewTag}${fpsTag} · ${rttShort} · rev${rev} · ${members}人`;
-  const verticalLines=[wsTag,previewTag,lag.fps!==null?`${lag.fps}fps`:'—fps',rttShort,`r${rev}·${members}人`];
+  const clarity=this.board?.clarityDetails?.()??null;
+  const pill=localTest
+   ?`1000片测${fpsTag||' · 采样中'} · 绘制${lag.avgDrawMs.toFixed(1)}ms${clarity?` · ${clarity.pictureWidth}×${clarity.pictureHeight}(每块${clarity.piecePixelsX}px)`:''}`
+   :`诊断 · ${wsTag} · ${previewTag}${fpsTag} · ${rttShort} · rev${rev} · ${members}人`;
+  const verticalLines=localTest
+   ?['1000测',clarity?`${clarity.piecePixelsX}px`:'加载中',lag.fps!==null?`${lag.fps}fps`:'—fps',`${lag.avgDrawMs.toFixed(0)}ms`,`${pieces}片`]
+   :[wsTag,previewTag,lag.fps!==null?`${lag.fps}fps`:'—fps',rttShort,`r${rev}·${members}人`];
   const fmtTiming=(key:string)=>{const t=this.roomTimings?.get(key);if(!t)return '—';return Number.isFinite(t.serverMs)?`${Math.round(t.ms)}ms(服${Math.round(t.serverMs!)}ms/${t.status})`:`${Math.round(t.ms)}ms(${t.status})`;};
   const img=this.stage.imageDiagnostics?.(),boardPerf=this.board?.performanceDetails?.();
   const imgText=img?`${img.entries}张/${(img.decodedBytes/1048576).toFixed(1)}MB(载入${img.loading})`:'—';
   const perfText=boardPerf?`缓冲${(boardPerf.bufferBytes/1048576).toFixed(1)}MB · 触点${boardPerf.pointers}`:'—';
   const frameLine=`画面：${lag.fps!==null?lag.fps+'fps':'采样中'} · 绘制${lag.avgDrawMs.toFixed(1)}ms(峰${Math.round(lag.peakDrawMs)}ms) · 帧峰${Math.round(lag.peakFrameMs)}ms · 慢帧${lag.slowFrames5s}`;
+  const clarityLine=clarity?`清晰度：原图${clarity.pictureWidth}×${clarity.pictureHeight} · ${clarity.cols}×${clarity.rows}(${clarity.pieces}片) · 每块${clarity.piecePixelsX}×${clarity.piecePixelsY}px · 图集${clarity.atlasWidth}×${clarity.atlasHeight}(片${clarity.atlasPiecePx}px${clarity.crispZoomReady?'/放大高清':''})`:null;
   const actionMode=d?.actionsReady?(d?.actionsDiagnosticOnly?'WS诊断':'WS写'):'HTTP写';
   const wsLine=`通道：${wsConnected?'WS在线':'轮询/重连'}(连${d?.connections??0}/重连${d?.reconnects??0}/推${d?.roomMessages??0}/待${d?.pendingActions??0}/${actionMode})${d?.lastError?' 错:'+String(d.lastError):''}`;
   const previewLine=hasPreview
@@ -213,9 +227,8 @@ export class GameApp{
   const lines=[
    `房间 ${(snap?.id??'—').slice(0,8)} · ${mode}${pieces?' · '+pieces+'片':''} · rev ${rev} · ${members}人 · 租约${leases} · 光标${cursors}`,
    frameLine,
-   wsLine,
-   previewLine,
-   `请求RTT：claim ${fmtTiming('claim')} · drop ${fmtTiming('drop')} · poll ${fmtTiming('poll')}${room?.pendingSoloOps?' · 队列'+room.pendingSoloOps:''}`,
+   ...(clarityLine?[clarityLine]:[]),
+   ...(localTest?[]:[wsLine,previewLine,`请求RTT：claim ${fmtTiming('claim')} · drop ${fmtTiming('drop')} · poll ${fmtTiming('poll')}${room?.pendingSoloOps?' · 队列'+room.pendingSoloOps:''}`]),
    `图片缓存：${imgText} · ${perfText}`,
    `版本：${CLIENT_PACKAGE_VERSION}${this.platform.config.buildVersion?' · '+this.platform.config.buildVersion:''} · ${this.platform.config.id} · ${this.layout} · ${this.performanceMode==='power-saving'?'省电':'流畅'}`,
   ];
@@ -238,7 +251,7 @@ export class GameApp{
    `apiBase=${this.platform.config.apiBase}`,
    ...(this.communityGroupVisible?[`feedback=请粘贴发送至玩家交流 QQ 群 ${PLAYER_QQ_GROUP}`]:[]),
   ];
-  return {pill,verticalLines,lines,copyText:copyLines.join('\n'),wsConnected:wsConnected||localSolo||offline,lag};
+  return {pill,verticalLines,lines,copyText:copyLines.join('\n'),wsConnected:wsConnected||localSolo||offline||localTest,lag};
  }
  private async copyRoomDiagnostics(withGroupHint=false){
   const text=this.roomDiagnosticSnapshot().copyText;
@@ -428,12 +441,12 @@ export class GameApp{
  private get modalBlocksInput(){return this.modal!==null&&this.modal!=='tasks'&&this.modal!=='chat'||this.route==='room'&&this.roomGuideStep>0;}
  private get boardInputBlocked(){return this.modalBlocksInput||!!this.completionFx;}
  private modalContains(x:number,y:number){return this.modalBlocksInput||(this.modal==='tasks'&&inside(this.taskWindowArea,x,y))||(this.modal==='chat'&&inside(this.chatWindowArea,x,y));}
- private get energyEnabled(){return !this.offlineRoom&&!(this.offline?.active&&!this.ready)&&!this.formalWeb&&this.client.config.capabilities?.energy!==false;}
+ private get energyEnabled(){return !this.localOnlyRoom&&!(this.offline?.active&&!this.ready)&&!this.formalWeb&&this.client.config.capabilities?.energy!==false;}
  /** WeChat builds name no outside group or platform (review copy). */
  private get redeemHint(){return this.platform.config?.id==='wechat'?REDEEM_WECHAT_HINT:REDEEM_GROUP_HINT;}
  private decorationText(item:{id:string;description?:string}){return this.platform.config?.id==='wechat'&&item.id==='cat-paw'?CAT_PAW_WECHAT_TEXT:item.description??'';}
  private get shareAvailable(){return this.client.config.capabilities.shareRewards===true;}
- private get cheersEnabled(){return !this.offlineRoom&&this.client.config.capabilities.cheers!==false;}
+ private get cheersEnabled(){return !this.localOnlyRoom&&this.client.config.capabilities.cheers!==false;}
  private rewardText(energy:number,xp:number,coins=0){return [this.energyEnabled&&energy>0?'体力 +'+energy:'',xp>0?'经验 +'+xp:'',coins>0?'金币 +'+coins:''].filter(Boolean).join(' · ')||'暂无可领取奖励';}
  private giftVisible(gift:{energyMax?:number;xp?:number;xpMax?:number;coins?:number;coinsMax?:number}){return this.energyEnabled||(gift.xpMax??gift.xp??0)>0||(gift.coinsMax??gift.coins??0)>0;}
  private setTheme(theme:ThemeId){this.stage.setTheme(theme);this.board?.setTheme(theme);if(this.platform.canvas.style)this.platform.canvas.style.colorScheme=theme==='dark'?'dark':'light';this.platform.storage.set('jigsaw:shared:theme:'+this.platform.config.apiBase,theme);this.invalidate();}
@@ -472,7 +485,7 @@ export class GameApp{
   if(clock!==this.lastAidClock){this.lastAidClock=clock;changed=true;}
   if(this.route==='room'&&this.room&&!this.room.connected)changed=true;
   if(this.lag.pruneAlert(now))changed=true;
-  if(this.route==='room'&&this.room&&!this.offlineRoom&&this.imageReady&&!this.completionFx&&!this.nineGridRoom){
+  if(this.route==='room'&&this.room&&!this.localOnlyRoom&&this.imageReady&&!this.completionFx&&!this.nineGridRoom){
    if(this.lag.recordConnection({now,connected:this.room.connected,active:true,context:this.roomPieceCount()+'片'}))changed=true;
   }
   if(this.chatBubble&&now>this.chatBubble.until){this.chatBubble=null;changed=true;}
@@ -483,7 +496,7 @@ export class GameApp{
   this.maybeWeeklyGift();this.checkStreakToast();
   if(this.welcomePending)this.maybeWelcome();
   if(this.modal==='welcome'&&this.welcome?.slot.tone==='night')changed=true;
-  if(this.route==='room'&&this.adminDiagEnabled&&!this.modal)changed=true;
+  if(this.route==='room'&&(this.adminDiagEnabled||this.localTestRoom)&&!this.modal)changed=true;
   if(changed||this.authorizationTesting||this.platform.config.previewTestRoom&&(this.route==='room'||this.modal==='settings'))this.invalidate();
  }
  private note(message:string,permanent=false){this.message=message;this.messageUntil=permanent?Infinity:Date.now()+3000;this.invalidate();}
@@ -638,7 +651,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
   const origin={id:point.id,x:p.x,y:p.y};this.board.input({type:'down',points:[origin],changed:[origin]});return true;
  }
  private clearRoomPointer(){this.cursor?.point(null);this.board?.input({type:'cancel',points:[],changed:[]});this.pointer=null;this.cursorVisible=false;}
- private showModal(modal:Modal){if(this.orientationEntryPending&&modal!=='orientation')return;if(modal==='completion'&&this.modal!=='completion'){void this.loadRetention(true);if(!this.collection&&!this.offlineRoom&&this.room?.snapshot.levelId)void this.loadCollection();}if(modal!=='weeklyGift')this.weeklyGrant=null;if((this.offlineRoom||this.offline?.active&&!this.ready)&&modal&&!['orientation','completion','levelComic','tools','packPreview'].includes(modal)){this.note(OFFLINE_REQUIRED);return;}const previous=this.modal;if(modal!=='levelComic'){this.releaseComicBack();this.comicClosePress=null;this.comicGesture=null;this.comicPage=null;this.comicDrag=0;this.comicSnap=undefined;this.comicHintUntil=0;this.stopStoryFrame();}if(this.modal==='playerCard'&&modal!=='playerCard'){this.cardCode='';this.cardCache.clear();}this.cancelChatPress();this.stage.input({type:'cancel',points:[],changed:[]});if(modal)this.clearRoomPointer();if(this.modal==='social'&&modal!=='social')this.social.close();if(this.modal==='filters'&&modal!=='filters')this.finishFilters();if(modal==='filters'&&this.modal!=='filters')this.filterView=this.saveListView();if(this.modal==='packPreview'&&modal!=='packPreview')this.previewReadOnly=false;this.modal=modal;if(modal==='levelComic'&&previous!=='levelComic')this.comicBack=this.platform.onBack?.(()=>{if(this.modal!=='levelComic')return false;this.closeModal();return true;});this.cheer?.setActive(modal==='completion'||!!this.completionFx);if(modal!=='completion')this.stopCheers();this.modalScroll=modal==='chat'?Number.MAX_SAFE_INTEGER:0;this.modalExtent=0;if(modal==='social')this.social.open();if(modal==='invite'){void this.social.refresh();void this.loadRecentPlayers();}if(modal==='chat'){this.chatSeen=this.chatCursor;void this.loadChat();}if(modal==='privacyRequests')void this.loadPrivacyRequests();if(modal==='history'){if(previous!=='history'&&previous!=='manage')this.historyTab='drafts';this.historyPreview=null;void this.loadRoomHistory();}if(modal==='manage')void this.client.refresh().catch(error=>this.note(errorText(error)));this.invalidate();if(modal==='invite'||modal==='tasks')void this.loadTasks();if(modal==='completion')this.setCompletionPhase('popup');else if(previous==='completion')this.setCompletionPhase('closed');}
+ private showModal(modal:Modal){if(this.orientationEntryPending&&modal!=='orientation')return;if(modal==='completion'&&this.modal!=='completion'){void this.loadRetention(true);if(!this.collection&&!this.localOnlyRoom&&this.room?.snapshot.levelId)void this.loadCollection();}if(modal!=='weeklyGift')this.weeklyGrant=null;if(this.localTestRoom&&modal&&['chat','invite','members','playerCard'].includes(modal)){this.note('本机 1000 片测试房为单机测试模式，仅用于测试清晰度与流畅度');return;}if((this.offlineRoom||this.offline?.active&&!this.ready)&&modal&&!['orientation','completion','levelComic','tools','packPreview'].includes(modal)){this.note(OFFLINE_REQUIRED);return;}const previous=this.modal;if(modal!=='levelComic'){this.releaseComicBack();this.comicClosePress=null;this.comicGesture=null;this.comicPage=null;this.comicDrag=0;this.comicSnap=undefined;this.comicHintUntil=0;this.stopStoryFrame();}if(this.modal==='playerCard'&&modal!=='playerCard'){this.cardCode='';this.cardCache.clear();}this.cancelChatPress();this.stage.input({type:'cancel',points:[],changed:[]});if(modal)this.clearRoomPointer();if(this.modal==='social'&&modal!=='social')this.social.close();if(this.modal==='filters'&&modal!=='filters')this.finishFilters();if(modal==='filters'&&this.modal!=='filters')this.filterView=this.saveListView();if(this.modal==='packPreview'&&modal!=='packPreview')this.previewReadOnly=false;this.modal=modal;if(modal==='levelComic'&&previous!=='levelComic')this.comicBack=this.platform.onBack?.(()=>{if(this.modal!=='levelComic')return false;this.closeModal();return true;});this.cheer?.setActive(modal==='completion'||!!this.completionFx);if(modal!=='completion')this.stopCheers();this.modalScroll=modal==='chat'?Number.MAX_SAFE_INTEGER:0;this.modalExtent=0;if(modal==='social')this.social.open();if(modal==='invite'){void this.social.refresh();void this.loadRecentPlayers();}if(modal==='chat'){this.chatSeen=this.chatCursor;void this.loadChat();}if(modal==='privacyRequests')void this.loadPrivacyRequests();if(modal==='history'){if(previous!=='history'&&previous!=='manage')this.historyTab='drafts';this.historyPreview=null;void this.loadRoomHistory();}if(modal==='manage')void this.client.refresh().catch(error=>this.note(errorText(error)));this.invalidate();if(modal==='invite'||modal==='tasks')void this.loadTasks();if(modal==='completion')this.setCompletionPhase('popup');else if(previous==='completion')this.setCompletionPhase('closed');}
  private get ownRoomLimit(){return this.formalWeb?3:5;}
  private get ownedRoomCount(){return (this.client.profile?.ownedRooms??[]).filter(room=>!room.completed).length;}
  private async loadRoomHistory(){
@@ -908,6 +921,57 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
   if(!this.nineGridAvailable)return;
   await this.run(async()=>{const ticket=await this.client.createDiagnosticRoom();this.nineTimings.clear();await this.attachTicket(ticket);});
  }
+ private openLocal1000Gallery(){
+  if(!this.localBenchmarkAvailable)return;
+  this.showModal(null);
+  if(this.room)this.leaveRoom();
+  this.navigate('gallery',{source:'all',category:'全部',direction:'all',search:'',unplayedOnly:false,packId:null});
+  const list=this.availableGallery();
+  if(!this.selected&&list.length)this.selected=list[0].id;
+  this.note('已打开全部图库：任选一张图，点「专用：本机 1000 片测试」即可直接开测');
+  this.invalidate();
+ }
+ private async launchLocal1000Test(photo?:SharedPhoto|null){
+  if(!this.localBenchmarkAvailable)return;
+  const picked=photo??(this.selected&&this.selected!==CUSTOM_UPLOAD_ID?(photoMap.get(this.selected)??this.availableGallery().find(item=>item.id===this.selected)):null);
+  if(!picked){this.note('请先选择一张图片');return;}
+  await this.run(async()=>{
+   const catalogPhoto=RESTORABLE_PHOTOS.find(item=>item.id===picked.id);
+   let src=picked.src,thumbSrc=picked.thumbSrc,width=picked.width,height=picked.height;
+   if(catalogPhoto){
+    try{
+     const art=currentRoomArtwork(catalogPhoto,LOCAL_TEST_PIECES,false);
+     src=art.src||src;thumbSrc=art.thumbSrc||thumbSrc;width=art.width??width;height=art.height??height;
+    }catch{}
+   }
+   const guidance=photoGuidance(picked.id);
+   width=width??guidance?.width;height=height??guidance?.height;
+   const server=this.ensureLocalTestServer();
+   const ticket=server.createRoom({
+    photo:{id:picked.id,title:picked.title,src,thumbSrc,category:picked.category,width,height},
+    pieces:LOCAL_TEST_PIECES,
+    playerName:this.client.profile?.name??'我',
+   });
+   await this.attachTicket(ticket);
+   if(this.localTestRoom)this.note('本机 1000 片测试房：不扣体力/建房券，点顶部诊断浮窗可看清晰度与帧率');
+  });
+ }
+ private async launchLocal1000CustomTest(){
+  if(!this.localBenchmarkAvailable)return;
+  const draft=this.customDraft;
+  if(!draft){this.openCustomUploadNotice();return;}
+  await this.run(async()=>{
+   const dataUrl='data:'+draft.contentType+';base64,'+draft.imageBase64;
+   const server=this.ensureLocalTestServer();
+   const ticket=server.createRoom({
+    photo:{id:'local-custom-1000',title:'自定义图',src:dataUrl,thumbSrc:draft.previewDataUrl,category:'自定义',width:draft.width,height:draft.height},
+    pieces:LOCAL_TEST_PIECES,
+    playerName:this.client.profile?.name??'我',
+   });
+   await this.attachTicket(ticket);
+   if(this.localTestRoom)this.note('本机 1000 片自定义图测试房：不扣体力/建房券，点顶部诊断浮窗可看清晰度与帧率');
+  });
+ }
  private async testNineGridPiece(){
   if(!this.nineGridRoom||!this.board?.network)return;const room=this.room!,network=this.board.network,group=room.state.groups.find(group=>!group.locked);
   if(!group){this.note('九格已完成，点击重新摆放即可再测');return;}
@@ -917,29 +981,30 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
    if(this.room===room)await network.drop(group.id,0,0);
   });
  }
- private leaveRoom(){this.pauseActiveUnderlay(true);this.underlaySeq=(this.underlaySeq??0)+1;this.lag.resetRoom(Date.now());this.telemetry?.endAttempt('quit');if(this.room)this.inviteQueue?.cancel(this.room.ticket.room.id);this.storyIntro=null;this.roomVariant=null;this.stopStoryFrame();this.clearCompletionTransition();this.cheer?.close();this.cheer=null;this.stopCheers();this.cursor?.stop();this.cursor=null;this.cursorVisible=false;this.detachRoom?.();this.unsubscribeRoom?.();this.room?.leave();this.realtime?.close();this.realtime=null;this.board?.destroy?.();this.detachRoom=null;this.unsubscribeRoom=null;this.setCompletionPhase('idle');this.room=null;this.board=null;this.aid=null;}
+ private leaveRoom(nextRoomId?:string){if(this.room&&this.localTestServer?.isRoom(this.room.ticket.room.id)&&this.room.ticket.room.id!==nextRoomId)this.localTestServer.clear();this.pauseActiveUnderlay(true);this.underlaySeq=(this.underlaySeq??0)+1;this.lag.resetRoom(Date.now());this.telemetry?.endAttempt('quit');if(this.room)this.inviteQueue?.cancel(this.room.ticket.room.id);this.storyIntro=null;this.roomVariant=null;this.stopStoryFrame();this.clearCompletionTransition();this.cheer?.close();this.cheer=null;this.stopCheers();this.cursor?.stop();this.cursor=null;this.cursorVisible=false;this.detachRoom?.();this.unsubscribeRoom?.();this.room?.leave();this.realtime?.close();this.realtime=null;this.board?.destroy?.();this.detachRoom=null;this.unsubscribeRoom=null;this.setCompletionPhase('idle');this.room=null;this.board=null;this.aid=null;}
  private async attachTicket(ticket:RoomTicket){
   this.clearCompletionTransition();
   if(this.destroyed||this.needsPrivacyChoice||this.client.authRequired)return;
-  const offline=this.offline?.isRoom(ticket.room.id)??false;
+  const localTest=this.localTestServer?.isRoom(ticket.room.id)===true;
+  const offline=(this.offline?.isRoom(ticket.room.id)??false)||localTest;
   this.social.close();
   const source=this.saveListView();if(source.route!=='room'){this.roomReturn=source;this.roomReturnStack=[...this.routeStack];this.roomReturnFrames=[...this.routeFrames];}
-  this.leaveRoom();this.route='room';this.routeStack=[];this.routeFrames=[];this.scroll=0;this.modal=null;this.imageReady=false;this.roomViewPending=false;this.imageError='';this.messages=[];this.chatCursor=0;this.chatSeen=0;this.completedId='';this.pendingLocalCompletionId='';this.chatBubble=null;this.bubbleSeen=-1;this.roomGuideStep=0;this.roomTimings?.clear();this.socialBgTick=0;this.adminDiagExpanded=false;
+  this.leaveRoom(ticket.room.id);this.route='room';this.routeStack=[];this.routeFrames=[];this.scroll=0;this.modal=null;this.imageReady=false;this.roomViewPending=false;this.imageError='';this.messages=[];this.chatCursor=0;this.chatSeen=0;this.completedId='';this.pendingLocalCompletionId='';this.chatBubble=null;this.bubbleSeen=-1;this.roomGuideStep=0;this.roomTimings?.clear();this.socialBgTick=0;this.adminDiagExpanded=false;
   const realtime=offline?null:this.client.roomRealtime?.(ticket,()=>this.room?.snapshot.revision??ticket.room.revision,()=>{
    if(this.room===room)this.note('与 TapTap 的实时连接已断开，改用游戏服务器同步');
   })??null;this.realtime=realtime;
   const isCustom=Boolean(ticket.room.customImage);
-  const room=new RoomClient(ticket,{solo:offline?{enabled:()=>true,energy:()=>null}:{enabled:()=>this.client.config.capabilities.soloLocalPlay===true||ticket.cachedOffline===true,storage:this.platform.storage,energy:()=>{const p=this.client.profile;if(!p)return null;return {enabled:this.client.config.capabilities.energy!==false,energy:p.energy,cap:p.energyCap,cost:p.economy?.contributionCost??1,xp:isCustom?0:p.economy?.contributionXp??0,autoSupply:p.autoSupply===true,supplyEnergy:p.supply?.energy??0,autoGiftCount:p.autoEnergyGiftCount??p.giftCount??0,free:(!isCustom&&p.economy?.firstRoomFree===true&&p.newcomer===true&&p.firstRoomId===ticket.room.id)||this.energyUnlimitedToday};}},fetch:offline?this.offline.server!.fetch:this.client.fetchLike,realtime:realtime??undefined,traceTimings:()=>true,profile:offline?undefined:data=>{if(this.room===room)this.client.acceptRoomResponse(ticket,data);},refreshProfile:offline?undefined:async()=>{if(this.room===room)await this.client.refresh();},randomId:()=>this.platform.randomId(),hidden:()=>this.hidden,now:()=>Date.now(),performanceNow:()=>Date.now(),emit:(name,detail)=>{
+  const room=new RoomClient(ticket,{solo:offline?{enabled:()=>true,energy:()=>null}:{enabled:()=>this.client.config.capabilities.soloLocalPlay===true||ticket.cachedOffline===true,storage:this.platform.storage,energy:()=>{const p=this.client.profile;if(!p)return null;return {enabled:this.client.config.capabilities.energy!==false,energy:p.energy,cap:p.energyCap,cost:p.economy?.contributionCost??1,xp:isCustom?0:p.economy?.contributionXp??0,autoSupply:p.autoSupply===true,supplyEnergy:p.supply?.energy??0,autoGiftCount:p.autoEnergyGiftCount??p.giftCount??0,free:(!isCustom&&p.economy?.firstRoomFree===true&&p.newcomer===true&&p.firstRoomId===ticket.room.id)||this.energyUnlimitedToday};}},fetch:localTest?this.localTestServer!.fetch:offline?this.offline.server!.fetch:this.client.fetchLike,realtime:realtime??undefined,traceTimings:()=>true,profile:offline?undefined:data=>{if(this.room===room)this.client.acceptRoomResponse(ticket,data);},refreshProfile:offline?undefined:async()=>{if(this.room===room)await this.client.refresh();},randomId:()=>this.platform.randomId(),hidden:()=>this.hidden,now:()=>Date.now(),performanceNow:()=>Date.now(),emit:(name,detail)=>{
    if(name==='room:local-play-error'&&this.room===room)this.platform.loginLog?.add('本地拼图出错，改为联网拼 · '+String((detail as {message?:string})?.message??'').slice(0,80));
    if(name==='room:rejoin-required'&&this.room===room&&!offline){this.note('正在重新连接房间，拼好的进度会保留');let tries=0;const rejoin=()=>{if(this.room!==room)return;if(this.busy&&++tries<20){setTimeout(rejoin,500);return;}void this.enterRoom(ticket.room.id);};rejoin();}
-   if(name==='puzzle:successful-drop'&&this.room===room){this.board?.confirmMobileContribution(detail as MobileContributionReceipt);if(!this.nineGridRoom)this.telemetry?.milestone('new_user','完成首次拼合');}
+   if(name==='puzzle:successful-drop'&&this.room===room){this.board?.confirmMobileContribution(detail as MobileContributionReceipt);if(!this.nineGridRoom&&!localTest)this.telemetry?.milestone('new_user','完成首次拼合');}
    if(name==='mobile:auto-supply'&&this.room===room)this.announceAutoSupply(detail as AutoSupplyUsed);
    if(name==='mobile:profile')this.invalidate();
    if(name==='room:request-timing'&&this.room===room){const timing=detail as RoomRequestTiming,now=Date.now();if(timing.action==='drop-start'){for(const key of ['drop','drop-queue','drop-total'])this.nineTimings?.delete(key);}this.nineTimings?.set(timing.action,timing);const synthetic=timing.action==='drop-start'||timing.action==='drop-queue'||timing.action==='drop-total';if(!synthetic)(this.roomTimings??=new Map()).set(timing.action,{...timing,at:now});const triggered=synthetic?false:this.lag.recordNetwork({now,action:timing.action,ms:timing.ms,status:timing.status,serverMs:timing.serverMs,active:this.route==='room'&&this.imageReady&&!this.hidden&&!this.completionFx&&!this.nineGridRoom&&!offline,context:this.roomPieceCount(room)+'片'});if(triggered||(this.adminDiagEnabled&&!this.modal)||this.nineGridRoom)this.invalidate();}
    if(name==='mobile:gameplay-error')this.note((detail as {message?:string})?.message||'操作暂未完成');
    if(name==='mobile:energy-empty'){if(this.energyEnabled){this.note('体力不足，请使用礼包或补给');this.navigate('supplies');}else this.note('当前游戏规则需要重新连接，请返回大厅后再进入房间');}
   }});this.room=room;this.setCompletionPhase('idle');this.completionLive=!room.snapshot.completedAt;
-  if(!this.nineGridRoom&&!room.snapshot.completedAt){
+  if(!this.nineGridRoom&&!localTest&&!room.snapshot.completedAt){
    const levelId=room.snapshot.levelId??undefined,mode=this.roomTelemetryMode(room,offline),pieces=room.snapshot.requestedPieces??(room.snapshot.puzzle.cols*room.snapshot.puzzle.rows);
    this.telemetry?.startAttempt({levelId:levelId??room.snapshot.puzzle.imageId,levelNo:this.storyLevelNumber(levelId),mode,pieces,randomId:()=>this.platform.randomId()});
    this.telemetry?.milestone('new_user','开始首局拼图');
@@ -964,6 +1029,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
   if(completedAt&&this.completedId!==room.snapshot.id){
    this.completedId=room.snapshot.id;
    if(this.nineGridRoom)this.note('九格已拼好，可以重新摆放继续测试');
+   else if(this.localTestRoom)this.note('1000 片测试房已拼完（纯本机测试，不计入奖励与记录）');
    else{
     this.telemetry?.endAttempt('win');this.telemetry?.milestone('new_user','完成首局拼图');this.telemetry?.milestone('global','完成任意拼图');
     const clearedLevelId=this.room.snapshot.levelId??this.room.snapshot.mobileResult?.levelClear?.levelId;
@@ -1299,7 +1365,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
  private async acceptInvitation(){const code=this.pendingInvitation.trim();if(!code)return;await this.run(async()=>{await this.client.post('/api/mobile/invitations/accept',{code,requestId:this.attempt('accept:'+code)});this.pendingViews?.invalidate();this.attempts.delete('accept:'+code);this.pendingInvitation='';await this.loadTasks();this.note('已关联邀请，一起完成拼图吧');});}
  /** `equip` with a null id takes the pointer decoration off (the server stores no decoration). */
  private async collectionAction(kind:'buy'|'craft'|'equip',id:string|null){await this.run(async()=>{const key=kind+':'+(id??'none');const data=await this.client.post<MobileCollectionView>('/api/mobile/collection/'+kind,{[kind==='buy'?'packId':'decorationId']:id,requestId:this.attempt(key)});this.applyCollection(data);this.attempts.delete(key);this.modal=null;await this.client.refresh();if(kind==='buy'||kind==='craft')this.telemetry?.milestone('global','解锁图包或合成装饰');if(kind==='buy')void this.loadGallery();this.note(kind==='buy'?'图包已永久解锁':kind==='craft'?'装饰已合成':id===null?'装饰已取下':'装饰已装备');});}
- private async loadChat(){if(this.offlineRoom)return;
+ private async loadChat(){if(this.localOnlyRoom)return;
   if(!this.room||this.chatLoading)return;this.chatLoading=true;
   try{const room=this.room,data=await this.client.json<any>('/api/rooms/'+room.ticket.room.id+'/chat?after='+this.chatCursor,'GET',undefined,{Authorization:'Bearer '+room.ticket.token});if(room!==this.room||this.destroyed)return;
    let changed=false;const incoming:PublicMessage[]=data.messages??[];
@@ -1422,10 +1488,10 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
  /** 「开一桌邀请TA」: the friend is invited automatically once the player's next table is open. */
  private tableInvite:{code:string;name:string;until:number}|null=null;
  private socialRoom(){
-  const room=this.room;if(!room||this.offlineRoom)return null;return {id:room.ticket.room.id,title:room.snapshot.title||'一起拼图',pieces:room.state.cols*room.state.rows,visibility:room.snapshot.visibility,inviteCode:(this.client.ticket as RoomTicket&{inviteCode?:string})?.inviteCode||(room.snapshot as unknown as {inviteCode?:string}).inviteCode,authorization:'Bearer '+room.ticket.token,members:room.snapshot.members.map(member=>({...member,code:(member as unknown as {code?:string}).code,level:(member as unknown as {level?:number}).level}))};
+  const room=this.room;if(!room||this.localOnlyRoom)return null;return {id:room.ticket.room.id,title:room.snapshot.title||'一起拼图',pieces:room.state.cols*room.state.rows,visibility:room.snapshot.visibility,inviteCode:(this.client.ticket as RoomTicket&{inviteCode?:string})?.inviteCode||(room.snapshot as unknown as {inviteCode?:string}).inviteCode,authorization:'Bearer '+room.ticket.token,members:room.snapshot.members.map(member=>({...member,code:(member as unknown as {code?:string}).code,level:(member as unknown as {level?:number}).level}))};
  }
  private get roomInvitesEnabled(){const social=this.client.config?.capabilities?.social;return social?.friends!==false&&(social?.roomInvites===true||social?.privateMessages===true);}
- private get inviteFriendsAvailable(){return this.roomInvitesEnabled&&!this.offlineRoom&&!(this.offline?.active&&!this.ready)&&(!this.room||this.room.snapshot.visibility!=='solo');}
+ private get inviteFriendsAvailable(){return this.roomInvitesEnabled&&!this.localOnlyRoom&&!(this.offline?.active&&!this.ready)&&(!this.room||this.room.snapshot.visibility!=='solo');}
  private async sendRoomInvite(job:InviteJob){
   const room=this.socialRoom();if(!room||room.id!==job.roomId)throw Object.assign(Error('已离开房间'),{code:'ROOM_LEFT'});
   await this.client.json('/api/mobile/social/messages','POST',{peer:job.code,kind:'room-invite',roomId:room.id,...(room.inviteCode?{inviteCode:room.inviteCode}:{}),requestId:job.requestId},{Authorization:room.authorization,'Content-Type':'application/json'});
@@ -1440,8 +1506,8 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
   const pending=this.tableInvite;if(!pending)return;this.tableInvite=null;if(input.mode==='level'||Date.now()>pending.until)return;
   const room=this.socialRoom();if(!room||room.visibility==='solo')return;this.inviteNames.set(room.id+':'+pending.code,pending.name);this.inviteQueue.enqueue(room.id,pending.code);
  }
- private socialSnapshot(state:SocialSnapshot){if(this.inviteBanner)return;const before=this.incomingInvite?.message.id;this.incomingInvite=pickIncomingInvite(state,this.inviteSeen.seen,this.room&&!this.offlineRoom?this.room.ticket.room.id:null);if(this.incomingInvite?.message.id!==before)this.invalidate();}
- private get inviteBannerAllowed(){return this.ready&&!this.offlineRoom&&!this.needsPrivacyChoice&&!this.loginLogOpen&&this.modal!=='levelComic'&&this.modal!=='orientation'&&this.modal!=='welcome';}
+ private socialSnapshot(state:SocialSnapshot){if(this.inviteBanner)return;const before=this.incomingInvite?.message.id;this.incomingInvite=pickIncomingInvite(state,this.inviteSeen.seen,this.room&&!this.localOnlyRoom?this.room.ticket.room.id:null);if(this.incomingInvite?.message.id!==before)this.invalidate();}
+ private get inviteBannerAllowed(){return this.ready&&!this.localOnlyRoom&&!this.needsPrivacyChoice&&!this.loginLogOpen&&this.modal!=='levelComic'&&this.modal!=='orientation'&&this.modal!=='welcome';}
  private async joinInvite(invite:IncomingInvite){
   this.inviteBanner=null;this.invalidate();const message=invite.message;if(!message.roomId)return;
   void this.client.post('/api/mobile/social/messages/read',{peer:invite.peer.code,through:message.id,requestId:this.platform.randomId()}).then(()=>this.social.refresh()).catch(()=>{});
@@ -1452,7 +1518,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
  private openSocialInbox(){this.showModal('social');this.social.open(this.social.unread?'messages':this.social.requestCount?'requests':'friends');}
  /** Friend messages and requests, on the room's member avatars (the room hides the tab bar that normally shows them). */
  private drawRoomFriendBadge(){
-  const count=this.social.unread+this.social.requestCount,a=this.roomMembersArea;if(!count||this.offlineRoom||a.w<=0)return;
+  const count=this.social.unread+this.social.requestCount,a=this.roomMembersArea;if(!count||this.localOnlyRoom||a.w<=0)return;
   const s=this.stage,label=count>99?'99+':String(count),w=Math.max(18,s.measure(label,10,700)+9),x=a.x-w/2+2,y=a.y-4;
   s.frame({x,y,w,h:18},'segment-berry-selected');s.text(label,x+(w-s.measure(label,10,700))/2,y+3,10,this.colors.onAccent,700);s.hit({x:x-8,y:y-6,w:w+16,h:30},()=>this.openSocialInbox());
  }
@@ -1605,7 +1671,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
  private galleryPack(id:string){return this.collection?.packs.find(pack=>pack.imageIds.includes(id))??collectionCatalog.packs.find(pack=>pack.imageIds.includes(id))??null;}
  private photoTag(id:string,owned:Set<string>){if(this.freeGalleryIds?.has(id))return {label:'免费',tone:'free'};if(owned.has(id))return {label:'已拥有',tone:'owned'};const pack=this.galleryPack(id);if(pack&&(pack as CollectionPack).unlock==='ad'){const full=this.collection?.packs.find(item=>item.id===pack.id),img=full?.images.find(item=>item.id===id),req=img?.adRequired??full?.adRequired??2,prog=img?.adProgress??0;return {label:prog>0?'看广告解锁 '+prog+'/'+req:'看'+req+'次广告解锁',tone:'locked',ad:true,price:0};}if(pack)return {label:'图包「'+pack.title+'」',tone:'locked',price:pack.price};return {label:this.client.profile?.firstSelectionAvailable?'首次免费':'建房券',tone:'free'};}
  private drawPhotoCard(photo:SharedPhoto,r:Rect,imageHeight:number,owned:Set<string>,completed?:Set<string>){return drawPhotoCardPanel.call(this.host,photo,r,imageHeight,owned,completed);}
- private createPanelHeight(sheet:boolean){const custom=this.selected===CUSTOM_UPLOAD_ID&&!!this.customDraft,rooms=!custom&&this.selected?this.rooms.filter(room=>room.imageId===this.selected).length:0;return 14+64+12+(sheet?32:58)+8+(sheet?32:58)+8+(custom?20:rooms?26:0)+(this.usesCreationTickets?42:0)+46+14;}
+ private createPanelHeight(sheet:boolean){const custom=this.selected===CUSTOM_UPLOAD_ID&&!!this.customDraft,rooms=!custom&&this.selected?this.rooms.filter(room=>room.imageId===this.selected).length:0;return 14+64+12+(sheet?32:58)+8+(sheet?32:58)+8+(custom?20:rooms?26:0)+(this.usesCreationTickets?42:0)+46+(this.localBenchmarkAvailable?48:0)+14;}
  private drawCreatePanel(r:Rect,photo:SharedPhoto|null,owned:Set<string>,sheet:boolean){return drawCreatePanelView.call(this.host,r,photo,owned,sheet);}
  private drawPictureButton(r:Rect,label:string,fn:()=>void,tone='cream',icon='',fontSize=11,iconSize=16,disabled=false,selected=false){return drawPictureButtonPanel.call(this.host,r,label,fn,tone,icon,fontSize,iconSize,disabled,selected);}
  private drawTasks(inWindow=false){return drawTasksPanel.call(this.host,inWindow);}
@@ -1690,6 +1756,11 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
  private roomTool(kind:string){
   if(this.completionFx&&['edge','fit','locate','hint','underlay','organize'].includes(kind))return;
   const board=this.board;if(!board)return;
+  if(this.localTestRoom){
+   if(kind==='underlay'){board.underlay=!board.underlay;this.note(board.underlay?'测试房底图已开启（免费）':'测试房底图已关闭');this.toolsOpen=false;this.invalidate();return;}
+   if(kind==='hint'){board.hint();board.locateHints(this.roomLocateInsets());this.note('测试房提示已标出（免费）');this.toolsOpen=false;this.invalidate();return;}
+   if(kind==='chat'){this.note('本机 1000 片测试房为单机模式，不支持聊天');this.toolsOpen=false;this.invalidate();return;}
+  }
   if(this.offlineRoom&&['hint','underlay','chat'].includes(kind)){this.note(OFFLINE_REQUIRED);return;}
   if(kind==='edge')board.edgeOnly=!board.edgeOnly;else if(kind==='hint'||kind==='underlay'){const grant=this.activeAid(kind);if(kind==='hint'&&grant?.lasting)this.useLastingAid(kind);else if(kind==='underlay'&&(grant?.pausable||this.pausedUnderlay()))this.toggleUnderlay(grant?'pause':'resume');else if(!this.assistanceUnavailable(kind))void this.activateAssistance(kind);}else if(kind==='fit')this.fitRoom();else if(kind==='locate')this.locateLoose();
   else if(kind==='orientation')void this.toggleOrientation();else if(kind==='organize'&&this.soloRoom){
@@ -1714,9 +1785,11 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
   this.note(count?'已标出 '+count+' 块未拼的拼块'+(board.edgeOnly?'（边缘筛选中）':''):board.edgeOnly?'边缘拼块都已归位，关闭边缘筛选可找其余拼块':'所有拼块都已归位');
  }
  private roomLocateInsets(){const layout=this.layout;return layout==='desktop'?{bottom:56,left:this.desktopToolsOpen?104:72}:layout==='phoneLandscape'?{top:this.roomHeaderTop()+56-this.roomArea.y,bottom:8}:{bottom:72};}
- private toolActive(kind:string){return kind==='organize'?Date.now()<=this.organizeArmedUntil:kind==='edge'?!!this.board?.edgeOnly:kind==='locate'?!!this.board?.locating:kind==='hint'||kind==='underlay'?!!this.activeAid(kind):false;}
+ private toolActive(kind:string){return kind==='organize'?Date.now()<=this.organizeArmedUntil:kind==='edge'?!!this.board?.edgeOnly:kind==='locate'?!!this.board?.locating:kind==='hint'?(this.localTestRoom?!!this.board?.hintsShowing:!!this.activeAid(kind)):kind==='underlay'?(this.localTestRoom?!!this.board?.underlay:!!this.activeAid(kind)):false;}
  private drawAidBadge(kind:string,right:number,y:number){
-  if(kind!=='hint'&&kind!=='underlay')return;const s=this.stage,c=s.ctx,active=this.activeAid(kind),paused=kind==='underlay'&&!active?this.pausedUnderlay():undefined,free=this.aid?.freeRemaining?.[kind]??0,pending=!this.aid||this.busy;
+  if(kind!=='hint'&&kind!=='underlay')return;const s=this.stage,c=s.ctx;
+  if(this.localTestRoom){const active=this.toolActive(kind),badge=active?'已开启':'测试免费',bw=s.measure(badge,10,600)+8,bx=right-bw;c.fillStyle=s.color(active?'#fae7b8':'#f2efd8');c.fillRect(bx,y,bw,16);s.text(badge,bx+4,y+2,10,active?'#83542f':'#7a7244',600,bw-6);return;}
+  const active=this.activeAid(kind),paused=kind==='underlay'&&!active?this.pausedUnderlay():undefined,free=this.aid?.freeRemaining?.[kind]??0,pending=!this.aid||this.busy;
   const badge=active||paused?this.aidBadge(kind):pending?'读取中':this.aid?.newcomerProtected?'新手免费':free>0?'免费'+free+'次':'看广告',ad=!active&&!paused&&!pending&&!this.aid?.newcomerProtected&&free===0,bw=s.measure(badge,10,600)+8,bx=right-bw;
   c.fillStyle=s.color(ad?'#ba667e':active?'#fae7b8':paused?'#e6f0e1':pending?'#eee7db':'#f2efd8');c.fillRect(bx,y,bw,16);s.text(badge,bx+4,y+2,10,ad?'#fffaf0':active?'#83542f':paused?'#3c6b42':'#7a7244',600,bw-6);
  }
@@ -1776,11 +1849,11 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
   if(this.roomPanelCollapsed===collapsed)return;this.roomPanelCollapsed=collapsed;this.platform.storage.set('jigsaw:room-panel-collapsed:v1',collapsed?'1':'0');this.roomViewPending=true;this.invalidate();
  }
  private focusRoomMembers(){
-  if(this.offlineRoom){this.note(OFFLINE_REQUIRED);return;}
+  if(this.localOnlyRoom){this.note(this.localTestRoom?'本机 1000 片测试房为单机模式':OFFLINE_REQUIRED);return;}
   this.setRoomPanelCollapsed(false);this.roomMembersHighlight=Date.now()+1600;this.invalidate();setTimeout(()=>{if(!this.destroyed)this.invalidate();},1650);
  }
  private async openPlayerCard(member:{code?:string|null;name?:string}){
-  if(this.offlineRoom){this.note(OFFLINE_REQUIRED);return;}
+  if(this.localOnlyRoom){this.note(this.localTestRoom?'本机 1000 片测试房为单机模式':OFFLINE_REQUIRED);return;}
   if(!member.code){this.note('这位玩家的名片暂不可用');return;}
   if(this.modal!=='playerCard')this.cardReturn=this.modal;
   const code=member.code,owner=this.client.profile?.code,room=this.room?.snapshot.id;
@@ -1997,6 +2070,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
      cy=this.paragraph('切档保留累计统计，只影响本机。显示原通道时档位未生效；先确认平台同步已接通，再比较频率。成功只代表平台接受发送，需对照其他两机接收数。',left,cy,width,11)+18;
     }
     if(this.nineGridAvailable){this.button(left,cy,width,'专用：九格拼合测试',()=>void this.startNineGrid(),'berry',42);cy+=54;}
+    if(this.localBenchmarkAvailable){this.button(left,cy,width,'专用：1000片清晰度/卡顿测试（去图库挑图）',()=>this.openLocal1000Gallery(),'cream',42);cy+=52;cy=this.paragraph('仅测试账号可见 · 纯本机运行，不扣体力与建房券，可在图库任选一张图测试 1000 片清晰度与帧率。',left,cy,width,11)+16;}
     if(this.platform.config.id==='taptap'&&p?.taptap?.diagnostics===true){s.text('分享诊断（仅管理员）',left,cy,14,this.colors.ink,700);cy+=26;cy=this.paragraph(this.platform.shareDiagnostics?.()??'尚未尝试分享',left,cy,width,12)+18;}
     if(this.diagnosticsAvailable){
     this.button(left,cy,width,this.performanceInfoVisible?'隐藏性能信息':'显示性能信息',()=>{this.performanceInfoVisible=!this.performanceInfoVisible;this.invalidate();});cy+=48;
