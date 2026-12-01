@@ -1,7 +1,7 @@
 // 「团子去旅行 2.0」手作绘本可玩交互原型主控制器
 import {
-  AD_PLACEMENTS, CHINA_POSTCARD_IDS, CHINA_REGIONS, DAY, DECOR_ITEMS, DECOR_SLOTS, DECOR_SLOT_MAP, GACHA_CONFIG, HOUR,
-  ITEMS, NPCS, PET_WHISPERS, POSTCARD_POOL, ROOM_SCENES, ROOM_SCENE_MAP, SOUVENIRS, WALL_FRAME_SLOT_IDS,
+  AD_PLACEMENTS, CHINA_POSTCARD_IDS, CHINA_REGIONS, DAY, DECOR_ITEMS, DECOR_SLOTS, DECOR_SLOT_MAP, FOOD_ITEM_IDS, GACHA_CONFIG, HOUR,
+  ITEMS, NPCS, PET_WHISPERS, POSTCARD_POOL, ROOM_SCENES, ROOM_SCENE_MAP, SOUVENIRS, TOOL_ITEM_IDS, WALL_FRAME_SLOT_IDS, WISH_ITEM_IDS,
 } from './catalog.js';
 import {
   advanceRealClock, applyMainGameInboxItems, buyItem, claimAdChinaWish, claimAdGachaTicket, claimAdPuzzleDouble, claimAdPuzzleHint,
@@ -345,6 +345,8 @@ let decorNightPreview = false;
 let gachaSpinning = false;
 let lastGachaResults = null;
 let bagSubTab = 'bag'; // 'bag' | 'pantry' | 'treat'
+let bagItemCat = 'food'; // 'food' | 'tool' | 'wish'
+let shopSubTab = 'food'; // 'food' | 'tool' | 'wish'
 let mailSubTab = 'postcards'; // 'postcards' | 'letters'
 let scrapSubTab = 'china'; // 'china' | 'overview' | 'souvenirs' | 'memories'
 let chinaRegionFilter = 'all'; // 'all' | 'jiangnan' | 'southwest' | 'north' | 'coast'
@@ -2017,8 +2019,12 @@ function renderNook() {
     } else if (resolvedPose === 'returning') {
       $('rug-whisper').textContent = '门口铃铛叮咚一响，团子背着贝壳挂饰小跑回家啦！';
     } else if (state.status === 'away') {
-      const foodName = ITEMS[state.trip?.food]?.name || '行囊';
-      $('rug-whisper').textContent = `团子背着「${foodName}」出门旅行了，坐垫上留了一张爪印纸条。`;
+      if (state.trip?.isEmptyBag) {
+        $('rug-whisper').textContent = '团子空着小布包出门去附近溜达啦，坐垫上留了一张爪印纸条。';
+      } else {
+        const foodName = ITEMS[state.trip?.food]?.name || '行囊';
+        $('rug-whisper').textContent = `团子背着「${foodName}」出门旅行了，坐垫上留了一张爪印纸条。`;
+      }
     } else if (resolvedPose === 'floor-peek') {
       $('rug-whisper').textContent = catRoamSpot === 'window'
         ? '团子扒在阳光窗边踮起小脚，正好奇地望着窗外风景呢！'
@@ -2564,6 +2570,7 @@ function renderBagScreen() {
 
   const pocketsEl = $('bag-pockets');
   const trayEl = $('bag-tray');
+  const catTabsEl = $('bag-cat-tabs');
   const whisperEl = $('bag-whisper');
   const sendBtn = $('btn-send-off');
 
@@ -2571,15 +2578,16 @@ function renderBagScreen() {
 
   if (bagSubTab === 'bag') {
     const slots = [
-      { key: 'food', label: '口粮', empty: '必放吃的' },
+      { key: 'food', label: '口粮', empty: '选份吃的' },
       { key: 'tool', label: '器物', empty: '可放器物' },
       { key: 'wish', label: '心愿', empty: '可放信物' },
     ];
     pocketsEl.innerHTML = slots.map(sl => {
       const itemId = state.pack[sl.key];
       const item = itemId ? ITEMS[itemId] : null;
+      const isActiveCat = bagItemCat === sl.key;
       return `
-        <button class="craft-btn pocket-slot" data-unslot="${sl.key}">
+        <button class="craft-btn pocket-slot ${isActiveCat ? 'cat-focus' : ''}" data-unslot="${sl.key}">
           <div class="pocket-circle">
             ${item ? `<img src="${item.icon}" alt="${item.name}" />` : `<span>${sl.empty}</span>`}
           </div>
@@ -2590,9 +2598,17 @@ function renderBagScreen() {
 
     pocketsEl.querySelectorAll('[data-unslot]').forEach(btn => {
       btn.addEventListener('click', () => {
-        if (state.status === 'away') return showToast('团子正在外面旅行，回来再重新装包吧');
         const slot = btn.dataset.unslot;
-        if (!state.pack[slot]) return;
+        if (state.status === 'away') return showToast('团子正在外面旅行，回来再重新装包吧');
+        if (!state.pack[slot]) {
+          if (bagItemCat !== slot) {
+            bagItemCat = slot;
+            sound.paperTurn();
+            renderBagScreen();
+          }
+          return;
+        }
+        bagItemCat = slot;
         sound.paperTurn();
         commit(packBag(state, { ...state.pack, [slot]: null }));
       });
@@ -2604,7 +2620,7 @@ function renderBagScreen() {
         ? view.synergy.whisper
         : state.pack.food
           ? '已装好口粮，可再添一件器物或心愿信物试试化学反应'
-          : '先放一份口粮进布包，再配器物会触发意外旅途故事';
+          : '空着包也能出门溜达，放上口粮与器物更能触发隐藏目的地';
 
     const whisperWrap = whisperEl?.parentElement;
     const fcEl = $('bag-forecast-card');
@@ -2630,15 +2646,57 @@ function renderBagScreen() {
       }
     }
 
-    const order = ['fish', 'onigiri', 'bento', 'osmanthus', 'camera', 'umbrella', 'token-apang', 'wish-grandma'];
+    const catPools = {
+      food: FOOD_ITEM_IDS,
+      tool: TOOL_ITEM_IDS,
+      wish: WISH_ITEM_IDS,
+    };
+    const ownedCountOf = (ids) => ids.filter(id => (state.inventory[id] || 0) > 0 || state.pack[ITEMS[id].slot] === id).length;
+
+    if (catTabsEl) {
+      catTabsEl.style.display = 'flex';
+      catTabsEl.innerHTML = [
+        { id: 'food', label: `吃的 ${ownedCountOf(FOOD_ITEM_IDS)}/${FOOD_ITEM_IDS.length}` },
+        { id: 'tool', label: `器物 ${ownedCountOf(TOOL_ITEM_IDS)}/${TOOL_ITEM_IDS.length}` },
+        { id: 'wish', label: `心愿 ${ownedCountOf(WISH_ITEM_IDS)}/${WISH_ITEM_IDS.length}` },
+      ].map(tab => `
+        <button class="craft-btn bcat-pill ${bagItemCat === tab.id ? 'active' : ''}" data-bag-cat="${tab.id}">${tab.label}</button>
+      `).join('') + `<button class="craft-btn bcat-shop" id="btn-bag-to-shop">+ 杂货铺</button>`;
+
+      catTabsEl.querySelectorAll('[data-bag-cat]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          bagItemCat = btn.dataset.bagCat;
+          sound.paperTurn();
+          renderBagScreen();
+        });
+      });
+      $('btn-bag-to-shop')?.addEventListener('click', () => {
+        shopSubTab = bagItemCat;
+        setScreen('shop');
+      });
+    }
+
+    const rawIds = catPools[bagItemCat] || FOOD_ITEM_IDS;
+    const order = [...rawIds].sort((a, b) => {
+      const ia = ITEMS[a];
+      const ib = ITEMS[b];
+      const sa = state.pack[ia.slot] === a ? 3 : (state.inventory[a] || 0) > 0 ? 2 : (ia.price > 0 ? 1 : 0);
+      const sb = state.pack[ib.slot] === b ? 3 : (state.inventory[b] || 0) > 0 ? 2 : (ib.price > 0 ? 1 : 0);
+      return sb - sa;
+    });
+    trayEl.classList.add('has-cat-bar');
     trayEl.innerHTML = order.map(id => {
       const item = ITEMS[id];
       const inBag = state.pack[item.slot] === id;
       const count = state.inventory[id] || 0;
       const owned = item.permanent ? count > 0 : count > 0 || inBag;
-      const cntLabel = inBag ? '在包里' : item.permanent ? (count > 0 ? '永久' : '未得') : `余 ${count}`;
+      const cntLabel = inBag
+        ? '在包里'
+        : item.permanent
+          ? (count > 0 ? '永久' : item.price > 0 ? `${item.price}金` : '剧情')
+          : (count > 0 ? `余 ${count}` : `${item.price}金`);
       return `
-        <button class="craft-btn tray-cell ${inBag ? 'in-bag' : ''} ${!owned ? 'depleted' : ''}" data-pick-item="${id}">
+        <button class="craft-btn tray-cell ${inBag ? 'in-bag' : ''} ${!owned ? 'depleted' : ''}" data-pick-item="${id}" title="${item.name} · ${item.shortDesc}">
           <img src="${item.icon}" alt="${item.name}" />
           <div class="t-name">${item.name}</div>
           <div class="t-cnt">${cntLabel}</div>
@@ -2653,15 +2711,32 @@ function renderBagScreen() {
         const item = ITEMS[id];
         const inBag = state.pack[item.slot] === id;
         const count = state.inventory[id] || 0;
-        if (!inBag && count <= 0) return showToast('柜子里没有这件啦，去杂货铺看看吧');
+        if (!inBag && count <= 0) {
+          if (item.price > 0) {
+            shopSubTab = item.slot;
+            setScreen('shop');
+            showToast(`「${item.name}」在拾光杂货铺有售，快去换一件吧`);
+          } else {
+            showToast(`「${item.name}」是旅途羁绊信物，多和伙伴通信就能收到`);
+          }
+          return;
+        }
         sound.waxSnap();
         commit(packBag(state, { ...state.pack, [item.slot]: inBag ? null : id }));
       });
     });
 
-    sendBtn.style.opacity = state.status === 'away' || !state.pack.food ? '0.5' : '1';
-    sendBtn.querySelector('span').textContent = state.status === 'away' ? '团子正在旅途中' : '装好，送它出门';
+    sendBtn.style.opacity = state.status === 'away' ? '0.5' : '1';
+    sendBtn.querySelector('span').textContent = state.status === 'away'
+      ? '团子正在旅途中'
+      : state.pack.food
+        ? '装好，送它出门'
+        : (state.pack.tool || state.pack.wish)
+          ? '轻装出门溜达'
+          : '空包出门溜达';
   } else if (bagSubTab === 'pantry') {
+    if (catTabsEl) catTabsEl.style.display = 'none';
+    trayEl.classList.remove('has-cat-bar');
     if (whisperEl?.parentElement) whisperEl.parentElement.style.display = 'flex';
     if ($('bag-forecast-card')) $('bag-forecast-card').style.display = 'none';
     pocketsEl.innerHTML = state.pantry.map((fid, idx) => {
@@ -2686,7 +2761,7 @@ function renderBagScreen() {
     });
 
     whisperEl.textContent = '玄关备品篮：你离开多日时，团子会自己叼一份续行';
-    const foods = ['fish', 'onigiri', 'bento', 'osmanthus'];
+    const foods = [...FOOD_ITEM_IDS].sort((a, b) => ((state.inventory[b] || 0) > 0 ? 1 : 0) - ((state.inventory[a] || 0) > 0 ? 1 : 0));
     trayEl.innerHTML = foods.map(id => {
       const item = ITEMS[id];
       const cnt = state.inventory[id] || 0;
@@ -2694,7 +2769,7 @@ function renderBagScreen() {
         <button class="craft-btn tray-cell ${cnt <= 0 ? 'depleted' : ''}" data-pantry-add="${id}">
           <img src="${item.icon}" alt="${item.name}" />
           <div class="t-name">${item.name}</div>
-          <div class="t-cnt">余 ${cnt}</div>
+          <div class="t-cnt">${cnt > 0 ? `余 ${cnt}` : `${item.price}金`}</div>
         </button>
       `;
     }).join('');
@@ -2703,7 +2778,11 @@ function renderBagScreen() {
         const id = btn.dataset.pantryAdd;
         const emptyIdx = state.pantry.findIndex(x => !x);
         if (emptyIdx === -1) return showToast('备品篮 3 格放满啦，点上方可取出');
-        if ((state.inventory[id] || 0) <= 0) return showToast('这份口粮用完了，去杂货铺补一点吧');
+        if ((state.inventory[id] || 0) <= 0) {
+          shopSubTab = 'food';
+          setScreen('shop');
+          return showToast(`「${ITEMS[id].name}」用完啦，去杂货铺补一份吧`);
+        }
         sound.waxSnap();
         commit(togglePantrySlot(state, emptyIdx, id));
       });
@@ -2712,6 +2791,8 @@ function renderBagScreen() {
     sendBtn.querySelector('span').textContent = '放好备粮回小窝';
   } else {
     // 窗台招待碟
+    if (catTabsEl) catTabsEl.style.display = 'none';
+    trayEl.classList.remove('has-cat-bar');
     if (whisperEl?.parentElement) whisperEl.parentElement.style.display = 'flex';
     if ($('bag-forecast-card')) $('bag-forecast-card').style.display = 'none';
     const cur = state.treatDish ? ITEMS[state.treatDish] : null;
@@ -2731,10 +2812,14 @@ function renderBagScreen() {
       commit(setTreatDish(state, state.treatDish));
     });
     whisperEl.textContent = cur
-      ? `窗台摆着「${cur.name}」，离线期间会吸引${NPCS[cur.treatTarget].name}来串门`
+      ? `窗台摆着「${cur.name}」，离线期间会吸引${NPCS[cur.treatTarget || 'apang'].name}来串门`
       : '在窗台小瓷碟放一份点心，路过的拾光镇熟人会进来留信';
 
-    const treats = ['fish', 'onigiri', 'bento', 'osmanthus'];
+    const treats = [...FOOD_ITEM_IDS].sort((a, b) => {
+      const sa = state.treatDish === a ? 2 : (state.inventory[a] || 0) > 0 ? 1 : 0;
+      const sb = state.treatDish === b ? 2 : (state.inventory[b] || 0) > 0 ? 1 : 0;
+      return sb - sa;
+    });
     trayEl.innerHTML = treats.map(id => {
       const item = ITEMS[id];
       const cnt = state.inventory[id] || 0;
@@ -2743,14 +2828,18 @@ function renderBagScreen() {
         <button class="craft-btn tray-cell ${active ? 'in-bag' : ''} ${cnt <= 0 && !active ? 'depleted' : ''}" data-treat-pick="${id}">
           <img src="${item.icon}" alt="${item.name}" />
           <div class="t-name">${item.name}</div>
-          <div class="t-cnt">${active ? '在碟上' : `余 ${cnt}`}</div>
+          <div class="t-cnt">${active ? '在碟上' : cnt > 0 ? `余 ${cnt}` : `${item.price}金`}</div>
         </button>
       `;
     }).join('');
     trayEl.querySelectorAll('[data-treat-pick]').forEach(btn => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.treatPick;
-        if (state.treatDish !== id && (state.inventory[id] || 0) <= 0) return showToast('这份点心没有余量啦');
+        if (state.treatDish !== id && (state.inventory[id] || 0) <= 0) {
+          shopSubTab = 'food';
+          setScreen('shop');
+          return showToast(`「${ITEMS[id].name}」没有余量啦，去杂货铺换一份吧`);
+        }
         sound.waxSnap();
         commit(setTreatDish(state, id));
       });
@@ -3078,7 +3167,19 @@ function renderMailboxBook(el) {
 }
 
 function renderShopBook(el) {
-  const shopIds = ['fish', 'onigiri', 'bento', 'osmanthus', 'camera', 'umbrella'];
+  const buyableWishes = WISH_ITEM_IDS.filter(id => ITEMS[id]?.price > 0);
+  const pools = {
+    food: FOOD_ITEM_IDS,
+    tool: TOOL_ITEM_IDS,
+    wish: buyableWishes,
+  };
+  const shopIds = pools[shopSubTab] || FOOD_ITEM_IDS;
+  const subDesc = shopSubTab === 'food'
+    ? '14 种华夏旅途口粮 · 不同吃食引导不同片区与时长'
+    : shopSubTab === 'tool'
+      ? '12 种永久随身器物 · 搭配口粮解锁 20 组隐藏目的地'
+      : '11 种永久心愿信物 · 稳定牵引团子飞往心仪山河';
+
   el.innerHTML = `
     <div class="book-top-bar">
       <button class="craft-btn ink-return" id="bk-close">
@@ -3089,7 +3190,12 @@ function renderShopBook(el) {
     </div>
     <div class="book-heading">
       <h3>拾光杂货铺</h3>
-      <div class="date-line">通用主游戏金币 · 小鱼干可作团子零食</div>
+      <div class="date-line">${subDesc}</div>
+    </div>
+    <div class="shop-cat-tabs">
+      <button class="craft-btn scat-btn ${shopSubTab === 'food' ? 'active' : ''}" data-shop-tab="food">吃的 (${FOOD_ITEM_IDS.length})</button>
+      <button class="craft-btn scat-btn ${shopSubTab === 'tool' ? 'active' : ''}" data-shop-tab="tool">器物 (${TOOL_ITEM_IDS.length})</button>
+      <button class="craft-btn scat-btn ${shopSubTab === 'wish' ? 'active' : ''}" data-shop-tab="wish">心愿 (${buyableWishes.length})</button>
     </div>
     <div class="book-scroll">
       <div class="shop-grid">
@@ -3100,6 +3206,7 @@ function renderShopBook(el) {
           const poor = state.coins < item.price;
           return `
             <div class="shop-card">
+              ${item.regionTag ? `<span class="sc-reg">${item.regionTag}</span>` : ''}
               ${lockedPerm ? `<span class="sc-tag owned">已拥有</span>` : owned > 0 ? `<span class="sc-tag">余 ${owned}</span>` : ''}
               <img class="sc-ico" src="${item.icon}" alt="${item.name}" />
               <h4>${item.name}</h4>
@@ -3115,6 +3222,13 @@ function renderShopBook(el) {
     </div>
   `;
   $('bk-close').addEventListener('click', () => setScreen('nook'));
+  el.querySelectorAll('[data-shop-tab]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      shopSubTab = btn.dataset.shopTab;
+      sound.paperTurn();
+      renderShopBook(el);
+    });
+  });
   el.querySelectorAll('[data-buy]').forEach(btn => {
     btn.addEventListener('click', () => {
       const res = buyItem(state, btn.dataset.buy);
@@ -4292,7 +4406,6 @@ $('btn-send-off').addEventListener('click', () => {
     return;
   }
   if (state.status === 'away') return showToast('团子已经在旅途中啦');
-  if (!state.pack.food) return showToast('请先往左边的口粮袋放一份吃的');
   const liveNow = getLiveNow();
   if (!hasUrlDemo && liveNow > state.now) {
     state = advanceRealClock(state, liveNow).state;
@@ -4302,6 +4415,9 @@ $('btn-send-off').addEventListener('click', () => {
     state = res.state;
     saveState(state);
     playDepartureAnimation();
+    if (res.isEmptyBag) {
+      showToast('团子空着小布包出去附近溜达啦，半路也会寄回明信片哦');
+    }
   }
 });
 

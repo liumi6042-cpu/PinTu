@@ -2634,20 +2634,23 @@ body.embed-mode .wood-back {
   padding: 0 36px;
   text-align: center;
 }
+.pocket-slot.cat-focus .pocket-circle {
+  box-shadow: 0 0 0 2.5px rgba(176, 78, 52, 0.72), 0 4px 10px rgba(48, 22, 10, 0.22);
+}
 .bag-forecast-card {
   position: absolute;
-  top: 368px;
-  left: 22px;
-  right: 22px;
+  top: 356px;
+  left: 20px;
+  right: 20px;
   z-index: 20;
-  padding: 8px 11px 9px;
+  padding: 7px 11px 8px;
   border-radius: 12px;
   background: rgba(255, 250, 240, 0.95);
   border: 1.5px solid rgba(154, 108, 72, 0.44);
   box-shadow: 0 4px 12px rgba(42, 22, 10, 0.18);
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 .bf-top {
   display: flex;
@@ -2715,36 +2718,105 @@ body.embed-mode .wood-back {
   font-weight: 700;
 }
 
+.bag-cat-tabs {
+  position: absolute;
+  top: 448px;
+  left: 24px;
+  right: 24px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  z-index: 21;
+}
+.bcat-pill {
+  flex: 1 1 0;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(252, 243, 226, 0.88);
+  border: 1.2px solid rgba(142, 95, 58, 0.36);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 700;
+  color: #6b4328;
+  white-space: nowrap;
+  box-shadow: 0 2px 5px rgba(42, 22, 10, 0.12);
+}
+.bcat-pill.active {
+  background: linear-gradient(180deg, #b84a37 0%, #983625 100%);
+  border-color: #7c281b;
+  color: #fff8eb;
+  box-shadow: 0 2px 7px rgba(138, 42, 26, 0.32);
+}
+.bcat-shop {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #f8e3b2 0%, #e7c47c 100%);
+  border: 1.2px solid rgba(154, 104, 42, 0.56);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 800;
+  color: #5b3214;
+  white-space: nowrap;
+  box-shadow: 0 2px 5px rgba(42, 22, 10, 0.14);
+}
+
 .tray-items {
   position: absolute;
-  top: 478px;
-  left: 50px;
-  right: 50px;
-  height: 196px;
+  top: 472px;
+  left: 38px;
+  right: 38px;
+  height: 204px;
+  padding: 4px 2px 8px;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  grid-template-rows: repeat(2, 1fr);
+  grid-auto-rows: 90px;
   gap: 6px 4px;
-  align-items: center;
+  align-items: start;
   justify-items: center;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(136, 90, 56, 0.35) transparent;
   z-index: 20;
+}
+.tray-items.has-cat-bar {
+  top: 482px;
+  height: 196px;
 }
 .tray-cell {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  width: 68px;
-  height: 86px;
+  width: 74px;
+  height: 82px;
   border-radius: 10px;
+  background: rgba(255, 250, 239, 0.42);
+  border: 1px solid rgba(154, 110, 74, 0.16);
 }
 .tray-cell.in-bag {
-  background: rgba(169, 71, 55, 0.10);
-  border: 1px dashed rgba(169, 71, 55, 0.5);
+  background: rgba(169, 71, 55, 0.14);
+  border: 1.4px dashed rgba(169, 71, 55, 0.65);
 }
-.tray-cell.depleted { opacity: 0.4; }
-.tray-cell img { width: 46px; height: 46px; object-fit: contain; }
-.tray-cell .t-name { margin-top: 2px; font-family: var(--font-hand); font-size: 11px; color: #462a1d; font-weight: 700; }
+.tray-cell.depleted { opacity: 0.52; }
+.tray-cell img { width: 44px; height: 44px; object-fit: contain; filter: drop-shadow(0 2px 3px rgba(42, 22, 10, 0.18)); }
+.tray-cell .t-name {
+  margin-top: 2px;
+  font-family: var(--font-hand);
+  font-size: 10.5px;
+  color: #462a1d;
+  font-weight: 700;
+  white-space: nowrap;
+  max-width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .tray-cell .t-cnt { font-family: var(--font-hand); font-size: 10px; color: var(--ink-light); }
 .tray-cell.in-bag .t-cnt { color: var(--vermilion); font-weight: 700; }
 
@@ -2783,12 +2855,52 @@ body.embed-mode .wood-back {
 }
 
 /* Shop Ledger — 2-Column Handcrafted Shelf Cards (Zero Wrapping / Large Clear Type!) */
+.shop-cat-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 4px;
+  flex-shrink: 0;
+}
+.scat-btn {
+  flex: 1 1 0;
+  height: 30px;
+  border-radius: 999px;
+  background: rgba(235, 217, 186, 0.55);
+  border: 1.2px solid rgba(154, 108, 72, 0.34);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 800;
+  color: #6b4328;
+}
+.scat-btn.active {
+  background: linear-gradient(180deg, #b84a37 0%, #983625 100%);
+  border-color: #7c281b;
+  color: #fff8eb;
+  box-shadow: 0 2px 6px rgba(138, 42, 26, 0.28);
+}
+.shop-card .sc-reg {
+  position: absolute;
+  top: 6px;
+  left: 7px;
+  font-family: var(--font-ui);
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #844127;
+  background: rgba(238, 206, 165, 0.56);
+  padding: 1px 6px;
+  border-radius: 999px;
+  max-width: 92px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .shop-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 10px;
-  margin-top: 12px;
-  padding-bottom: 6px;
+  margin-top: 8px;
+  padding-bottom: 10px;
 }
 .shop-card {
   position: relative;

@@ -1,7 +1,7 @@
 // 「团子去旅行 2.0」纯函数确定性离线世界演进引擎（浏览器 & Node.js 通用）
 import {
-  AD_PLACEMENTS, CHINA_POSTCARD_IDS, CHINA_REGIONS, CHINA_REGION_MILESTONES, DAY, DECOR_ITEMS, DECOR_SLOT_MAP, GACHA_CONFIG, HOUR, ITEMS, NPCS, PERSONALITIES,
-  POSTCARD_POOL, ROOM_SCENE_MAP, SOUVENIRS, WALL_FRAME_SLOT_IDS, getCalendarInfo, matchSynergy,
+  AD_PLACEMENTS, CHINA_POSTCARD_IDS, CHINA_REGIONS, CHINA_REGION_MILESTONES, DAY, DECOR_ITEMS, DECOR_SLOT_MAP, FOOD_ITEM_IDS, GACHA_CONFIG, HOUR, ITEMS, NPCS, PERSONALITIES,
+  POSTCARD_POOL, ROOM_SCENE_MAP, SOUVENIRS, SYNERGIES, TOOL_ITEM_IDS, WALL_FRAME_SLOT_IDS, WISH_ITEM_IDS, getCalendarInfo, matchSynergy,
 } from './catalog.js';
 
 export const STARTER_DECOR_IDS = [
@@ -315,56 +315,119 @@ function ensureSouvenir(state, souvenirId, at, tripNo) {
   return entry;
 }
 
+function getSeasonalLeadCities(cal) {
+  return cal.season === 'winter'
+    ? ['cn-beijing', 'cn-harbin', 'cn-changbaishan', 'cn-xuexiang', 'cn-wusong', 'cn-mohe', 'cn-shenyang']
+    : cal.season === 'spring'
+      ? ['cn-hangzhou', 'cn-suzhou', 'cn-yangzhou', 'cn-luoyang', 'cn-linzhi', 'cn-wuhan']
+      : cal.season === 'summer'
+        ? ['cn-dali', 'cn-qinghai', 'cn-chaka', 'cn-sailimu', 'cn-hulunbuir', 'cn-sanya', 'cn-qingdao']
+        : ['cn-nanjing', 'cn-wuyuan', 'cn-greatwall', 'cn-jiuzhaigou', 'cn-kanas', 'cn-huangshan'];
+}
+
+function getItemSteeredCandidates(pack, cal) {
+  const food = pack?.food ? ITEMS[pack.food] : null;
+  const tool = pack?.tool ? ITEMS[pack.tool] : null;
+  const wish = pack?.wish ? ITEMS[pack.wish] : null;
+  const seasonalLead = getSeasonalLeadCities(cal);
+
+  const preferred = [];
+  if (wish?.preferredCities) preferred.push(...wish.preferredCities);
+  if (food?.preferredCities) preferred.push(...food.preferredCities);
+  if (tool?.preferredCities) preferred.push(...tool.preferredCities);
+
+  const byLegacyAffinity = CHINA_POSTCARD_IDS.filter(id => {
+    const af = POSTCARD_POOL[id]?.foodAffinity;
+    return af && ((food && af === food.id) || (tool && af === tool.id));
+  });
+
+  const biasedRegions = [...new Set([wish?.regionBias, food?.regionBias, tool?.regionBias].filter(Boolean))];
+  const byRegion = biasedRegions.length
+    ? CHINA_POSTCARD_IDS.filter(id => biasedRegions.includes(POSTCARD_POOL[id]?.chinaRegion))
+    : [];
+
+  const directPool = [...new Set([...preferred, ...byLegacyAffinity])].filter(id => POSTCARD_POOL[id]);
+  const regionPool = [...new Set([...byRegion])].filter(id => POSTCARD_POOL[id]);
+  return { food, tool, wish, seasonalLead, directPool, regionPool, biasedRegions };
+}
+
 function planTrip(state, at, pack, source = 'manual') {
-  const r = seeded((at & 0xffffffff) ^ (state.trips * 2654435761));
-  const food = ITEMS[pack.food] || ITEMS.onigiri;
-  const syn = matchSynergy(pack);
-  const hours = food.hours[0] + (food.hours[1] - food.hours[0]) * r();
+  const r = seeded((at & 0xffffffff) ^ ((state.trips + 1) * 2654435761));
+  const isEmptyBag = !pack?.food;
+  const cal = getCalendarInfo(at);
+  const { food, tool, wish, seasonalLead, directPool, regionPool } = getItemSteeredCandidates(pack, cal);
+  const syn = isEmptyBag ? null : matchSynergy(pack);
+  const hours = isEmptyBag
+    ? (1.5 + 1.0 * r())
+    : (food.hours[0] + (food.hours[1] - food.hours[0]) * r());
   const returnAt = Math.round(at + hours * HOUR);
+  const ownedSet = new Set((state.postcards || []).map(c => c.templateId));
 
   let cardId = null;
-  // 若玩家通过「顺风定向签」许愿了心仪的中国城市，本次出行必达该地！
+  // 1. 顺风定向签：下趟必达许愿城市
   if (state.nextGuaranteedCardId && POSTCARD_POOL[state.nextGuaranteedCardId]) {
     cardId = state.nextGuaranteedCardId;
     state.nextGuaranteedCardId = null;
   }
-  if (!cardId) cardId = syn?.cardId;
+  // 2. 隐藏默契组合 / 心愿定向（未集过直飞目标城，若已集过则智能改飞同片区未集新城市）
+  if (!cardId && syn?.cardId && POSTCARD_POOL[syn.cardId]) {
+    if (!ownedSet.has(syn.cardId)) {
+      cardId = syn.cardId;
+    } else {
+      const synReg = POSTCARD_POOL[syn.cardId]?.chinaRegion;
+      const altWish = (wish?.preferredCities || []).filter(id => !ownedSet.has(id) && POSTCARD_POOL[id]);
+      const altReg = synReg
+        ? CHINA_POSTCARD_IDS.filter(id => POSTCARD_POOL[id]?.chinaRegion === synReg && !ownedSet.has(id))
+        : [];
+      const altPool = altWish.length ? altWish : altReg;
+      cardId = altPool.length ? altPool[Math.floor(r() * Math.min(4, altPool.length))] : syn.cardId;
+    }
+  }
+  // 3. 口粮 / 器物 / 心愿片区定向 + 节气偏好（优先从未收集城市挑选，空包则附近/当季随机漫游）
   if (!cardId) {
-    const cal = getCalendarInfo(at);
-    const byAffinity = CHINA_POSTCARD_IDS.filter(id => {
-      const af = POSTCARD_POOL[id]?.foodAffinity;
-      return af && (af === food.id || (pack.tool && af === pack.tool));
-    });
-    const seasonalLead = cal.season === 'winter'
-      ? ['cn-beijing', 'cn-harbin', 'cn-changbaishan', 'cn-xuexiang', 'cn-wusong', 'cn-mohe', 'cn-shenyang']
-      : cal.season === 'spring'
-        ? ['cn-hangzhou', 'cn-suzhou', 'cn-yangzhou', 'cn-luoyang', 'cn-linzhi', 'cn-wuhan']
-        : cal.season === 'summer'
-          ? ['cn-dali', 'cn-qinghai', 'cn-chaka', 'cn-sailimu', 'cn-hulunbuir', 'cn-sanya', 'cn-qingdao']
-          : ['cn-nanjing', 'cn-wuyuan', 'cn-greatwall', 'cn-jiuzhaigou', 'cn-kanas', 'cn-huangshan'];
-    const candidates = [...new Set([...seasonalLead, ...byAffinity, ...CHINA_POSTCARD_IDS])];
-    const uncollected = candidates.filter(id => !state.postcards.some(c => c.templateId === id));
-    cardId = uncollected.length
-      ? uncollected[Math.floor(r() * Math.min(4, uncollected.length))]
-      : candidates[Math.floor(r() * candidates.length)];
+    const tiers = isEmptyBag
+      ? [
+          directPool.filter(id => !ownedSet.has(id)),
+          regionPool.filter(id => !ownedSet.has(id)),
+          seasonalLead.filter(id => !ownedSet.has(id)),
+          CHINA_POSTCARD_IDS.filter(id => !ownedSet.has(id)),
+          directPool.length ? directPool : seasonalLead,
+          CHINA_POSTCARD_IDS,
+        ]
+      : [
+          directPool.filter(id => !ownedSet.has(id)),
+          regionPool.filter(id => !ownedSet.has(id)),
+          seasonalLead.filter(id => !ownedSet.has(id)),
+          CHINA_POSTCARD_IDS.filter(id => !ownedSet.has(id)),
+          directPool,
+          regionPool,
+          CHINA_POSTCARD_IDS,
+        ];
+    const pickedTier = tiers.find(t => t.length > 0) || CHINA_POSTCARD_IDS;
+    const pickSpan = Math.min(4, pickedTier.length);
+    cardId = pickedTier[Math.floor(r() * pickSpan)];
   }
   const tpl = POSTCARD_POOL[cardId];
   const souvenirOrder = ['windchime', 'sailboat', 'jellyfish'];
-  const nextSouvenir = souvenirOrder.find(id => !state.souvenirs.some(s => s.id === id)) || null;
+  // 空包溜达仅在近处闲逛，不带回稀有书架风物；备齐口粮远行才会带回风物摆件
+  const nextSouvenir = isEmptyBag
+    ? null
+    : (souvenirOrder.find(id => !state.souvenirs.some(s => s.id === id)) || null);
 
   return {
     id: `trip-${state.trips + 1}-${Math.floor(at / 60000)}`,
     source,
-    food: food.id,
-    tool: pack.tool || null,
-    wish: pack.wish || null,
+    isEmptyBag,
+    food: food?.id || null,
+    tool: tool?.id || null,
+    wish: wish?.id || null,
     synergyId: syn?.id || null,
     departedAt: at,
     postcardAt: Math.round(at + hours * HOUR * 0.52),
     returnAt,
     cardId,
     cardSent: false,
-    npcId: syn?.npcId || tpl.npcId,
+    npcId: syn?.npcId || wish?.npcId || tpl.npcId,
     souvenirId: nextSouvenir,
     returned: false,
   };
@@ -387,9 +450,9 @@ function settleTripAt(state, now, events) {
     trip.returned = true;
     state.status = 'home';
     const tpl = POSTCARD_POOL[trip.cardId];
-    if (tpl) state.traits[tpl.region] = (state.traits[tpl.region] || 0) + 3;
+    if (tpl) state.traits[tpl.region] = (state.traits[tpl.region] || 0) + (trip.isEmptyBag ? 1 : 3);
     if (trip.npcId) {
-      const leveled = addBondXp(state, trip.npcId, 25);
+      const leveled = addBondXp(state, trip.npcId, trip.isEmptyBag ? 12 : 25);
       if (leveled) events.push(`与${NPCS[trip.npcId].name}的关系更近了一步`);
     }
     if (trip.souvenirId) {
@@ -421,7 +484,7 @@ export function simulateTo(prevState, targetNow) {
   const endCal = getCalendarInfo(targetNow);
   const events = [];
 
-  // 1. 若玩家已装包在家且离开 >= 20 分钟，自动出发第一趟
+  // 1. 若玩家已装包在家且离开 >= 20 分钟，自动出发第一趟；若空包且备品篮也为空、已出过门且离开 2 小时以上，也会自己出门轻装溜达一圈
   if (state.status === 'home' && state.pack.food && awayMs >= 20 * 60 * 1000) {
     const departAt = state.lastActiveAt + 18 * 60 * 1000;
     const bagCopy = { ...state.pack };
@@ -430,6 +493,14 @@ export function simulateTo(prevState, targetNow) {
     state.trip = planTrip(state, departAt, bagCopy, 'bag');
     state.status = 'away';
     events.push(`背着「${ITEMS[bagCopy.food].name}」悄悄出发了`);
+  } else if (state.status === 'home' && !state.pack.food && !state.pantry.some(Boolean) && state.trips > 0 && awayMs >= 2 * HOUR && awayDays < 1) {
+    const departAt = state.lastActiveAt + 90 * 60 * 1000;
+    const bagCopy = { ...state.pack };
+    state.pack = { food: null, tool: null, wish: null };
+    state.trips += 1;
+    state.trip = planTrip(state, departAt, bagCopy, 'empty');
+    state.status = 'away';
+    events.push('空着小布包出去附近溜达了一圈');
   }
 
   // 2. 分步推进（短离按实时，多日按天演进，上限 60 步）
@@ -448,7 +519,8 @@ export function simulateTo(prevState, targetNow) {
       if (pantryIdx !== -1 && t < targetNow - 6 * HOUR) {
         const foodId = state.pantry[pantryIdx];
         state.pantry[pantryIdx] = null;
-        const autoTool = state.inventory.camera ? 'camera' : state.inventory.umbrella ? 'umbrella' : null;
+        const ownedTools = TOOL_ITEM_IDS.filter(id => (state.inventory[id] || 0) > 0);
+        const autoTool = ownedTools.length ? ownedTools[state.trips % ownedTools.length] : null;
         state.trips += 1;
         state.trip = planTrip(state, t, { food: foodId, tool: autoTool, wish: null }, 'pantry');
         state.status = 'away';
@@ -666,14 +738,16 @@ export function getTripCountdown(state, nowMs = state?.now) {
   );
   const tpl = POSTCARD_POOL[trip.cardId];
   const regionHint = tpl?.regionLabel ? tpl.regionLabel.split('·')[0].trim() : '拾光远方';
-  const foodName = ITEMS[trip.food]?.name || '行囊';
+  const foodName = trip.isEmptyBag ? '空布包轻装溜达' : (ITEMS[trip.food]?.name || '行囊');
   const headline = cardSent ? '明信片已寄回 · 正在归途' : `正前往「${regionHint}」方向`;
   const etaLabel = remainingReturnMs > 0
     ? `预计 ${formatCountdownCn(remainingReturnMs)} 后归来`
     : '团子马上推门回家啦！';
   const subline = cardSent
     ? '快去信箱拆开刚寄到的明信片吧'
-    : `预计 ${formatCountdownCn(remainingPostcardMs, { includeSeconds: false })} 后寄回明信片 · 带着${foodName}`;
+    : trip.isEmptyBag
+      ? `预计 ${formatCountdownCn(remainingPostcardMs, { includeSeconds: false })} 后寄回沿途明信片 · 空包轻装溜达中`
+      : `预计 ${formatCountdownCn(remainingPostcardMs, { includeSeconds: false })} 后寄回明信片 · 带着${foodName}`;
   return {
     regionHint,
     foodName,
@@ -721,18 +795,24 @@ export function packBag(prevState, nextPack) {
   return state;
 }
 
-/** 玩家行为：轻推小门，立刻送团子出发 */
+/** 玩家行为：轻推小门，立刻送团子出发（支持带满口粮远行，也支持空包轻装溜达！） */
 export function sendOffNow(prevState) {
   const state = structuredClone(prevState);
-  if (state.status === 'away' || !state.pack.food) return { state, departed: false };
+  if (state.status === 'away') return { state, departed: false, isEmptyBag: false };
   const bagCopy = { ...state.pack };
+  const isEmptyBag = !bagCopy.food;
   state.pack = { food: null, tool: null, wish: null };
   state.trips += 1;
-  state.trip = planTrip(state, state.now, bagCopy, 'manual');
+  state.trip = planTrip(state, state.now, bagCopy, isEmptyBag ? 'empty' : 'manual');
   state.status = 'away';
   const cal = getCalendarInfo(state.now);
-  state.logs = [`[${cal.cnDate}] 轻推小门，送背着「${ITEMS[bagCopy.food].name}」的团子出门旅行。`, ...state.logs].slice(0, 16);
-  return { state, departed: true };
+  const carryNote = !isEmptyBag
+    ? `送背着「${ITEMS[bagCopy.food].name}」的团子出门旅行。`
+    : bagCopy.tool || bagCopy.wish
+      ? `团子带着「${ITEMS[bagCopy.tool || bagCopy.wish].name}」轻装出门溜达啦。`
+      : '团子空着小布包出门去附近溜达一圈。';
+  state.logs = [`[${cal.cnDate}] 轻推小门，${carryNote}`, ...state.logs].slice(0, 16);
+  return { state, departed: true, isEmptyBag };
 }
 
 /** 玩家行为：设置玄关备品篮槽位（0..2） */
@@ -1682,7 +1762,9 @@ export function getBagRouteForecast(state, pack = state?.pack) {
   const ownedSet = new Set((state?.postcards || []).map(c => c.templateId));
   const stats = getChinaCollectionStats(state || createInitialState());
   const food = activePack.food ? ITEMS[activePack.food] : null;
-  const durationLabel = food?.hours ? `预计 ${food.hours[0]}~${food.hours[1]} 小时` : '';
+  const tool = activePack.tool ? ITEMS[activePack.tool] : null;
+  const wish = activePack.wish ? ITEMS[activePack.wish] : null;
+  const durationLabel = food?.hours ? `预计 ${food.hours[0]}~${food.hours[1]} 小时` : '轻装 1.5~2.5 小时';
 
   if (state?.nextGuaranteedCardId && POSTCARD_POOL[state.nextGuaranteedCardId]) {
     const tpl = POSTCARD_POOL[state.nextGuaranteedCardId];
@@ -1693,22 +1775,22 @@ export function getBagRouteForecast(state, pack = state?.pack) {
       headline: `顺风签生效 · 下趟必访【${tpl.fullTitle}】`,
       regions: [{ id: tpl.chinaRegion || 'all', label: regName, unseenCount: ownedSet.has(tpl.id) ? 0 : 1 }],
       previewCities: [tpl.fullTitle],
-      hintTip: food ? '已装好口粮，现在送团子出门立刻启程！' : '放任意一份口粮即可立刻启程前往许愿城市',
+      hintTip: food ? '已装好口粮，现在送团子出门立刻启程！' : '不放口粮也能出发，带份口粮可拿满额羁绊与风物',
     };
   }
 
-  if (!food) {
+  if (!food && !tool && !wish) {
     return {
       mode: 'empty',
-      durationLabel: '',
-      headline: '先选一份口粮，看看团子想去哪片山河',
+      durationLabel: '空包溜达 1.5~2.5 小时',
+      headline: '空着布包也能出门溜达（随机逛近处）',
       regions: [],
       previewCities: [],
-      hintTip: '桂花甜糕偏江南/古都 · 鱼肉便当偏山海/巴蜀 · 海苔饭团偏西北/大理',
+      hintTip: '空包出门途中仍会寄回随机明信片；带口粮 + 器物 / 心愿可锁定片区、触发 20 组隐藏搭配并拿风物！',
     };
   }
 
-  const syn = matchSynergy(activePack);
+  const syn = food ? matchSynergy(activePack) : null;
   if (syn && POSTCARD_POOL[syn.cardId]) {
     const tpl = POSTCARD_POOL[syn.cardId];
     const alreadyOwned = ownedSet.has(tpl.id);
@@ -1717,7 +1799,7 @@ export function getBagRouteForecast(state, pack = state?.pack) {
       mode: 'synergy',
       durationLabel,
       headline: alreadyOwned
-        ? `默契组合已集过「${tpl.city || tpl.title}」· 将改飞新城市`
+        ? `默契组合已集过「${tpl.city || tpl.title}」· 将改飞同区新城市`
         : `默契组合 · 飞往【${tpl.fullTitle || tpl.title}】`,
       regions: tpl.chinaRegion ? [{ id: tpl.chinaRegion, label: regName, unseenCount: alreadyOwned ? 0 : 1 }] : [],
       previewCities: [tpl.fullTitle || tpl.title],
@@ -1726,30 +1808,22 @@ export function getBagRouteForecast(state, pack = state?.pack) {
   }
 
   const cal = getCalendarInfo(state?.now || DEFAULT_START_TS);
-  const seasonalLead = cal.season === 'winter'
-    ? ['cn-beijing', 'cn-harbin', 'cn-changbaishan', 'cn-xuexiang', 'cn-wusong', 'cn-mohe', 'cn-shenyang']
-    : cal.season === 'spring'
-      ? ['cn-hangzhou', 'cn-suzhou', 'cn-yangzhou', 'cn-luoyang', 'cn-linzhi', 'cn-wuhan']
-      : cal.season === 'summer'
-        ? ['cn-dali', 'cn-qinghai', 'cn-chaka', 'cn-sailimu', 'cn-hulunbuir', 'cn-sanya', 'cn-qingdao']
-        : ['cn-nanjing', 'cn-wuyuan', 'cn-greatwall', 'cn-jiuzhaigou', 'cn-kanas', 'cn-huangshan'];
+  const { seasonalLead, directPool, regionPool, biasedRegions } = getItemSteeredCandidates(activePack, cal);
+  const uncollectedPool = [...new Set([...directPool, ...regionPool, ...seasonalLead, ...CHINA_POSTCARD_IDS])].filter(id => !ownedSet.has(id));
+  const topCandidates = (uncollectedPool.length ? uncollectedPool : [...new Set([...directPool, ...regionPool, ...seasonalLead])]).slice(0, 12);
 
-  const byAffinity = CHINA_POSTCARD_IDS.filter(id => {
-    const af = POSTCARD_POOL[id]?.foodAffinity;
-    return af && (af === food.id || (activePack.tool && af === activePack.tool));
-  });
-  const uncollectedPool = [...new Set([...byAffinity, ...seasonalLead, ...CHINA_POSTCARD_IDS])].filter(id => !ownedSet.has(id));
-  const topCandidates = (uncollectedPool.length ? uncollectedPool : [...new Set([...byAffinity, ...seasonalLead])]).slice(0, 12);
-
-  // Tally top favored regions among affinity + seasonal candidates
+  // Tally top favored regions among carried items + seasonal candidates
   const regWeights = new Map();
-  for (const id of byAffinity) {
+  for (const r of biasedRegions) {
+    regWeights.set(r, (regWeights.get(r) || 0) + 6);
+  }
+  for (const id of directPool) {
     const r = POSTCARD_POOL[id]?.chinaRegion;
-    if (r) regWeights.set(r, (regWeights.get(r) || 0) + (ownedSet.has(id) ? 1 : 3));
+    if (r) regWeights.set(r, (regWeights.get(r) || 0) + (ownedSet.has(id) ? 1 : 3.5));
   }
   for (const id of seasonalLead) {
     const r = POSTCARD_POOL[id]?.chinaRegion;
-    if (r) regWeights.set(r, (regWeights.get(r) || 0) + (ownedSet.has(id) ? 0.5 : 1.5));
+    if (r) regWeights.set(r, (regWeights.get(r) || 0) + (ownedSet.has(id) ? 0.4 : 1.2));
   }
   const regions = [...regWeights.entries()]
     .sort((a, b) => b[1] - a[1])
@@ -1769,24 +1843,36 @@ export function getBagRouteForecast(state, pack = state?.pack) {
     return `${t.city}·${t.title}`;
   });
 
-  const comboHints = {
-    fish: '再配「油纸小雨伞」可直奔苏州平江路',
-    onigiri: '再配「旧胶片相机」可直奔大理洱海花路',
-    bento: '配「油纸伞」易去桂林漓江，配「旧相机」易遇旅伴',
-    osmanthus: '配「旧相机」易去成都茶馆，配「油纸伞」易去西湖',
-  };
+  // Dynamic synergy hint for any of the 14 foods!
+  let dynamicHint = '';
+  if (!food) {
+    dynamicHint = `当前未放口粮（轻装溜达不带回风物），加上口粮可解锁更多羁绊与隐藏搭配`;
+  } else if (!tool) {
+    const matchingSyns = SYNERGIES.filter(s => s.food === food.id && s.tool && ITEMS[s.tool]);
+    if (matchingSyns.length) {
+      const tips = matchingSyns.slice(0, 2).map(s => {
+        const dest = POSTCARD_POOL[s.cardId];
+        return `配「${ITEMS[s.tool].name}」易去${dest?.city || dest?.title || '秘境'}`;
+      });
+      dynamicHint = tips.join('，');
+    } else {
+      dynamicHint = '添一件器物或心愿信物可锁定隐藏目的地';
+    }
+  } else {
+    dynamicHint = `${cal.seasonLabel}顺风行囊已就绪，可能寄回：${previewCities.slice(0, 2).join('、')}`;
+  }
 
   return {
-    mode: 'forecast',
+    mode: food ? 'forecast' : 'light_stroll',
     durationLabel,
-    headline: regions.length
-      ? `本趟易去：${regions.slice(0, 2).map(r => r.label).join(' / ')}`
-      : `${cal.seasonLabel}自由漫游华夏`,
+    headline: !food
+      ? `轻装溜达 · 偏往${regions.slice(0, 2).map(r => r.label).join(' / ') || '附近城邦'}`
+      : regions.length
+        ? `本趟易去：${regions.slice(0, 2).map(r => r.label).join(' / ')}`
+        : `${cal.seasonLabel}自由漫游华夏`,
     regions,
     previewCities,
-    hintTip: activePack.tool
-      ? `${cal.seasonLabel}顺风行囊已就绪，可能寄回：${previewCities.slice(0, 2).join('、')}`
-      : (comboHints[food.id] || '添一件器物或心愿信物可锁定隐藏目的地'),
+    hintTip: dynamicHint,
   };
 }
 

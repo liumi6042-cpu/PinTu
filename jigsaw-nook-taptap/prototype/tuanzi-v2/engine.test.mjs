@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { MOBILE_COLLECTION_CATALOG, createMobileCollection } from '../../server/mobile-collection.mjs';
-import { CHINA_POSTCARD_IDS, DAY, HOUR, NPCS, POSTCARD_POOL, ROOM_SCENES, getCalendarInfo, matchSynergy } from './catalog.js';
+import { CHINA_POSTCARD_IDS, DAY, FOOD_ITEM_IDS, HOUR, ITEMS, NPCS, POSTCARD_POOL, ROOM_SCENES, SYNERGIES, TOOL_ITEM_IDS, WISH_ITEM_IDS, getCalendarInfo, matchSynergy } from './catalog.js';
 import { classifyTrayGesture, findClusterMerge } from './puzzle.js';
 import {
   DEFAULT_START_TS,
@@ -637,4 +637,74 @@ test('2-screen wide room supports free-mix decor across all 5 seasons, postcard 
   assert.equal(upgraded.equippedDecor.cushion, 'cushion-floral');
   assert.equal(upgraded.wallPostcards.wallFrame1, 'grandma-shop');
   assert.ok(upgraded.ownedDecor.includes('rug-tapestry') && upgraded.ownedDecor.includes('cushion-floral'));
+});
+
+test('30 new travel items (14 foods, 12 tools, 13 wishes), synergy routing, halfway postcard delivery, and empty-bag stroll', () => {
+  // 1. Exact catalog counts: 4+10=14 foods, 2+10=12 tools, 3+10=13 wishes
+  assert.equal(FOOD_ITEM_IDS.length, 14);
+  assert.equal(TOOL_ITEM_IDS.length, 12);
+  assert.equal(WISH_ITEM_IDS.length, 13);
+  assert.ok(SYNERGIES.length >= 20);
+
+  // 2. Shop purchase works for new foods, permanent tools, and permanent wishes (and blocks duplicate permanents)
+  let s = syncWalletCoins(createInitialState(), 2000);
+  const bFood = buyItem(s, 'food-nang');
+  assert.equal(bFood.ok, true);
+  assert.equal(bFood.state.inventory['food-nang'], 1);
+  const bTool = buyItem(bFood.state, 'tool-compass');
+  assert.equal(bTool.ok, true);
+  assert.equal(buyItem(bTool.state, 'tool-compass').ok, false, 'permanent tool cannot be bought twice');
+  const bWish = buyItem(bTool.state, 'wish-snowflake');
+  assert.equal(bWish.ok, true);
+  assert.equal(buyItem(bWish.state, 'wish-snowflake').ok, false, 'permanent wish cannot be bought twice');
+
+  // 3. New synergy combo (芝麻烤馕 + 黄铜老罗盘 -> 敦煌) steers forecast & actual trip cleanly
+  const packedSyn = packBag(bWish.state, { food: 'food-nang', tool: 'tool-compass', wish: null });
+  const fcSyn = getBagRouteForecast(packedSyn, packedSyn.pack);
+  assert.equal(fcSyn.mode, 'synergy');
+  assert.match(fcSyn.headline, /敦煌/);
+  const sentSyn = sendOffNow(packedSyn);
+  assert.equal(sentSyn.departed, true);
+  assert.equal(sentSyn.isEmptyBag, false);
+  assert.equal(sentSyn.state.trip.cardId, 'cn-dunhuang');
+
+  // Postcard stays unsent before 52% mark, arrives at 52% mark while still away, returns home at 100%
+  const beforeHalf = advanceRealClock(sentSyn.state, sentSyn.state.trip.postcardAt - 5000);
+  assert.equal(beforeHalf.postcardArrived, false);
+  assert.equal(beforeHalf.state.trip.cardSent, false);
+  const atHalf = advanceRealClock(beforeHalf.state, sentSyn.state.trip.postcardAt + 5000);
+  assert.equal(atHalf.postcardArrived, true);
+  assert.equal(atHalf.returned, false);
+  assert.equal(atHalf.state.status, 'away');
+  assert.ok(atHalf.state.postcards.some(c => c.templateId === 'cn-dunhuang'));
+  const returned = advanceRealClock(atHalf.state, atHalf.state.trip.returnAt + 5000);
+  assert.equal(returned.returned, true);
+  assert.equal(returned.state.status, 'home');
+  assert.ok(returned.state.souvenirs.length >= 1, 'packed food trip brings back shelf souvenir');
+
+  // 4. New wish alone with any food steers directly to its target region/city (水晶雪花挂坠 -> 哈尔滨)
+  const packedWish = packBag(returned.state, { food: 'onigiri', tool: null, wish: 'wish-snowflake' });
+  const sentWish = sendOffNow(packedWish);
+  assert.equal(sentWish.state.trip.cardId, 'cn-harbin');
+  const afterWish = advanceRealClock(sentWish.state, sentWish.state.trip.returnAt + 5000).state;
+  assert.ok(afterWish.postcards.some(c => c.templateId === 'cn-harbin'));
+
+  // 5. Empty-bag stroll departs cleanly for 1.5~2.5h, still sends a surprise postcard halfway, grants lighter bond XP (+12) and no rare souvenir
+  const emptyStart = createInitialState();
+  const emptyFc = getBagRouteForecast(emptyStart, { food: null, tool: null, wish: null });
+  assert.equal(emptyFc.mode, 'empty');
+  assert.match(emptyFc.durationLabel, /1\.5~2\.5/);
+  const sentEmpty = sendOffNow(emptyStart);
+  assert.equal(sentEmpty.departed, true);
+  assert.equal(sentEmpty.isEmptyBag, true);
+  assert.equal(sentEmpty.state.trip.isEmptyBag, true);
+  assert.equal(sentEmpty.state.trip.souvenirId, null, 'empty-bag stroll does not drop rare shelf souvenir');
+  const emptyDurHours = (sentEmpty.state.trip.returnAt - sentEmpty.state.trip.departedAt) / HOUR;
+  assert.ok(emptyDurHours >= 1.49 && emptyDurHours <= 2.51, `empty-bag duration ${emptyDurHours}h in 1.5~2.5h`);
+  const emptyHalf = advanceRealClock(sentEmpty.state, sentEmpty.state.trip.postcardAt + 2000);
+  assert.equal(emptyHalf.postcardArrived, true, 'empty-bag stroll still sends back a surprise postcard at halfway');
+  const emptyHome = advanceRealClock(emptyHalf.state, emptyHalf.state.trip.returnAt + 2000);
+  assert.equal(emptyHome.returned, true);
+  assert.equal(emptyHome.state.status, 'home');
+  assert.equal(emptyHome.state.souvenirs.length, 0, 'empty-bag stroll brings no shelf souvenir');
 });
