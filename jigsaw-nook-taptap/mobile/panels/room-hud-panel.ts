@@ -47,7 +47,7 @@ export function drawRoomPanelView(this:AppHost){
   if(this.completionFx)this.drawCompletionTransition();this.drawSettleButton();
   if(!room.connected||room.networkDegraded)this.drawReconnectBanner(room);
   this.drawStoryIntro();
-  if(!this.storyIntro){if(this.roomGuideStep)this.drawRoomGuide();else if(this.imageReady&&!this.modal&&!this.roomGuideSeen()){this.roomGuideStep=1;this.invalidate();}}
+  if(!this.storyIntro){if(this.roomGuideStep)this.drawRoomGuide();else if(this.imageReady&&!this.modal&&!this.roomGuideSeen()){this.roomGuideStep=1;this.invalidate();}else if(this.shouldOfferDragOffset?.()){this.openDragOffsetModal(true);}}
  }
 
 export function drawDesktopToolsPanel(this:AppHost,x:number,y:number,safeBottom:number){

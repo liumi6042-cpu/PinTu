@@ -64,7 +64,7 @@ export function createWechatPlatform(input:PlatformConfig):Platform{
   },
   frame(fn){const host=globalThis as unknown as Host;return host.requestAnimationFrame?host.requestAnimationFrame(fn):setTimeout(()=>fn(Date.now()),16) as unknown as number;},
   cancelFrame(id){const host=globalThis as unknown as Host;if(host.cancelAnimationFrame)host.cancelAnimationFrame(id);else clearTimeout(id);},
-  onInput(fn){const handlers=([['Start','down'],['Move','move'],['End','up'],['Cancel','cancel']] as const).map(([name,type])=>{const listener=(event:Host)=>fn({type,points:(event.touches||[]).map(point),changed:(event.changedTouches||[]).map(point)} as Input);return subscribe('onTouch'+name,'offTouch'+name,listener);});return()=>handlers.forEach(off=>off());},
+  onInput(fn){const handlers=([['Start','down'],['Move','move'],['End','up'],['Cancel','cancel']] as const).map(([name,type])=>{const listener=(event:Host)=>fn({type,points:(event.touches||[]).map(point),changed:(event.changedTouches||[]).map(point),pointerKind:'touch'} as Input);return subscribe('onTouch'+name,'offTouch'+name,listener);});return()=>handlers.forEach(off=>off());},
   onResize(fn){return subscribe('onWindowResize','offWindowResize',fn);},
   onHide(fn){return subscribe('onHide','offHide',()=>{audioPlayback.setHidden(true);fn();});},
   onShow(fn){return subscribe('onShow','offShow',result=>{audioPlayback.setHidden(false);fn(queryOf(result?.query));});},

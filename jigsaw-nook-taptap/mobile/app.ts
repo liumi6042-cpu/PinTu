@@ -41,9 +41,11 @@ import type {AssistanceGrant} from '../lib/assistance-policy';
 import {REDEEM_GROUP_HINT,REDEEM_WECHAT_HINT,CAT_PAW_WECHAT_TEXT,REDEEM_MAX_LENGTH,redeemAnswered,redeemErrorText,redeemInput,redeemSummary,type RedeemGrant} from './redeem';
 import {LagMonitor,PLAYER_QQ_GROUP,PLAYER_QQ_GROUP_COPY_HINT,deviceEnvironmentSummary} from './lag-monitor';
 import {WELCOME_ENABLED_KEY,WELCOME_STORAGE_KEY,pickWelcomeLine,readWelcomeRecord,welcomeDue,welcomeSlot,welcomeSlotKey,welcomeStart,welcomeTieIn,type WelcomeSlot,type WelcomeTieIn} from './welcome-greeting';
+import {DEFAULT_DRAG_OFFSET,OFF_DRAG_OFFSET,dragOffsetSummary,normalizeDragOffsetConfig,readDragOffsetPreference,saveDragOffsetPreference,type DragOffsetConfig} from './drag-offset';
 
 import {type AlbumFilter,type AppHost,type Direction,type PerformanceMode,type Modal,type PrivacyRequest,type RecentPlayer,type RoomListing,type PublicMessage,type SharedPhoto,type WebPage,type ListView,directions,themeOptions,counts,contentMaxWidth,settingsTipKey,phrases,NEWER_PHRASE_ID,photoMap,packed,errorText,taskCoinsText,clamp,seatLimit,VIEW_LOCK_KEY,LOCK_BUTTON_KEY,MINIMAP_KEY,TEAMMATE_SOUND_KEY,ADMIN_DIAG_KEY,WECHAT_PACKAGE_VERSION,CHAT_BUBBLE_ARM_MS,ORGANIZE_CONFIRM_MS,inside,roomListKey,messageListKey} from './panels/shared';
 import {drawSavedRoomPanel,drawHistoryGridPanel,drawHistoryPreviewPanel,drawHistoryWindowPanel,drawRedeemPanel,drawWeeklyGiftPanel,drawLoginLogPanel,drawPrivacyChoicePanel,drawPolicyPanel,drawWelcomeHeroPanel,drawWelcomeArtPanel,drawWelcomePanel,drawOrientationPickerPanel,drawCustomUploadNoticePanel} from './panels/modals-panel';
+import {createDragOffsetModalState,drawDragOffsetPanel,inputDragOffsetPanel,type DragOffsetModalState} from './panels/drag-offset-panel';
 import {drawInviteBannerPanel,drawInviteFriendsPanel,drawFriendsPanel,drawLoadingPanel,drawLobbyStartupPanel,drawLobbyPanel,drawDailyHeroPanel,drawContinueRoomPanel,drawLobbyActionsPanel,drawCommunityBannerPanel,drawRoomHeaderPanel,drawChipsPanel,drawRoomGridPanel,drawRoomCardPanel,drawGalleryPanel,drawPhotoCardPanel,drawCreatePanelView,drawPictureButtonPanel} from './panels/lobby-gallery-panel';
 import {drawChapterPanel,openLevelComicPanel,turnComicPanel,advanceComicPanel,drawLevelComicPanel,inputComicPanel,beginStoryIntroPanel,storyRoomVariantPanel,drawStoryIntroPanel} from './panels/story-panel';
 import {drawTasksPanel,drawTasksPagePanel,drawSuppliesPanel,drawWebSuppliesPanel,drawTaskWindowPanel} from './panels/tasks-supplies-panel';
@@ -52,7 +54,7 @@ import {drawRoomPanelView,drawDesktopToolsPanel,drawToolColumnPanel,drawLandscap
 import {storyCompletionLinesPanel,drawCompletionTransitionPanel,drawSettleButtonPanel,drawCompletionSeatPanel,drawCompletionSeatsPanel,drawCompletionPicturePanel,drawCompletionBarPanel,drawCompletionContentPanel,drawLandscapeCompletionPanel,drawCompletionEffectsPanel} from './panels/completion-panel';
 
 /** Shown under 更多 so testers can tell which package they are running; bump it with every TapTap package. */
-const CLIENT_PACKAGE_VERSION='v53.53';
+const CLIENT_PACKAGE_VERSION='v53.54';
 /** Server /api/mobile/gifts/open validates 1..20 gifts per request; larger bulk opens are split into sequential batches. */
 const GIFT_OPEN_BATCH_LIMIT=20;
 
@@ -147,6 +149,10 @@ export class GameApp{
  private performanceInfoEnabled=false;
  private teammateSoundEnabled=true;
  private adminDiagEnabled=false;private adminDiagExpanded=false;
+ private dragOffsetConfig:DragOffsetConfig={...DEFAULT_DRAG_OFFSET};
+ private dragOffsetConfigured=false;
+ private dragOffsetOffered=false;
+ private dragOffsetModal:DragOffsetModalState|null=null;
  private lagMonitor?:LagMonitor;
  private get lag(){return this.lagMonitor??=new LagMonitor();}
  private get communityGroupVisible(){return this.platform.config?.id!=='wechat';}
@@ -269,6 +275,7 @@ export class GameApp{
   try{this.minimapEnabled=platform.storage.get(MINIMAP_KEY)==='1';}catch{}
   try{this.teammateSoundEnabled=platform.storage.get(TEAMMATE_SOUND_KEY)!=='0';}catch{}
   try{this.adminDiagEnabled=platform.storage.get(ADMIN_DIAG_KEY)==='1';}catch{}
+  {const pref=readDragOffsetPreference(platform.storage);this.dragOffsetConfig={direction:pref.direction,distance:pref.distance};this.dragOffsetConfigured=pref.configured;}
   this.audioSettings=new AudioSettings(platform);
   this.telemetry=platform.createTelemetry?.();
   this.social=new SocialPanel(client,{invalidate:()=>this.invalidate(),note:message=>this.note(message),joinRoom:(id,invite)=>this.enterRoom(id,invite),room:()=>this.socialRoom(),snapshot:state=>this.socialSnapshot(state)});
@@ -623,7 +630,40 @@ export class GameApp{
  private selectAlbum(id:string){this.changeListView(()=>{this.albumId=id;});}
  private exitRoom(){if((this.offlineRoom||this.room?.ticket.cachedOffline)&&!this.ready){const recovered=!this.offlineRoom&&this.room?.connected===true;this.leaveRoom();this.roomReturn=null;this.roomReturnStack=[];this.roomReturnFrames=[];this.routeStack=[];this.routeFrames=[];if(recovered){this.offline.active=false;this.route='lobby';this.scroll=0;this.modal=null;void this.start();this.invalidate();}else if(this.offline.catalog)this.enterOffline();else{this.route='lobby';this.scroll=0;this.modal=null;this.invalidate();}return;}this.ensureListOwner();const level=this.offlineRoom?undefined:this.room?.snapshot.levelId,clear=this.room?.snapshot.mobileResult?.levelClear,complete=clear&&(clear.chapterComplete||clear.nextLevelId===null),nextLevelId=complete?clear?.nextLevelId:null,nextChapter=this.chapterForLevel(nextLevelId),target=this.roomReturn;if(nextLevelId)this.storyChapterId=nextChapter?.id??null;this.leaveRoom();this.roomReturn=null;this.routeStack=target?this.roomReturnStack:[];this.routeFrames=target?this.roomReturnFrames:[];this.roomReturnStack=[];this.roomReturnFrames=[];if(level){// Back to the story page while the played chapter still has unfinished levels, in any chapter.
 const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels.some(item=>item.status!=='cleared'):!!this.beginnerChapter);if(resume&&played)this.storyChapterId=played.id;this.navigate(nextLevelId||resume?'chapter':'lobby');}else if(target){this.restoreListView(target);this.finishNavigation();}else this.navigate('lobby');}
- private closeModal(){if(this.modal==='orientation'){this.confirmOrientation();return;}if(this.modal==='welcome'){this.closeWelcome();return;}if(this.modal==='levelComic'){const back=this.comicPage?.returnTo;this.showModal(back&&this.room?'completion':null);return;}if(this.modal==='completion'&&(this.offlineRoom||this.room?.snapshot.levelId))this.exitRoom();else this.showModal(null);}
+ private get touchDragOffsetAvailable(){return this.layout!=='desktop'&&this.platform.tapPcHost?.()!==true;}
+ private shouldOfferDragOffset(){
+  return this.touchDragOffsetAvailable&&!this.dragOffsetConfigured&&!this.dragOffsetOffered&&this.route==='room'&&this.imageReady&&!this.modal&&!this.storyIntro&&!this.roomGuideStep&&this.roomGuideSeen()&&!this.completionFx&&!this.nineGridRoom&&!this.platform.config.previewTestRoom&&!(this.room?.completedAt??this.room?.snapshot?.completedAt);
+ }
+ private openDragOffsetModal(firstTime:boolean){
+  if(firstTime)this.dragOffsetOffered=true;
+  this.dragOffsetModal=createDragOffsetModalState(this.dragOffsetConfig??DEFAULT_DRAG_OFFSET,firstTime);
+  this.showModal('dragOffset');
+ }
+ private applyDragOffset(config:DragOffsetConfig,silent=false){
+  const saved=saveDragOffsetPreference(this.platform.storage,normalizeDragOffsetConfig(config),true);
+  this.dragOffsetConfig={direction:saved.direction,distance:saved.distance};
+  this.dragOffsetConfigured=true;
+  if(this.board)this.board.dragOffset=this.touchDragOffsetAvailable?this.dragOffsetConfig:OFF_DRAG_OFFSET;
+  this.dragOffsetModal=null;
+  if(this.modal==='dragOffset')this.showModal(null);
+  if(!silent)this.note(saved.direction==='off'?'已关闭拖动防遮挡，可在设置中随时开启':'拖动防遮挡已设为：'+dragOffsetSummary(this.dragOffsetConfig));
+  this.invalidate();
+ }
+ private dismissDragOffsetModal(){
+  const first=this.dragOffsetModal?.firstTime===true;
+  this.dragOffsetModal=null;
+  if(first){
+   const saved=saveDragOffsetPreference(this.platform.storage,this.dragOffsetConfig??DEFAULT_DRAG_OFFSET,true);
+   this.dragOffsetConfig={direction:saved.direction,distance:saved.distance};
+   this.dragOffsetConfigured=true;
+   if(this.board)this.board.dragOffset=this.touchDragOffsetAvailable?this.dragOffsetConfig:OFF_DRAG_OFFSET;
+   this.showModal(null);
+   if(saved.direction!=='off')this.note('已启用拖动防遮挡（'+dragOffsetSummary(this.dragOffsetConfig)+'），可在设置中随时修改');
+   return;
+  }
+  this.showModal(null);
+ }
+ private closeModal(){if(this.modal==='orientation'){this.confirmOrientation();return;}if(this.modal==='welcome'){this.closeWelcome();return;}if(this.modal==='dragOffset'){this.dismissDragOffsetModal();return;}if(this.modal==='levelComic'){const back=this.comicPage?.returnTo;this.showModal(back&&this.room?'completion':null);return;}if(this.modal==='completion'&&(this.offlineRoom||this.room?.snapshot.levelId))this.exitRoom();else this.showModal(null);}
  private filterView:ListView|null=null;
  private finishFilters(){const changed=this.filterView&&this.listViewKey(this.filterView)!==this.listViewKey();if(changed){this.scroll=0;if(this.route==='lobby'){const serverChanged=this.filterView!.direction!==this.direction||this.filterView!.filterCount!==this.filterCount||this.filterView!.openOnly!==this.openOnly||this.filterView!.activeOnly!==this.activeOnly;if(serverChanged){this.lobbySerial++;this.rooms=[];this.lobbyCursor=null;void this.loadLobby();}}}this.filterView=null;}
  /** Phones: a drag that starts on a control floating over the table (任务, chat bubble, tools button, landscape top bar)
@@ -635,10 +675,10 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
   if(input.points.length!==1||!inside(this.roomArea,p.x,p.y)||Math.hypot(point.x-p.x,point.y-p.y)<DRAG_SLOP)return false;
   if(layout==='phonePortrait'&&this.toolsOpen||layout==='phoneLandscape'&&this.landscapeToolsOpen&&inside(this.roomToolsArea,p.x,p.y))return false;
   this.stage.input({type:'cancel',points:[],changed:input.changed});p.board=true;
-  const origin={id:point.id,x:p.x,y:p.y};this.board.input({type:'down',points:[origin],changed:[origin]});return true;
+  const origin={id:point.id,x:p.x,y:p.y};this.board.input({type:'down',points:[origin],changed:[origin],pointerKind:input.pointerKind});return true;
  }
  private clearRoomPointer(){this.cursor?.point(null);this.board?.input({type:'cancel',points:[],changed:[]});this.pointer=null;this.cursorVisible=false;}
- private showModal(modal:Modal){if(this.orientationEntryPending&&modal!=='orientation')return;if(modal==='completion'&&this.modal!=='completion'){void this.loadRetention(true);if(!this.collection&&!this.offlineRoom&&this.room?.snapshot.levelId)void this.loadCollection();}if(modal!=='weeklyGift')this.weeklyGrant=null;if((this.offlineRoom||this.offline?.active&&!this.ready)&&modal&&!['orientation','completion','levelComic','tools','packPreview'].includes(modal)){this.note(OFFLINE_REQUIRED);return;}const previous=this.modal;if(modal!=='levelComic'){this.releaseComicBack();this.comicClosePress=null;this.comicGesture=null;this.comicPage=null;this.comicDrag=0;this.comicSnap=undefined;this.comicHintUntil=0;this.stopStoryFrame();}if(this.modal==='playerCard'&&modal!=='playerCard'){this.cardCode='';this.cardCache.clear();}this.cancelChatPress();this.stage.input({type:'cancel',points:[],changed:[]});if(modal)this.clearRoomPointer();if(this.modal==='social'&&modal!=='social')this.social.close();if(this.modal==='filters'&&modal!=='filters')this.finishFilters();if(modal==='filters'&&this.modal!=='filters')this.filterView=this.saveListView();if(this.modal==='packPreview'&&modal!=='packPreview')this.previewReadOnly=false;this.modal=modal;if(modal==='levelComic'&&previous!=='levelComic')this.comicBack=this.platform.onBack?.(()=>{if(this.modal!=='levelComic')return false;this.closeModal();return true;});this.cheer?.setActive(modal==='completion'||!!this.completionFx);if(modal!=='completion')this.stopCheers();this.modalScroll=modal==='chat'?Number.MAX_SAFE_INTEGER:0;this.modalExtent=0;if(modal==='social')this.social.open();if(modal==='invite'){void this.social.refresh();void this.loadRecentPlayers();}if(modal==='chat'){this.chatSeen=this.chatCursor;void this.loadChat();}if(modal==='privacyRequests')void this.loadPrivacyRequests();if(modal==='history'){if(previous!=='history'&&previous!=='manage')this.historyTab='drafts';this.historyPreview=null;void this.loadRoomHistory();}if(modal==='manage')void this.client.refresh().catch(error=>this.note(errorText(error)));this.invalidate();if(modal==='invite'||modal==='tasks')void this.loadTasks();if(modal==='completion')this.setCompletionPhase('popup');else if(previous==='completion')this.setCompletionPhase('closed');}
+ private showModal(modal:Modal){if(this.orientationEntryPending&&modal!=='orientation')return;if(modal==='completion'&&this.modal!=='completion'){void this.loadRetention(true);if(!this.collection&&!this.offlineRoom&&this.room?.snapshot.levelId)void this.loadCollection();}if(modal!=='weeklyGift')this.weeklyGrant=null;if((this.offlineRoom||this.offline?.active&&!this.ready)&&modal&&!['orientation','completion','levelComic','tools','packPreview','dragOffset'].includes(modal)){this.note(OFFLINE_REQUIRED);return;}const previous=this.modal;if(modal!=='dragOffset')this.dragOffsetModal=null;if(modal!=='levelComic'){this.releaseComicBack();this.comicClosePress=null;this.comicGesture=null;this.comicPage=null;this.comicDrag=0;this.comicSnap=undefined;this.comicHintUntil=0;this.stopStoryFrame();}if(this.modal==='playerCard'&&modal!=='playerCard'){this.cardCode='';this.cardCache.clear();}this.cancelChatPress();this.stage.input({type:'cancel',points:[],changed:[]});if(modal)this.clearRoomPointer();if(this.modal==='social'&&modal!=='social')this.social.close();if(this.modal==='filters'&&modal!=='filters')this.finishFilters();if(modal==='filters'&&this.modal!=='filters')this.filterView=this.saveListView();if(this.modal==='packPreview'&&modal!=='packPreview')this.previewReadOnly=false;this.modal=modal;if(modal==='levelComic'&&previous!=='levelComic')this.comicBack=this.platform.onBack?.(()=>{if(this.modal!=='levelComic')return false;this.closeModal();return true;});this.cheer?.setActive(modal==='completion'||!!this.completionFx);if(modal!=='completion')this.stopCheers();this.modalScroll=modal==='chat'?Number.MAX_SAFE_INTEGER:0;this.modalExtent=0;if(modal==='social')this.social.open();if(modal==='invite'){void this.social.refresh();void this.loadRecentPlayers();}if(modal==='chat'){this.chatSeen=this.chatCursor;void this.loadChat();}if(modal==='privacyRequests')void this.loadPrivacyRequests();if(modal==='history'){if(previous!=='history'&&previous!=='manage')this.historyTab='drafts';this.historyPreview=null;void this.loadRoomHistory();}if(modal==='manage')void this.client.refresh().catch(error=>this.note(errorText(error)));this.invalidate();if(modal==='invite'||modal==='tasks')void this.loadTasks();if(modal==='completion')this.setCompletionPhase('popup');else if(previous==='completion')this.setCompletionPhase('closed');}
  private get ownRoomLimit(){return this.formalWeb?3:5;}
  private get ownedRoomCount(){return (this.client.profile?.ownedRooms??[]).filter(room=>!room.completed).length;}
  private async loadRoomHistory(){
@@ -947,7 +987,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
   }
   const board=new PuzzleBoard(this.platform,room.state,this.invalidate);board.trayKey=room.snapshot.id;this.board=board;if(room.snapshot.completedAt)board.completionReveal=1;
   // 回忆变奏关: set before the room attaches, so a wind room's kept pieces are drawn where the player left them.
-  this.roomVariant=this.storyRoomVariant(ticket,room);if(this.roomVariant)board.setVariant(boardVariant(this.roomVariant,ticket.room.id));board.setTheme(this.stage.theme);board.soundUrl='assets/audio/mobile-snap.wav';board.chimeUrl='assets/audio/mobile-coin.wav';board.teammateSoundEnabled=this.teammateSoundEnabled===true;{const self=room.snapshot.members.find(member=>member.id===ticket.playerId);if(self)board.selfPlayer={name:self.name,color:self.color};}board.onNotice=message=>this.note(message);board.drawDecoration=(value,rect)=>this.stage.decoration(value,rect);board.selfDecoration=this.client.profile?.collection?.equipped??null;board.viewLocked=this.viewLocked;this.detachRoom=room.attach(board);
+  this.roomVariant=this.storyRoomVariant(ticket,room);if(this.roomVariant)board.setVariant(boardVariant(this.roomVariant,ticket.room.id));board.setTheme(this.stage.theme);board.soundUrl='assets/audio/mobile-snap.wav';board.chimeUrl='assets/audio/mobile-coin.wav';board.teammateSoundEnabled=this.teammateSoundEnabled===true;{const self=room.snapshot.members.find(member=>member.id===ticket.playerId);if(self)board.selfPlayer={name:self.name,color:self.color};}board.onNotice=message=>this.note(message);board.drawDecoration=(value,rect)=>this.stage.decoration(value,rect);board.selfDecoration=this.client.profile?.collection?.equipped??null;board.viewLocked=this.viewLocked;board.dragOffset=this.touchDragOffsetAvailable?(this.dragOffsetConfig??DEFAULT_DRAG_OFFSET):OFF_DRAG_OFFSET;this.detachRoom=room.attach(board);
   if(!offline){const cursor=new CursorClient(ticket.room.id,ticket.token,ticket.playerId,cursors=>board.setCursors(enrichCursorsFromMembers(cursors,room.snapshot.members as readonly CursorMemberMeta[])),()=>room.connected,()=>this.hidden||this.route!=='room'||this.modalBlocksInput,{retainUntilLeave:true,realtime:realtime??undefined,fetch:this.client.fetchLike,randomId:()=>this.platform.randomId(),now:()=>Date.now(),performanceNow:()=>Date.now(),subscribeVisibility:fn=>{const hide=this.platform.onHide(fn),show=this.platform.onShow(()=>fn());return()=>{hide();show();};}});this.cursor=cursor;board.onCursor=point=>cursor.point(point);cursor.start();realtime?.setHidden(this.hidden);realtime?.start();}
   this.cheer=this.cheersEnabled?new CheerClient({roomId:ticket.room.id,token:ticket.token,playerId:ticket.playerId,name:ticket.room.members.find(member=>member.id===ticket.playerId)?.name??this.client.profile?.name??'我',fetch:this.client.fetchLike,realtime,randomId:()=>{const id=this.platform.randomId().replace(/-/g,'').toLowerCase();return /^[a-f0-9]{32}$/.test(id)?id:Array.from({length:32},()=>Math.floor(Math.random()*16).toString(16)).join('');},onCheer:(cheer,own)=>this.receiveCheer(room,cheer,own)}):null;
   this.cheer?.setActive(this.modal==='completion');
@@ -1441,7 +1481,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
   const room=this.socialRoom();if(!room||room.visibility==='solo')return;this.inviteNames.set(room.id+':'+pending.code,pending.name);this.inviteQueue.enqueue(room.id,pending.code);
  }
  private socialSnapshot(state:SocialSnapshot){if(this.inviteBanner)return;const before=this.incomingInvite?.message.id;this.incomingInvite=pickIncomingInvite(state,this.inviteSeen.seen,this.room&&!this.offlineRoom?this.room.ticket.room.id:null);if(this.incomingInvite?.message.id!==before)this.invalidate();}
- private get inviteBannerAllowed(){return this.ready&&!this.offlineRoom&&!this.needsPrivacyChoice&&!this.loginLogOpen&&this.modal!=='levelComic'&&this.modal!=='orientation'&&this.modal!=='welcome';}
+ private get inviteBannerAllowed(){return this.ready&&!this.offlineRoom&&!this.needsPrivacyChoice&&!this.loginLogOpen&&this.modal!=='levelComic'&&this.modal!=='orientation'&&this.modal!=='welcome'&&this.modal!=='dragOffset';}
  private async joinInvite(invite:IncomingInvite){
   this.inviteBanner=null;this.invalidate();const message=invite.message;if(!message.roomId)return;
   void this.client.post('/api/mobile/social/messages/read',{peer:invite.peer.code,through:message.id,requestId:this.platform.randomId()}).then(()=>this.social.refresh()).catch(()=>{});
@@ -1678,7 +1718,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
   // The closed landscape tool toggle sits in the top-right corner, so the thumbnail starts below it.
   // Landscape keeps 锁定 under the corner tool toggle; the 原图 thumbnail then moves up, left of that column.
   const lockColumn=board.phoneLandscapeRoom&&this.lockButtonEnabled;board.previewThumbShift=lockColumn?54:0;board.minimapBelowReserve=board.phoneLandscapeRoom?60:0;
-  board.previewThumbInset=board.phoneLandscapeRoom&&!this.landscapeToolsOpen&&!lockColumn?this.roomHeaderTop()+101:null;board.minimapEnabled=this.minimapEnabled&&this.layout!=='desktop';board.setRect(this.roomArea);
+  board.previewThumbInset=board.phoneLandscapeRoom&&!this.landscapeToolsOpen&&!lockColumn?this.roomHeaderTop()+101:null;board.minimapEnabled=this.minimapEnabled&&this.layout!=='desktop';board.dragOffset=this.touchDragOffsetAvailable?(this.dragOffsetConfig??DEFAULT_DRAG_OFFSET):OFF_DRAG_OFFSET;board.setRect(this.roomArea);
   if(this.roomViewPending){fit();this.roomZoomBase=board.camera.z;this.roomViewPending=false;}board.draw(this.stage.ctx);
  }
  private desktopFit(board:PuzzleBoard){board.fit(false,{bottom:56,left:this.desktopToolsOpen?104:72});}
@@ -1885,9 +1925,10 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
   if(this.modal==='chat'){this.drawPublicChat();return;}
   if(this.modal==='packPreview'){this.drawPackPreview();return;}
   if(this.modal==='customUploadNotice'){drawCustomUploadNoticePanel.call(this.host);return;}
+  if(this.modal==='dragOffset'){drawDragOffsetPanel.call(this.host);return;}
   const s=this.stage,currencyHelp=this.modal==='coins'||this.modal==='fragments',v=this.currentViewport(),w=Math.min(s.w-24,currencyHelp?440:this.modal==='completion'?560:540),x=(s.w-w)/2,h=currencyHelp?Math.min(520,s.h-v.top-v.bottom-39):s.h-Math.max(v.top+15,s.h*.1)-v.bottom-24,y=currencyHelp?v.top+15+(s.h-v.top-v.bottom-39-h)/2:Math.max(v.top+15,s.h*.1);
   s.ctx.fillStyle=this.colors.overlay;s.ctx.fillRect(0,0,s.w,s.h);s.hit({x:0,y:0,w:s.w,h:s.h},()=>{});s.panel({x,y,w,h});
-  const titles:Record<Exclude<Modal,null>,string>={weeklyGift:'七日礼',levelComic:'小窝的故事',orientation:'选择屏幕方向',welcome:'欢迎回家',members:'同桌玩家',playerCard:'玩家名片',privacyRequests:'个人资料申请',redeem:'兑换码',lagFeedback:'卡顿与网络诊断',coins:'金币说明',fragments:'装饰碎片说明',tasks:'任务与礼包',albums:'选择相册',filters:this.route==='gallery'?'筛选图片':'筛选房间',settings:'玩家与设置',history:'历史拼图',manage:this.formalWeb?'我的房间':'自己的房间',invite:'邀请好友',tools:'拼图工具',chat:'同桌交流',social:this.social.title,completion:'拼图完成',purchase:'解锁主题图包',packPreview:this.previewPack?.title??'图包预览',customUploadNotice:'上传图片须知'};
+  const titles:Record<Exclude<Modal,null>,string>={weeklyGift:'七日礼',levelComic:'小窝的故事',orientation:'选择屏幕方向',welcome:'欢迎回家',members:'同桌玩家',playerCard:'玩家名片',privacyRequests:'个人资料申请',redeem:'兑换码',lagFeedback:'卡顿与网络诊断',coins:'金币说明',fragments:'装饰碎片说明',tasks:'任务与礼包',albums:'选择相册',filters:this.route==='gallery'?'筛选图片':'筛选房间',settings:'玩家与设置',history:'历史拼图',manage:this.formalWeb?'我的房间':'自己的房间',invite:'邀请好友',tools:'拼图工具',chat:'同桌交流',social:this.social.title,completion:'拼图完成',purchase:'解锁主题图包',packPreview:this.previewPack?.title??'图包预览',customUploadNotice:'上传图片须知',dragOffset:'拖动防遮挡'};
   s.text(titles[this.modal!],x+17,y+18,20,this.colors.ink,700,w-73);s.button({x:x+w-45,y:y+12,w:30,h:30},'',()=>{this.closeModal();this.invalidate();});
   // A vector cross has the same visible size and center with browser and wx fonts.
   s.icon('close',{x:x+w-42,y:y+15,w:24,h:24},this.colors.ink);
@@ -1959,7 +2000,8 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
     this.button(left,cy,width,(this.teammateSoundEnabled?'✓ ':'')+'队友拼合音效',()=>this.setTeammateSoundEnabled(!this.teammateSoundEnabled),this.teammateSoundEnabled?'berry':'cream',39);cy+=47;
     cy=this.paragraph('默认开启，同桌其他玩家拼合时也会有轻响；如想更安静可随时关闭。',left,cy,width,12)+18;
     s.text('画面',left,cy,15,this.colors.ink,750);cy+=28;this.rowOptions([['smooth','流畅'],['power-saving','省电']],this.performanceMode,left,cy,width,value=>this.setPerformanceMode(value),39);cy+=48;cy=this.paragraph(this.performanceMode==='power-saving'?'持续画面最高30帧，拖动流畅度略有降低。':'跟随设备正常刷新频率，优先保证拖动流畅。',left,cy,width,12)+18;
-    if(this.platform.config.id==='web'||this.desktop||this.platform.config.id==='taptap'){heading('操作');if(this.desktop){cy=this.paragraph('快捷键（电脑）：E 边缘 · H 提示 · B 底图 · F 适配 · '+(this.soloRoom?'R 整理 · ':'')+'T 收起/展开工具 · 空格或中键拖动平移 · 滚轮缩放 · Esc 返回',left,cy,width,12)+12;}
+    if(this.platform.config.id==='web'||this.desktop||this.platform.config.id==='taptap'||this.touchDragOffsetAvailable){heading('操作');if(this.desktop){cy=this.paragraph('快捷键（电脑）：E 边缘 · H 提示 · B 底图 · F 适配 · '+(this.soloRoom?'R 整理 · ':'')+'T 收起/展开工具 · 空格或中键拖动平移 · 滚轮缩放 · Esc 返回',left,cy,width,12)+12;}
+     if(this.touchDragOffsetAvailable){this.button(left,cy,width,'拖动防遮挡 · '+dragOffsetSummary(this.dragOffsetConfig),()=>this.openDragOffsetModal(false),'cream',39);cy+=47;cy=this.paragraph('手机拖动拼块时自动向所选方向偏移，避免手指挡住拼块。',left,cy,width,12)+14;}
      if(this.platform.config.id==='web'&&this.platform.fullscreen?.available()){this.button(left,cy,width,this.platform.fullscreen.active()?'退出全屏':'全屏',()=>void this.toggleFullscreen(),'cream',39);cy+=51;}
     if(this.canRotate){this.button(left,cy,width,this.stage.w>this.stage.h?'切换竖屏':'切换横屏',()=>void this.toggleOrientation(),'cream',39);cy+=51;}
     if(this.platform.config.id==='taptap'){this.button(left,cy,width,(this.welcomeEnabled?'✓ ':'')+'进入问候',()=>this.setWelcomeEnabled(!this.welcomeEnabled),'cream',39);cy+=47;cy=this.paragraph('每天回到小窝时，按时间段打个招呼。',left,cy,width,12)+18;}
@@ -2030,6 +2072,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
     // The table look is changed here too, so players need not leave the board to reach settings.
     s.text('桌面外观',left,cy,15,this.colors.ink,800);cy+=28;this.rowOptions(themeOptions,this.stage.theme,left,cy,width,value=>this.setTheme(value),39);cy+=56;
     if(this.canRotate){this.button(left,cy,width,this.stage.w>this.stage.h?'切换竖屏':'切换横屏',()=>void this.toggleOrientation(),'cream',40);cy+=51;}
+    if(this.touchDragOffsetAvailable){this.button(left,cy,width,'拖动防遮挡 · '+dragOffsetSummary(this.dragOffsetConfig),()=>this.openDragOffsetModal(false),'cream',40);cy+=51;}
     if(this.platform.config.id==='web'&&this.platform.fullscreen?.available()){this.button(left,cy,width,this.platform.fullscreen.active()?'退出全屏':'进入全屏',()=>void this.toggleFullscreen(),'cream',40);cy+=51;}
     const board=this.board,room=this.room;for(const [label,action]of [
      ['适配完整桌面',()=>{board?.fit();this.modal=null;this.toolsOpen=false;this.invalidate();}],
@@ -2104,6 +2147,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
   if(input.type==='move'&&this.platform.canvas.style&&point){const next=this.pointer?.board?'grabbing':this.stage.hasHit(point.x,point.y)?'pointer':this.route==='room'&&inside(this.roomArea,point.x,point.y)&&!this.modalBlocksInput?'grab':'default';if(this.platform.canvas.style.cursor!==next)this.platform.canvas.style.cursor=next;}
   if(this.modal==='levelComic')return this.inputComic(input);
   if(this.modal==='social'){this.pointer=null;this.cancelChatPress();return this.social.input(input)||this.stage.input(input);}
+  if(this.modal==='dragOffset'){this.pointer=null;this.cancelChatPress();return inputDragOffsetPanel.call(this.host,input);}
   if(input.type==='wheel'){
    if(!point)return false;this.cancelChatPress();const delta=Number.isFinite(input.deltaY)?input.deltaY!:0;
    // Keep an active board gesture intact, even when it crosses a floating panel.
