@@ -40,9 +40,11 @@ const directionOf=photo=>{const d=Number.isFinite(photo.width)&&Number.isFinite(
 export function mobileGridForPhoto(photo,count,mode='gallery'){
  const small=(mode==='level'||mode==='postcard')&&[12,16,20,24,28,30,35,40,54].includes(count);
  const d=Number.isFinite(photo.width)&&Number.isFinite(photo.height)?photo:engine.photoGuidance(photo.id);if(!d||!MOBILE_COUNTS.includes(count)&&!small)return null;
+ if(!small&&count>=engine.HIGH_PIECES_MIN_COUNT&&d.width*d.height<engine.HIGH_PIECES_MIN_IMAGE_PIXELS)return null;
  const fitted=engine.gridForDimensions(d.width,d.height,count);if(!fitted)return null;
- if(small||fitted.count>=48&&fitted.count<=500)return fitted;
- const ratio=d.width/d.height,floor=count<=108?20:30,span=Math.ceil(Math.sqrt(count*Math.max(ratio,1/ratio)))*2+4;let best=null;
+ if(small)return fitted;
+ if(fitted.count>=48&&fitted.count<=500)return engine.supportsHighResolutionPieces(d.width,d.height,count,fitted.pixels)?fitted:null;
+ const ratio=d.width/d.height,floor=count>=engine.HIGH_PIECES_MIN_COUNT?engine.highResolutionMinPiecePixels(count):count<=108?20:30,span=Math.ceil(Math.sqrt(count*Math.max(ratio,1/ratio)))*2+4;let best=null;
  for(let rows=2;rows<=span;rows++)for(let cols=2;cols<=span;cols++){
   const total=cols*rows,pixels=Math.min(Math.floor(d.width/cols),Math.floor(d.height/rows));
   if(total<48||total>500||Math.abs(total-count)>count*.15||pixels<floor)continue;
@@ -1156,11 +1158,11 @@ export function createMobileService(options={}){
    else if(mode==='daily')photo=dailyContent?.select(now)??engine.dailyPuzzle(dailyClock(now));
    else if(mode==='random'){
     if(input.imageId)fail(400,'RANDOM_IMAGE_NOT_SELECTABLE','随机模式不能指定图片');
-    const pool=galleryPhotos(now).filter(photo=>{const bound={...photo,...creationArtwork(photo,pieces,request)};return collection.randomAllowed(p.id,photo.id,now)&&mobileGridForPhoto(bound,pieces)&&(direction==='all'||directionOf(bound)===direction);});if(!pool.length)fail(400,'NO_IMAGE_AVAILABLE','该条件下没有可用图片');photo=pool[randomInt(0,pool.length)];
+    const pool=galleryPhotos(now).filter(photo=>{const bound={...photo,...creationArtwork(photo,pieces,request)};return collection.randomAllowed(p.id,photo.id,now)&&mobileGridForPhoto(bound,pieces)&&(direction==='all'||directionOf(bound)===direction);});if(!pool.length)fail(400,'NO_IMAGE_AVAILABLE',pieces>=engine.HIGH_PIECES_MIN_COUNT?'该条件下暂无清晰度足够拼'+pieces+'片的高清图片，请换方向或降低片数':'该条件下没有可用图片');photo=pool[randomInt(0,pool.length)];
    }else photo=galleryPhotos(now).find(p=>p.id===input.imageId);
    if(!photo)fail(400,'INVALID_IMAGE','请选择可用图片');
    if(!web&&mode==='selected'&&collection.packedImageIds(now).includes(photo.id)&&!collection.freeImageIds(now).includes(photo.id)&&!collection.ownsImage(p.id,photo.id,now))fail(403,'PACK_LOCKED',collection.albumOf(photo.id,now)?.id&&AD_UNLOCK_ALBUM_IDS.has(collection.albumOf(photo.id,now).id)?'这张图看两次广告就能解锁（每日限 '+AD_UNLOCK_DAILY_UNLOCK_LIMIT+' 张），解锁后再来开拼':'这张图在未解锁的图包里，请先解锁图包');
-   const artwork=creationArtwork(photo,pieces,request),grid=mobileGridForPhoto({...photo,...artwork},pieces,mode);if(!grid)fail(400,'UNSUPPORTED_RESOLUTION','图片不支持该片数');
+   const artwork=creationArtwork(photo,pieces,request),grid=mobileGridForPhoto({...photo,...artwork},pieces,mode);if(!grid)fail(400,'UNSUPPORTED_RESOLUTION',pieces>=engine.HIGH_PIECES_MIN_COUNT?'当前图片清晰度暂不支持'+pieces+'片，请选择较少片数或高清图片':'图片不支持该片数');
    if(mode==='daily'){
     const today=engine.dailyPuzzleDate(dailyClock(now));
     if(visibility==='public'){
