@@ -44,10 +44,11 @@ import type {AssistanceGrant} from '../lib/assistance-policy';
 import {REDEEM_GROUP_HINT,REDEEM_WECHAT_HINT,CAT_PAW_WECHAT_TEXT,REDEEM_MAX_LENGTH,redeemAnswered,redeemErrorText,redeemInput,redeemSummary,type RedeemGrant} from './redeem';
 import {LagMonitor,PLAYER_QQ_GROUP,PLAYER_QQ_GROUP_COPY_HINT,deviceEnvironmentSummary} from './lag-monitor';
 import {WELCOME_ENABLED_KEY,WELCOME_STORAGE_KEY,pickWelcomeLine,readWelcomeRecord,welcomeDue,welcomeSlot,welcomeSlotKey,welcomeStart,welcomeTieIn,type WelcomeSlot,type WelcomeTieIn} from './welcome-greeting';
+import {CONNECTION_NOTICE_DISCONNECT_MS,isConnectivityFailure,routeHostLabel,storageApiScope,type ServerRouteKind} from './server-routes';
 import {DEFAULT_DRAG_OFFSET,OFF_DRAG_OFFSET,dragOffsetSummary,normalizeDragOffsetConfig,readDragOffsetPreference,saveDragOffsetPreference,type DragOffsetConfig} from './drag-offset';
 
 import {type AlbumFilter,type AppHost,type Direction,type PerformanceMode,type Modal,type PrivacyRequest,type RecentPlayer,type RoomListing,type PublicMessage,type SharedPhoto,type WebPage,type ListView,directions,themeOptions,counts,contentMaxWidth,settingsTipKey,phrases,NEWER_PHRASE_ID,photoMap,packed,errorText,taskCoinsText,clamp,seatLimit,VIEW_LOCK_KEY,LOCK_BUTTON_KEY,MINIMAP_KEY,TEAMMATE_SOUND_KEY,ADMIN_DIAG_KEY,WECHAT_PACKAGE_VERSION,CHAT_BUBBLE_ARM_MS,ORGANIZE_CONFIRM_MS,inside,roomListKey,messageListKey} from './panels/shared';
-import {drawSavedRoomPanel,drawHistoryGridPanel,drawHistoryPreviewPanel,drawHistoryWindowPanel,drawRedeemPanel,drawWeeklyGiftPanel,drawLoginLogPanel,drawPrivacyChoicePanel,drawPolicyPanel,drawWelcomeHeroPanel,drawWelcomeArtPanel,drawWelcomePanel,drawOrientationPickerPanel,drawCustomUploadNoticePanel} from './panels/modals-panel';
+import {drawSavedRoomPanel,drawHistoryGridPanel,drawHistoryPreviewPanel,drawHistoryWindowPanel,drawRedeemPanel,drawWeeklyGiftPanel,drawLoginLogPanel,drawPrivacyChoicePanel,drawPolicyPanel,drawWelcomeHeroPanel,drawWelcomeArtPanel,drawWelcomePanel,drawOrientationPickerPanel,drawCustomUploadNoticePanel,drawConnectionNoticePanel} from './panels/modals-panel';
 import {createDragOffsetModalState,drawDragOffsetPanel,inputDragOffsetPanel,type DragOffsetModalState} from './panels/drag-offset-panel';
 import {drawInviteBannerPanel,drawInviteFriendsPanel,drawFriendsPanel,drawLoadingPanel,drawLobbyStartupPanel,drawLobbyPanel,drawDailyHeroPanel,drawContinueRoomPanel,drawLobbyActionsPanel,drawCommunityBannerPanel,drawRoomHeaderPanel,drawChipsPanel,drawRoomGridPanel,drawRoomCardPanel,drawGalleryPanel,drawPhotoCardPanel,drawCreatePanelView,drawPictureButtonPanel} from './panels/lobby-gallery-panel';
 import {drawChapterPanel,openLevelComicPanel,turnComicPanel,advanceComicPanel,drawLevelComicPanel,inputComicPanel,beginStoryIntroPanel,storyRoomVariantPanel,drawStoryIntroPanel} from './panels/story-panel';
@@ -57,7 +58,7 @@ import {drawRoomPanelView,drawDesktopToolsPanel,drawToolColumnPanel,drawLandscap
 import {storyCompletionLinesPanel,drawCompletionTransitionPanel,drawSettleButtonPanel,drawCompletionSeatPanel,drawCompletionSeatsPanel,drawCompletionPicturePanel,drawCompletionBarPanel,drawCompletionContentPanel,drawLandscapeCompletionPanel,drawCompletionEffectsPanel} from './panels/completion-panel';
 
 /** Shown under 更多 so testers can tell which package they are running; bump it with every TapTap package. */
-const CLIENT_PACKAGE_VERSION='v53.54';
+const CLIENT_PACKAGE_VERSION='v53.55';
 /** Server /api/mobile/gifts/open validates 1..20 gifts per request; larger bulk opens are split into sequential batches. */
 const GIFT_OPEN_BATCH_LIMIT=20;
 
@@ -170,6 +171,11 @@ export class GameApp{
  private lastRoomInputAt=0;
  private get nineGridAvailable(){return this.platform.config.id==='taptap'&&this.client.profile?.taptap?.diagnostics===true||this.platform.config.id==='web'&&this.client.config.identityMode==='web-cookie'&&this.client.profile?.diagnostics===true;}
  private get adminDiagnosticsAllowed(){return this.platform.config.development===true||this.nineGridAvailable;}
+ private get serverRouteSwitchAvailable(){return this.adminDiagnosticsAllowed&&this.client.hasFallbackRoute;}
+ private roomDisconnectedSince=0;
+ private roomDisconnectNoticed=false;
+ private connectionNoticeReason='';
+ private routeSwitching=false;
  /** Room network & lag diagnostics floating pill is open to all players (opt-in from Settings or lag prompt). */
  private get roomDiagnosticsAllowed(){return true;}
  private get nineGridRoom(){return (this.room?.snapshot as (RoomTicket['room']&{diagnostic?:boolean})|undefined)?.diagnostic===true;}
@@ -254,7 +260,7 @@ export class GameApp{
    ...(peerList.length?[`previewPeers=${peerList.map(p=>`${p.name}:${p.total}(${p.hz}/s)`).join(', ')}`]:[]),
    ...(missingList.length?[`previewMissing=${missingList.join(',')}`]:[]),
    ...(d?.platformLastSendError?[`platformLastSendError=${String(d.platformLastSendError)}`]:[]),
-   `apiBase=${this.platform.config.apiBase}`,
+   `apiBase=${this.platform.config.apiBase} route=${this.client.activeRoute}(${this.client.activeServerRole})`,
    ...(this.communityGroupVisible?[`feedback=请粘贴发送至玩家交流 QQ 群 ${PLAYER_QQ_GROUP}`]:[]),
   ];
   return {pill,verticalLines,lines,copyText:copyLines.join('\n'),wsConnected:wsConnected||localSolo||offline||localTest,lag};
@@ -278,8 +284,9 @@ export class GameApp{
   try{const consent=JSON.parse(platform.storage.get(MOBILE_PRIVACY_CONSENT_KEY)||'null');this.privacyAccepted=consent?.version===MOBILE_PRIVACY_VERSION&&consent?.necessary===true&&consent?.hongKongStorage===true;}catch{}
   try{this.settingsTipSeen=platform.storage.get(settingsTipKey)==='1';}catch{}
   this.shareReward=new TaskShareReward(platform,requestId=>client.post<MobileInviteShareResult>('/api/mobile/invitations/share',{requestId,shared:true}));
-  const saved=platform.storage.get('jigsaw:shared:theme:'+platform.config.apiBase);stage.setTheme(isThemeId(saved)?saved:'light');if(platform.canvas.style)platform.canvas.style.colorScheme=stage.theme==='dark'?'dark':'light';
-  this.renderMode=platform.storage.get('jigsaw:shared:performance:'+platform.config.apiBase)==='power-saving'?'power-saving':'smooth';
+  const storageScope=storageApiScope(platform.config);
+  const saved=platform.storage.get('jigsaw:shared:theme:'+storageScope);stage.setTheme(isThemeId(saved)?saved:'light');if(platform.canvas.style)platform.canvas.style.colorScheme=stage.theme==='dark'?'dark':'light';
+  this.renderMode=platform.storage.get('jigsaw:shared:performance:'+storageScope)==='power-saving'?'power-saving':'smooth';
   this.roomPanelCollapsed=platform.storage.get('jigsaw:room-panel-collapsed:v1')==='1';
   this.desktopToolsOpen=platform.storage.get('jigsaw:desktop-tools-open:v1')!=='0';
   this.landscapeToolsOpen=platform.storage.get('jigsaw:landscape-tools-open:v1')==='1';
@@ -456,9 +463,9 @@ export class GameApp{
  private get cheersEnabled(){return !this.localOnlyRoom&&this.client.config.capabilities.cheers!==false;}
  private rewardText(energy:number,xp:number,coins=0){return [this.energyEnabled&&energy>0?'体力 +'+energy:'',xp>0?'经验 +'+xp:'',coins>0?'金币 +'+coins:''].filter(Boolean).join(' · ')||'暂无可领取奖励';}
  private giftVisible(gift:{energyMax?:number;xp?:number;xpMax?:number;coins?:number;coinsMax?:number}){return this.energyEnabled||(gift.xpMax??gift.xp??0)>0||(gift.coinsMax??gift.coins??0)>0;}
- private setTheme(theme:ThemeId){this.stage.setTheme(theme);this.board?.setTheme(theme);if(this.platform.canvas.style)this.platform.canvas.style.colorScheme=theme==='dark'?'dark':'light';this.platform.storage.set('jigsaw:shared:theme:'+this.platform.config.apiBase,theme);this.invalidate();}
+ private setTheme(theme:ThemeId){this.stage.setTheme(theme);this.board?.setTheme(theme);if(this.platform.canvas.style)this.platform.canvas.style.colorScheme=theme==='dark'?'dark':'light';this.platform.storage.set('jigsaw:shared:theme:'+storageApiScope(this.platform.config),theme);this.invalidate();}
  get performanceMode():PerformanceMode{return this.renderMode??'smooth';}
- private setPerformanceMode(mode:PerformanceMode){if(this.performanceMode===mode)return;this.renderMode=mode;this.platform.storage.set('jigsaw:shared:performance:'+this.platform.config.apiBase,mode);this.invalidate();}
+ private setPerformanceMode(mode:PerformanceMode){if(this.performanceMode===mode)return;this.renderMode=mode;this.platform.storage.set('jigsaw:shared:performance:'+storageApiScope(this.platform.config),mode);this.invalidate();}
  private invalidate=()=>this.stage.invalidate();
  private ownerKey(){return this.client.authRequired?'':this.client.account?.id??this.client.profile?.code??'';}
  private get viewRequests(){return this.pendingViews??=new ViewRequests();}
@@ -491,6 +498,22 @@ export class GameApp{
   const clock=this.route==='room'?(['hint','underlay'] as const).map(kind=>{const grant=this.activeAid(kind);return grant?kind==='hint'&&grant.lasting?'已开启':Math.max(0,Math.ceil((grant.expiresAt-now)/1000)):0;}).join(':'):'';
   if(clock!==this.lastAidClock){this.lastAidClock=clock;changed=true;}
   if(this.route==='room'&&this.room&&!this.room.connected)changed=true;
+  if(this.route==='room'&&this.room&&!this.localOnlyRoom&&!this.room.localPlay){
+   if(!this.room.connected){
+    if(!this.roomDisconnectedSince)this.roomDisconnectedSince=now;
+    if(!this.roomDisconnectNoticed&&now-this.roomDisconnectedSince>=CONNECTION_NOTICE_DISCONNECT_MS&&!this.modal){
+     this.roomDisconnectNoticed=true;
+     this.openConnectionNotice(this.room.message||'房间与服务器暂时断开');
+     changed=true;
+    }
+   }else{
+    this.roomDisconnectedSince=0;
+    this.roomDisconnectNoticed=false;
+    if(this.modal==='connectionNotice'){this.showModal(null);this.note('服务器已重新连接');changed=true;}
+   }
+  }else if(!this.room){
+   this.roomDisconnectedSince=0;this.roomDisconnectNoticed=false;
+  }
   if(this.lag.pruneAlert(now))changed=true;
   if(this.route==='room'&&this.room&&!this.localOnlyRoom&&this.imageReady&&!this.completionFx&&!this.nineGridRoom){
    if(this.lag.recordConnection({now,connected:this.room.connected,active:true,context:this.roomPieceCount()+'片'}))changed=true;
@@ -506,9 +529,68 @@ export class GameApp{
   if(this.route==='room'&&(this.adminDiagEnabled||this.localTestRoom)&&!this.modal)changed=true;
   if(changed||this.authorizationTesting||this.platform.config.previewTestRoom&&(this.route==='room'||this.modal==='settings'))this.invalidate();
  }
+ private openConnectionNotice(reason=''){this.connectionNoticeReason=reason;this.showModal('connectionNotice');}
+ private dismissConnectionNotice(){if(this.modal==='connectionNotice')this.showModal(null);}
+ private async retryRoomConnection(){
+  const room=this.room;if(!room)return;
+  if(!room.connected&&!this.localOnlyRoom){
+   const switched=await this.client.tryFailoverToProduction().catch(()=>false);
+   if(switched){
+    const id=room.ticket.room.id,invite=(this.client.ticket as (RoomTicket&{inviteCode?:string})|null)?.inviteCode;
+    await this.run(async()=>{await this.enterRoom(id,invite);this.note('已自动切换至新服务器并恢复房间');});
+    return;
+   }
+  }
+  room.retryNow();this.invalidate();
+ }
+ private async retryFromConnectionNotice(){
+  this.showModal(null);
+  if(!this.ready){await this.start();return;}
+  if(this.route==='room'&&this.room){await this.retryRoomConnection();return;}
+  if(this.busy)return;
+  this.busy=true;this.invalidate();
+  try{
+   await this.client.refresh();
+   this.refreshRoute();
+   this.note('服务器已重新连接');
+  }catch(error){
+   if(isConnectivityFailure(error)){
+    const switched=await this.client.tryFailoverToProduction().catch(()=>false);
+    if(switched){
+     try{await this.client.start();this.refreshRoute();this.note('已自动切换至国内新线路并恢复连接');return;}catch(nextError){this.openConnectionNotice(errorText(nextError));return;}
+    }
+    this.openConnectionNotice(errorText(error));
+   }else this.note(errorText(error));
+  }finally{this.busy=false;this.invalidate();}
+ }
+ private async recoverFromManualFallback(){
+  this.client.resetAdminRouteToPrimary();
+  this.showModal(null);
+  this.leaveRoom();
+  this.ready=false;
+  await this.start();
+ }
+ private async toggleAdminServerRoute(target:ServerRouteKind){
+  if(!this.serverRouteSwitchAvailable||this.routeSwitching||this.busy)return;
+  this.routeSwitching=true;this.invalidate();
+  try{
+   if(this.room){this.leaveRoom();this.route='lobby';}
+   const result=await this.client.switchServerRoute(target);
+   this.pendingViews?.invalidate();
+   this.rooms=[];this.lobbyCursor=null;this.historyRooms=null;this.tasks=null;this.collection=null;this.levels=null;this.sharedPhotos=null;this.galleryIds=null;this.freeGalleryIds=null;this.completedGalleryIds=null;this.autoLevelChecked=true;this.chapterEntryChecked=true;
+   this.showModal(null);this.navigate('lobby');
+   const roleLabel=result.serverRole==='staging'?'测试服':result.serverRole==='production'?'正式服':'已连通';
+   this.note((result.route==='fallback'?'已切换到国内新线路':'已切回默认主线路')+'（'+roleLabel+' · '+result.ms+'ms）');
+   void this.loadRetention(true);void this.social.refresh().catch(()=>{});
+  }catch(error){
+   this.note(errorText(error));
+  }finally{
+   this.routeSwitching=false;this.invalidate();
+  }
+ }
  private note(message:string,permanent=false){this.message=message;this.messageUntil=permanent?Infinity:Date.now()+3000;this.invalidate();}
  private attempt(key:string){let value=this.attempts.get(key);if(!value){value=this.platform.randomId();this.attempts.set(key,value);}return value;}
- private async run(action:()=>Promise<void>){if(this.busy||this.orientationEntryPending)return;this.busy=true;this.invalidate();try{await action();}catch(error){if(this.formalWeb&&(error as {code?:string}|null)?.code==='LEGACY_ROOM_REQUIRED')this.note('这间历史房间的进度仍然保留，新版暂不支持继续拼。请先选择其他房间。');else if((error as {code?:string}|null)?.code==='PACK_LOCKED')this.note('这张图在未解锁的图包里，请先解锁图包');else this.note(errorText(error));}finally{this.busy=false;this.invalidate();}}
+ private async run(action:()=>Promise<void>){if(this.busy||this.orientationEntryPending)return;this.busy=true;this.invalidate();try{await action();}catch(error){if(this.formalWeb&&(error as {code?:string}|null)?.code==='LEGACY_ROOM_REQUIRED')this.note('这间历史房间的进度仍然保留，新版暂不支持继续拼。请先选择其他房间。');else if((error as {code?:string}|null)?.code==='PACK_LOCKED')this.note('这张图在未解锁的图包里，请先解锁图包');else if(this.ready&&!this.localOnlyRoom&&isConnectivityFailure(error))this.openConnectionNotice(errorText(error));else this.note(errorText(error));}finally{this.busy=false;this.invalidate();}}
  private async reauthorizeNickname(){
   if(this.platform.config.id!=='taptap'||this.platform.config.tapAuthorizationTest!==true)return;
   if(this.authorizationTesting){this.platform.cancelIdentity?.();return;}
@@ -691,7 +773,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
   const origin={id:point.id,x:p.x,y:p.y};this.board.input({type:'down',points:[origin],changed:[origin],pointerKind:input.pointerKind});return true;
  }
  private clearRoomPointer(){this.cursor?.point(null);this.board?.input({type:'cancel',points:[],changed:[]});this.pointer=null;this.cursorVisible=false;}
- private showModal(modal:Modal){if(this.orientationEntryPending&&modal!=='orientation')return;if(modal==='completion'&&this.modal!=='completion'){void this.loadRetention(true);if(!this.collection&&!this.localOnlyRoom&&this.room?.snapshot.levelId)void this.loadCollection();}if(modal!=='weeklyGift')this.weeklyGrant=null;if(this.localTestRoom&&modal&&['chat','invite','members','playerCard'].includes(modal)){this.note('本机 1000 片测试房为单机测试模式，仅用于测试清晰度与流畅度');return;}if((this.offlineRoom||this.offline?.active&&!this.ready)&&modal&&!['orientation','completion','levelComic','tools','packPreview','dragOffset'].includes(modal)){this.note(OFFLINE_REQUIRED);return;}const previous=this.modal;if(modal!=='dragOffset')this.dragOffsetModal=null;if(modal!=='levelComic'){this.releaseComicBack();this.comicClosePress=null;this.comicGesture=null;this.comicPage=null;this.comicDrag=0;this.comicSnap=undefined;this.comicHintUntil=0;this.stopStoryFrame();}if(this.modal==='playerCard'&&modal!=='playerCard'){this.cardCode='';this.cardCache.clear();}this.cancelChatPress();this.stage.input({type:'cancel',points:[],changed:[]});if(modal)this.clearRoomPointer();if(this.modal==='social'&&modal!=='social')this.social.close();if(this.modal==='filters'&&modal!=='filters')this.finishFilters();if(modal==='filters'&&this.modal!=='filters')this.filterView=this.saveListView();if(this.modal==='packPreview'&&modal!=='packPreview')this.previewReadOnly=false;this.modal=modal;if(modal==='levelComic'&&previous!=='levelComic')this.comicBack=this.platform.onBack?.(()=>{if(this.modal!=='levelComic')return false;this.closeModal();return true;});this.cheer?.setActive(modal==='completion'||!!this.completionFx);if(modal!=='completion')this.stopCheers();this.modalScroll=modal==='chat'?Number.MAX_SAFE_INTEGER:0;this.modalExtent=0;if(modal==='social')this.social.open();if(modal==='invite'){void this.social.refresh();void this.loadRecentPlayers();}if(modal==='chat'){this.chatSeen=this.chatCursor;void this.loadChat();}if(modal==='privacyRequests')void this.loadPrivacyRequests();if(modal==='history'){if(previous!=='history'&&previous!=='manage')this.historyTab='drafts';this.historyPreview=null;void this.loadRoomHistory();}if(modal==='manage')void this.client.refresh().catch(error=>this.note(errorText(error)));this.invalidate();if(modal==='invite'||modal==='tasks')void this.loadTasks();if(modal==='completion')this.setCompletionPhase('popup');else if(previous==='completion')this.setCompletionPhase('closed');}
+ private showModal(modal:Modal){if(this.orientationEntryPending&&modal!=='orientation')return;if(modal==='completion'&&this.modal!=='completion'){void this.loadRetention(true);if(!this.collection&&!this.localOnlyRoom&&this.room?.snapshot.levelId)void this.loadCollection();}if(modal!=='weeklyGift')this.weeklyGrant=null;if(this.localTestRoom&&modal&&['chat','invite','members','playerCard'].includes(modal)){this.note('本机 1000 片测试房为单机测试模式，仅用于测试清晰度与流畅度');return;}if((this.offlineRoom||this.offline?.active&&!this.ready)&&modal&&!['orientation','completion','levelComic','tools','packPreview','connectionNotice','dragOffset'].includes(modal)){this.note(OFFLINE_REQUIRED);return;}const previous=this.modal;if(modal!=='dragOffset')this.dragOffsetModal=null;if(modal!=='levelComic'){this.releaseComicBack();this.comicClosePress=null;this.comicGesture=null;this.comicPage=null;this.comicDrag=0;this.comicSnap=undefined;this.comicHintUntil=0;this.stopStoryFrame();}if(this.modal==='playerCard'&&modal!=='playerCard'){this.cardCode='';this.cardCache.clear();}this.cancelChatPress();this.stage.input({type:'cancel',points:[],changed:[]});if(modal)this.clearRoomPointer();if(this.modal==='social'&&modal!=='social')this.social.close();if(this.modal==='filters'&&modal!=='filters')this.finishFilters();if(modal==='filters'&&this.modal!=='filters')this.filterView=this.saveListView();if(this.modal==='packPreview'&&modal!=='packPreview')this.previewReadOnly=false;this.modal=modal;if(modal==='levelComic'&&previous!=='levelComic')this.comicBack=this.platform.onBack?.(()=>{if(this.modal!=='levelComic')return false;this.closeModal();return true;});this.cheer?.setActive(modal==='completion'||!!this.completionFx);if(modal!=='completion')this.stopCheers();this.modalScroll=modal==='chat'?Number.MAX_SAFE_INTEGER:0;this.modalExtent=0;if(modal==='social')this.social.open();if(modal==='invite'){void this.social.refresh();void this.loadRecentPlayers();}if(modal==='chat'){this.chatSeen=this.chatCursor;void this.loadChat();}if(modal==='privacyRequests')void this.loadPrivacyRequests();if(modal==='history'){if(previous!=='history'&&previous!=='manage')this.historyTab='drafts';this.historyPreview=null;void this.loadRoomHistory();}if(modal==='manage')void this.client.refresh().catch(error=>this.note(errorText(error)));this.invalidate();if(modal==='invite'||modal==='tasks')void this.loadTasks();if(modal==='completion')this.setCompletionPhase('popup');else if(previous==='completion')this.setCompletionPhase('closed');}
  private get ownRoomLimit(){return this.formalWeb?3:5;}
  private get ownedRoomCount(){return (this.client.profile?.ownedRooms??[]).filter(room=>!room.completed).length;}
  private async loadRoomHistory(){
@@ -774,7 +856,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
   const chapter=this.levels?.chapters.find(item=>item.id==='ch1');return chapter?.status==='available'?chapter:null;
  }
  private get beginnerChapter(){const chapter=this.storyChapter;return chapter?.levels.some(level=>level.status!=='cleared')?chapter:null;}
- private chapterStorageKey(kind:'auto'){return 'jigsaw:level:'+kind+':v1:'+this.platform.config.apiBase+':'+this.ownerKey();}
+ private chapterStorageKey(kind:'auto'){return 'jigsaw:level:'+kind+':v1:'+storageApiScope(this.platform.config)+':'+this.ownerKey();}
  private async checkLevelEntry(){
   if(this.orientationEntryPending||this.chapterEntryChecked)return;this.chapterEntryChecked=true;
   if(await this.autoLaunchLevel())return;
@@ -1201,7 +1283,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
  private async activateAssistance(kind:'hint'|'underlay'){
   if(this.offlineRoom){this.note(OFFLINE_REQUIRED);return;}
   if(!this.room||!this.aid)return;if(this.activeAid(kind))return;
-  await this.run(async()=>{const room=this.room!,key='aid-ad:'+room.ticket.room.id+':'+kind,headers={Authorization:'Bearer '+room.ticket.token,'Content-Type':'application/json'},path='/api/rooms/'+room.ticket.room.id+'/assistance',context='room/'+room.ticket.room.id,storageKey='jigsaw:ad:'+this.platform.config.apiBase+':'+(this.client.profile?.code??'')+':'+key;
+  await this.run(async()=>{const room=this.room!,key='aid-ad:'+room.ticket.room.id+':'+kind,headers={Authorization:'Bearer '+room.ticket.token,'Content-Type':'application/json'},path='/api/rooms/'+room.ticket.room.id+'/assistance',context='room/'+room.ticket.room.id,storageKey='jigsaw:ad:'+storageApiScope(this.platform.config)+':'+(this.client.profile?.code??'')+':'+key;
    let pending:any=null;try{const stored=JSON.parse(this.platform.storage.get(storageKey)||'null');if(stored?.kind===kind&&stored.context===context&&stored.completed===true)pending=stored;}catch{}
    const requestId=pending?.requestId??this.attempt(key),wantLasting=kind==='hint';if(pending&&!wantLasting)delete pending.lasting;let usedAd=!!pending,data:any;
    const baseBody=wantLasting?{kind,requestId,lasting:true}:{kind,requestId};
@@ -1247,7 +1329,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
  }
  private async claimSupplyAd(kind:'energy'|'create'){
   await this.run(async()=>{const profile=this.client.profile;if(!profile)throw Error('玩家信息尚未就绪，请稍后再试');
-   const storageKey='jigsaw:shared:supply-ad:v1:'+this.platform.config.apiBase+':'+profile.code;let pending:any=null;try{pending=JSON.parse(this.platform.storage.get(storageKey)||'null');}catch{}
+   const storageKey='jigsaw:shared:supply-ad:v1:'+storageApiScope(this.platform.config)+':'+profile.code;let pending:any=null;try{pending=JSON.parse(this.platform.storage.get(storageKey)||'null');}catch{}
    // A video already watched is redeemed first, whichever supply it was for.
    if(!pending?.completed){const name=kind==='energy'?'体力包':'建房券',stockCap=kind==='energy'?5:3;
     if(kind==='energy'&&this.energyUnlimitedToday)throw Error('今日已解锁无限体力，当日可无限使用体力，无需再看广告');
@@ -1274,7 +1356,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
   * A finished ad is kept in storage until the server confirms, so a dropped redeem retries without a second video. */
  private async unlockAdImage(imageId:string){
   await this.run(async()=>{const profile=this.client.profile;if(!profile)throw Error('玩家信息尚未就绪，请稍后再试');
-   const storageKey='jigsaw:shared:unlock-ad:v1:'+this.platform.config.apiBase+':'+profile.code;let pending:any=null;try{pending=JSON.parse(this.platform.storage.get(storageKey)||'null');}catch{}
+   const storageKey='jigsaw:shared:unlock-ad:v1:'+storageApiScope(this.platform.config)+':'+profile.code;let pending:any=null;try{pending=JSON.parse(this.platform.storage.get(storageKey)||'null');}catch{}
    if(!pending?.completed||typeof pending.imageId!=='string'){
     if(!this.energyAdAvailable)throw Error('广告暂未开放，暂时无法解锁这张图');
     const requestId=this.platform.randomId(),challenge=await this.client.post<{rewardToken:string}>('/api/mobile/collection/unlock/challenge',{imageId,requestId},5000);pending={imageId,requestId,rewardToken:challenge.rewardToken,completed:false};
@@ -1303,7 +1385,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
   * A finished ad stays in storage until /redeem succeeds, so a dropped reply never asks for a second video. */
  private async claimCompletionDouble(roomId:string){
   await this.run(async()=>{const profile=this.client.profile;if(!profile)throw Error('玩家信息尚未就绪，请稍后再试');
-   const storageKey='jigsaw:shared:completion-double:v1:'+this.platform.config.apiBase+':'+profile.code+':'+roomId;let pending:any=null;try{pending=JSON.parse(this.platform.storage.get(storageKey)||'null');}catch{}
+   const storageKey='jigsaw:shared:completion-double:v1:'+storageApiScope(this.platform.config)+':'+profile.code+':'+roomId;let pending:any=null;try{pending=JSON.parse(this.platform.storage.get(storageKey)||'null');}catch{}
    if(!pending?.completed||pending.roomId!==roomId){
     if(!this.supplyAdAvailable)throw Error('广告暂未开放，暂时无法翻倍领取');
     const requestId=this.platform.randomId(),challenge=await this.client.post<{rewardToken:string}>('/api/mobile/completion/double/challenge',{roomId,requestId},5000);pending={roomId,requestId,rewardToken:challenge.rewardToken,completed:false};
@@ -1998,10 +2080,11 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
   if(this.modal==='chat'){this.drawPublicChat();return;}
   if(this.modal==='packPreview'){this.drawPackPreview();return;}
   if(this.modal==='customUploadNotice'){drawCustomUploadNoticePanel.call(this.host);return;}
+  if(this.modal==='connectionNotice'){drawConnectionNoticePanel.call(this.host);return;}
   if(this.modal==='dragOffset'){drawDragOffsetPanel.call(this.host);return;}
   const s=this.stage,currencyHelp=this.modal==='coins'||this.modal==='fragments',v=this.currentViewport(),w=Math.min(s.w-24,currencyHelp?440:this.modal==='completion'?560:540),x=(s.w-w)/2,h=currencyHelp?Math.min(520,s.h-v.top-v.bottom-39):s.h-Math.max(v.top+15,s.h*.1)-v.bottom-24,y=currencyHelp?v.top+15+(s.h-v.top-v.bottom-39-h)/2:Math.max(v.top+15,s.h*.1);
   s.ctx.fillStyle=this.colors.overlay;s.ctx.fillRect(0,0,s.w,s.h);s.hit({x:0,y:0,w:s.w,h:s.h},()=>{});s.panel({x,y,w,h});
-  const titles:Record<Exclude<Modal,null>,string>={weeklyGift:'七日礼',levelComic:'小窝的故事',orientation:'选择屏幕方向',welcome:'欢迎回家',members:'同桌玩家',playerCard:'玩家名片',privacyRequests:'个人资料申请',redeem:'兑换码',lagFeedback:'卡顿与网络诊断',coins:'金币说明',fragments:'装饰碎片说明',tasks:'任务与礼包',albums:'选择相册',filters:this.route==='gallery'?'筛选图片':'筛选房间',settings:'玩家与设置',history:'历史拼图',manage:this.formalWeb?'我的房间':'自己的房间',invite:'邀请好友',tools:'拼图工具',chat:'同桌交流',social:this.social.title,completion:'拼图完成',purchase:'解锁主题图包',packPreview:this.previewPack?.title??'图包预览',customUploadNotice:'上传图片须知',dragOffset:'拖动防遮挡'};
+  const titles:Record<Exclude<Modal,null>,string>={weeklyGift:'七日礼',levelComic:'小窝的故事',orientation:'选择屏幕方向',welcome:'欢迎回家',members:'同桌玩家',playerCard:'玩家名片',privacyRequests:'个人资料申请',redeem:'兑换码',lagFeedback:'卡顿与网络诊断',coins:'金币说明',fragments:'装饰碎片说明',tasks:'任务与礼包',albums:'选择相册',filters:this.route==='gallery'?'筛选图片':'筛选房间',settings:'玩家与设置',history:'历史拼图',manage:this.formalWeb?'我的房间':'自己的房间',invite:'邀请好友',tools:'拼图工具',chat:'同桌交流',social:this.social.title,completion:'拼图完成',purchase:'解锁主题图包',packPreview:this.previewPack?.title??'图包预览',customUploadNotice:'上传图片须知',connectionNotice:'服务器连接异常',dragOffset:'拖动防遮挡'};
   s.text(titles[this.modal!],x+17,y+18,20,this.colors.ink,700,w-73);s.button({x:x+w-45,y:y+12,w:30,h:30},'',()=>{this.closeModal();this.invalidate();});
   // A vector cross has the same visible size and center with browser and wx fonts.
   s.icon('close',{x:x+w-42,y:y+15,w:24,h:24},this.colors.ink);
@@ -2097,7 +2180,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
     this.button(left,cy,width,(this.adminDiagEnabled?'✓ ':'')+'房间网络诊断浮窗',()=>this.setAdminDiagEnabled(!this.adminDiagEnabled),this.adminDiagEnabled?'berry':'cream',39);cy+=47;
     cy=this.paragraph('开启后在房间顶部显示实时帧率、网络通道、延迟与缓存胶囊，点击可展开或一键复制日志。',left,cy,width,12)+14;
     this.button(left,cy,width,'查看 / 复制卡顿诊断日志',()=>this.showModal('lagFeedback'),'cream',39);cy+=50;
-    if(this.adTestingAllowed||this.platform.config.id==='taptap'&&this.platform.config.tapAuthorizationTest||this.platform.config.previewTestRoom||this.nineGridAvailable||this.platform.config.id==='taptap'&&p?.taptap?.diagnostics===true||this.diagnosticsAvailable){cy+=10;heading('测试与诊断');}
+    if(this.adTestingAllowed||this.platform.config.id==='taptap'&&this.platform.config.tapAuthorizationTest||this.platform.config.previewTestRoom||this.nineGridAvailable||this.serverRouteSwitchAvailable||this.platform.config.id==='taptap'&&p?.taptap?.diagnostics===true||this.diagnosticsAvailable){cy+=10;heading('测试与诊断');}
     if(this.adTestingAllowed){s.button({x:left,y:cy,w:width,h:40},'广告观看测试',()=>void this.testRewardedAd(),{tone:'berry',disabled:this.busy});cy+=52;cy=this.paragraph('仅当前测试账号可见，只测试展示，不发放奖励。',left,cy,width,11)+17;}
     if(this.platform.config.id==='taptap'&&this.platform.config.tapAuthorizationTest){s.button({x:left,y:cy,w:width,h:40},this.authorizationTesting?'取消昵称授权测试':'重新走昵称授权',()=>void this.reauthorizeNickname(),{tone:'berry',disabled:!!this.room||this.busy&&!this.authorizationTesting});cy+=52;cy=this.paragraph((this.room?'请回大厅后进行授权自测。':this.platform.tapIdentityDiagnostics?.()??'仅当前自测包开放，不清除账号和进度。')+'\n版本 '+(this.platform.config.buildVersion??'自测'),left,cy,width,11)+17;}
     if(this.platform.config.previewTestRoom){
@@ -2113,6 +2196,14 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
     }
     if(this.nineGridAvailable){this.button(left,cy,width,'专用：九格拼合测试',()=>void this.startNineGrid(),'berry',42);cy+=54;}
     if(this.localBenchmarkAvailable){this.button(left,cy,width,'专用：1000片清晰度/卡顿测试（去图库挑图）',()=>this.openLocal1000Gallery(),'cream',42);cy+=52;cy=this.paragraph('仅测试账号可见 · 纯本机运行，不扣体力与建房券，可在图库任选一张图测试 1000 片清晰度与帧率。',left,cy,width,11)+16;}
+    if(this.serverRouteSwitchAvailable&&this.client.routes.fallback){
+     const onFallback=this.client.activeRoute==='fallback',roleText=this.client.activeServerRole==='staging'?'测试服':this.client.activeServerRole==='production'?'正式服':'已连通';
+     const target:ServerRouteKind=onFallback?'primary':'fallback',targetHost=routeHostLabel(onFallback?this.client.routes.primary.apiBase:this.client.routes.fallback.apiBase);
+     s.text('专用：服务器线路测试（仅管理员）',left,cy,14,this.colors.ink,700,width);cy+=24;
+     s.text('当前：'+(onFallback?'国内新线路':'默认主线路')+'（'+roleText+' · '+routeHostLabel(this.platform.config.apiBase)+'）',left,cy,12,this.colors.muted,600,width);cy+=26;
+     s.button({x:left,y:cy,w:width,h:42},this.routeSwitching?'正在检测并切换线路…':onFallback?'切回默认主线路（'+targetHost+'）':'切换到国内新线路（'+targetHost+'）',()=>void this.toggleAdminServerRoute(target),{tone:onFallback?'cream':'berry',disabled:this.routeSwitching||this.busy});cy+=52;
+     cy=this.paragraph('仅管理员可见。切换后会记住本次选择，重开 TapTap 也会走该线路，方便完整实测冷启动、登录、拉图与实时联机；正式切服前普通玩家不会自动切入测试服。',left,cy,width,11)+16;
+    }
     if(this.platform.config.id==='taptap'&&p?.taptap?.diagnostics===true){s.text('分享诊断（仅管理员）',left,cy,14,this.colors.ink,700);cy+=26;cy=this.paragraph(this.platform.shareDiagnostics?.()??'尚未尝试分享',left,cy,width,12)+18;}
     if(this.diagnosticsAvailable){
     this.button(left,cy,width,this.performanceInfoVisible?'隐藏性能信息':'显示性能信息',()=>{this.performanceInfoVisible=!this.performanceInfoVisible;this.invalidate();});cy+=48;

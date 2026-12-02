@@ -22,8 +22,12 @@ export function resolveSharedConfig(input,env=process.env){
  // Preserve the existing API override, with a separate CDN override taking priority.
  if(env.JIGSAW_SHARED_API_BASE){config.apiBase=env.JIGSAW_SHARED_API_BASE;config.assetBase=config.apiBase.replace(/\/$/,'')+'/assets';}
  if(env.JIGSAW_SHARED_ASSET_BASE)config.assetBase=env.JIGSAW_SHARED_ASSET_BASE;
+ if(env.JIGSAW_SHARED_FALLBACK_API_BASE){config.fallbackApiBase=env.JIGSAW_SHARED_FALLBACK_API_BASE;config.fallbackAssetBase=config.fallbackApiBase.replace(/\/$/,'')+'/assets';}
+ if(env.JIGSAW_SHARED_FALLBACK_ASSET_BASE)config.fallbackAssetBase=env.JIGSAW_SHARED_FALLBACK_ASSET_BASE;
  if(env.JIGSAW_SHARED_GAME_BASE)config.gameBase=env.JIGSAW_SHARED_GAME_BASE;
- for(const field of ['apiBase','assetBase',...(config.gameBase?['gameBase']:[])]){
+ if(config.fallbackApiBase&&!config.fallbackAssetBase)config.fallbackAssetBase=config.fallbackApiBase.replace(/\/$/,'')+'/assets';
+ const fields=['apiBase','assetBase',...(config.fallbackApiBase?['fallbackApiBase','fallbackAssetBase']:[]),...(config.gameBase?['gameBase']:[])];
+ for(const field of fields){
   const value=config[field];let url;
   try{url=new URL(value);}catch{throw Error('Invalid shared '+field);}
   const loopback=['127.0.0.1','localhost','[::1]'].includes(url.hostname);

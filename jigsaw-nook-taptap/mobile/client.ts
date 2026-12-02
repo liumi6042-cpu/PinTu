@@ -6,9 +6,10 @@ import {RoomRealtime} from '../lib/room-realtime';
 import {TapPreviewRealtime} from './tap-preview';
 import type {TapPreviewDescriptor} from '../lib/room-preview';
 import {bundledArtworkPath} from './bundled-artwork';
+import {activeRouteKind,configuredRoutes,isProductionRouteConfig,isUsableRouteConfig,matchesConfiguredFallback,parseServerRole,readAdminRouteOverride,storageApiScope,writeAdminRouteOverride,type ServerRole,type ServerRouteKind} from './server-routes';
 
 export type GameCapabilities={energy:boolean;ads:boolean;shareRewards?:boolean;tapMultiplayer?:boolean;albumTarget:'pc'|'mobile-shared';createTickets?:boolean;customNames?:boolean;customUpload?:boolean;cheers?:boolean;privacyRequests?:boolean;roomActionRevisionBody?:boolean;soloLocalPlay?:boolean;offlineLevelClears?:boolean;supportedPieces?:number[];social?:{friends?:boolean;privateMessages?:boolean;privateMessageHistory?:boolean;roomInvites?:boolean;reports?:boolean;blocking?:boolean;search?:boolean;presence?:boolean;codeFormat?:'hex12'|'digits9'}};
-export type GameConfig={mobileMode?:string|null;adRewardEnabled:boolean;rewardedAdUnitId:string;rewardedAdUnitIdPortrait?:string;rewardedAdUnitIdLandscape?:string;rewardedAdUnitIdWechat?:string;identityMode:'guest-device'|'web-cookie';wechatLoginConfigured:false;capabilities:GameCapabilities;compatUrls?:WebLinks;realtime?:{version:number};[key:string]:unknown};
+export type GameConfig={mobileMode?:string|null;serverRole?:ServerRole;preferredRoute?:{apiBase:string;assetBase?:string};adRewardEnabled:boolean;rewardedAdUnitId:string;rewardedAdUnitIdPortrait?:string;rewardedAdUnitIdLandscape?:string;rewardedAdUnitIdWechat?:string;identityMode:'guest-device'|'web-cookie';wechatLoginConfigured:false;capabilities:GameCapabilities;compatUrls?:WebLinks;realtime?:{version:number};[key:string]:unknown};
 export type FetchLikeInit={method?:string;headers?:HeadersInit;body?:BodyInit|null;signal?:AbortSignal|null;cache?:string;timeout?:number};
 export type FetchLikeReply={status:number;ok:boolean;headers:{get(name:string):string|null};json():Promise<any>};
 const sessionPattern=/^[a-f0-9]{64}$/,roomPattern=/^[a-f0-9]{32}$/;
@@ -35,9 +36,30 @@ export class GameClient{
  /** Set by the login dialog when the player agreed but TapTap login cannot complete. */
  tapGuestRequested=false;
  tapNotice='';
- constructor(platform:Platform){this.platform=platform;}
+ activeServerRole:ServerRole='unknown';
+ constructor(platform:Platform){
+  this.platform=platform;
+  if(!platform.config.primaryApiBase&&platform.config.apiBase)platform.config.primaryApiBase=platform.config.apiBase.replace(/\/+$/,'');
+  if(!platform.config.primaryAssetBase&&platform.config.assetBase)platform.config.primaryAssetBase=platform.config.assetBase.replace(/\/+$/,'');
+ }
  get cookieIdentity(){return this.platform.config.id==='web'&&this.platform.config.identityMode==='web-cookie';}
- private sessionKey(){return 'jigsaw:h5-session:'+this.platform.config.apiBase;}
+ get routes(){return configuredRoutes(this.platform.config);}
+ get hasFallbackRoute(){return this.platform.config.id==='taptap'&&!!this.routes.fallback;}
+ get activeRoute():ServerRouteKind{return activeRouteKind(this.platform.config);}
+ get manualFallbackActive(){return this.hasFallbackRoute&&readAdminRouteOverride(this.platform.storage)==='fallback';}
+ private applyRoute(kind:ServerRouteKind){
+  const routes=this.routes,route=kind==='fallback'&&routes.fallback?routes.fallback:routes.primary;
+  if(this.platform.setServerRoute)this.platform.setServerRoute(route);
+  else{this.platform.config.apiBase=route.apiBase;this.platform.config.assetBase=route.assetBase;}
+ }
+ private async probeRoute(kind:ServerRouteKind,timeout:number):Promise<HttpReply|null>{
+  const routes=this.routes,target=kind==='fallback'?routes.fallback:routes.primary;
+  if(!target)return null;
+  this.applyRoute(kind);
+  try{return await this.platform.request({url:target.apiBase+'/config',timeout});}
+  catch{return null;}
+ }
+ private sessionKey(){const scope=storageApiScope(this.platform.config);return this.activeServerRole==='staging'?'jigsaw:h5-session:staging:'+scope:'jigsaw:h5-session:'+scope;}
  private async session(){
   if(this.token)return this.token;
   if(this.sessionPending)return this.sessionPending;
@@ -52,18 +74,45 @@ export class GameClient{
   if(this.startPending)return this.startPending;
   this.starting=true;
   this.startPending=(async()=>{
+   const taptap=this.platform.config.id==='taptap',log=(text:string)=>this.platform.loginLog?.add(text);
+   const expectedMode=this.cookieIdentity?'web-managed-shared':'mobile-v3-isolated';
+   const manualFallback=this.manualFallbackActive;
+   if(this.hasFallbackRoute)this.applyRoute(manualFallback?'fallback':'primary');
    const loadConfig=()=>this.platform.request({url:this.platform.config.apiBase+'/config',timeout:10000});
    // Public configuration can load while the native identity bridge warms up.
    // Catch early transport failures: the native request API may appear with login.
-   const configPending=this.platform.config.id==='taptap'?loadConfig().then(reply=>({reply}),()=>({reply:null})):null;
-   const taptap=this.platform.config.id==='taptap',log=(text:string)=>this.platform.loginLog?.add(text);
+   const configPending=taptap?loadConfig().then(reply=>({reply,error:null as unknown}),error=>({reply:null as HttpReply|null,error})):null;
    let tapIdentity:Awaited<ReturnType<NonNullable<Platform['tapTapIdentity']>>>=null,guestReason='';
    if(taptap){
     if(this.tapGuestRequested&&!forceAuthorization)guestReason='登录弹窗中选择继续';
     // 玩家要求：TapTap身份拿不到时直接以游客进入，不再卡在重新连接。自测重授权仍严格失败。
     else try{tapIdentity=await this.requireTapTapIdentity(forceAuthorization);}catch(error){if(forceAuthorization)throw error;guestReason=String((error as {code?:string}).code??'TAPTAP_IDENTITY_REQUIRED');}
    }
-   const reply=configPending?(await configPending).reply??await loadConfig():await loadConfig();if(reply.status!==200)throw Error('游戏服务暂时无法连接');if(reply.data?.mobileMode!==(this.cookieIdentity?'web-managed-shared':'mobile-v3-isolated'))throw Error(this.cookieIdentity?'网站共享服务尚未连接':'独立手机版服务尚未连接');
+   let reply:HttpReply|null=null,primaryError:unknown=null;
+   if(configPending){
+    const early=await configPending;
+    reply=early.reply;
+    if(!reply){try{reply=await loadConfig();}catch(error){primaryError=error;}}
+   }else{
+    try{reply=await loadConfig();}catch(error){primaryError=error;}
+   }
+   if(!manualFallback&&this.hasFallbackRoute&&this.routes.fallback){
+    if(isUsableRouteConfig(reply,expectedMode)){
+     if(matchesConfiguredFallback(reply!.data?.preferredRoute?.apiBase,this.routes.fallback.apiBase)){
+      const probed=await this.probeRoute('fallback',3500);
+      if(isProductionRouteConfig(probed,expectedMode)){reply=probed;log('已自动切换至国内加速线路');}
+      else this.applyRoute('primary');
+     }
+    }else{
+     const probed=await this.probeRoute('fallback',4500);
+     if(isProductionRouteConfig(probed,expectedMode)){reply=probed;primaryError=null;log('主线路异常，已自动切换至备用线路');}
+     else this.applyRoute('primary');
+    }
+   }
+   if(!reply)throw primaryError instanceof Error?primaryError:Error('游戏服务暂时无法连接');
+   if(reply.status!==200)throw Error('游戏服务暂时无法连接');
+   if(reply.data?.mobileMode!==expectedMode)throw Error(this.cookieIdentity?'网站共享服务尚未连接':'独立手机版服务尚未连接');
+   this.activeServerRole=parseServerRole(reply.data);
    const wechat=this.platform.config.id==='wechat',web=this.platform.config.id==='web',slotId=(value:unknown)=>typeof value==='string'&&/^[\w-]{1,64}$/.test(value.trim())?value.trim():'';
    // TapTap 按游戏方向下发横屏/竖屏两个激励位；旧服务只有 rewardedAdUnitId。
    const portraitUnit=taptap?slotId(reply.data.rewardedAdUnitIdPortrait):'',landscapeUnit=taptap?slotId(reply.data.rewardedAdUnitIdLandscape):'';
@@ -94,12 +143,51 @@ export class GameClient{
      catch(error){if(forceAuthorization)throw error;const detail=error as {status?:number;code?:string};conflict=detail.code==='TAPTAP_ACCOUNT_CONFLICT';guestReason='绑定失败 '+(detail.status??'网络')+(detail.code?' '+detail.code:'');log('TapTap绑定失败 · '+(detail.status??'网络')+(detail.code?' · '+detail.code:''));}
     }
     if(!bound)await this.refresh();
+    // Guard: non-admin devices must never stay pinned to a manual fallback test override.
+    if(manualFallback&&this.platform.config.development!==true&&this.profile?.taptap?.diagnostics!==true)writeAdminRouteOverride(this.platform.storage,null);
     // A session bound on an earlier launch already resolves to the TapTap account on the server.
     this.tapGuest=!bound&&this.profile?.taptap?.bound!==true;
     this.tapNotice=this.tapGuest?(conflict?'该TapTap账号已有其他进度，本次继续以游客身份游玩，进度会保留':'TapTap登录暂时不可用，已用游客身份进入，进度会保留'):'';
     if(!bound)log(this.tapGuest?'游客模式进入 · '+guestReason:'TapTap未确认，但本机会话已绑定账号 · '+guestReason);
    }else await this.refresh();
   })().catch(error=>{this.startPending=null;throw error;}).finally(()=>{this.starting=false;});return this.startPending;
+ }
+ /** Admin-only route switch: verifies connectivity on the target route before switching and persists override. */
+ async switchServerRoute(target:ServerRouteKind):Promise<{route:ServerRouteKind;serverRole:ServerRole;ms:number}>{
+  if(!this.hasFallbackRoute)throw Error('当前客户端未配置备用服务器线路');
+  const expectedMode=this.cookieIdentity?'web-managed-shared':'mobile-v3-isolated';
+  const previous=this.activeRoute,started=Date.now();
+  const probed=await this.probeRoute(target,6000);
+  const ms=Date.now()-started;
+  if(!isUsableRouteConfig(probed,expectedMode)){
+   this.applyRoute(previous);
+   throw Error(target==='fallback'?'国内新线路暂时无法连通，已保持默认线路':'默认主线路暂时无法连通，已保持当前线路');
+  }
+  const serverRole=parseServerRole(probed!.data);
+  writeAdminRouteOverride(this.platform.storage,target==='fallback'?'fallback':null);
+  this.token=null;this.ticket=null;this.ticketOwner=null;this.profile=null;this.startPending=null;this.activeServerRole=serverRole;
+  await this.start();
+  return {route:this.activeRoute,serverRole:this.activeServerRole,ms};
+ }
+ /** Escape hatch for startup error screen when an admin test override cannot reach the fallback server. */
+ resetAdminRouteToPrimary(){
+  writeAdminRouteOverride(this.platform.storage,null);
+  this.applyRoute('primary');
+  this.token=null;this.ticket=null;this.ticketOwner=null;this.startPending=null;this.activeServerRole='unknown';
+ }
+ /** Runtime failover check during reconnect: only switches to fallback when it explicitly reports production. */
+ async tryFailoverToProduction():Promise<boolean>{
+  if(!this.hasFallbackRoute||this.activeRoute==='fallback'||this.manualFallbackActive)return false;
+  const expectedMode=this.cookieIdentity?'web-managed-shared':'mobile-v3-isolated';
+  const probed=await this.probeRoute('fallback',4500);
+  if(isProductionRouteConfig(probed,expectedMode)){
+   this.activeServerRole='production';
+   this.startPending=null;
+   this.platform.loginLog?.add('断线重连探测到正式新线路，已自动切换');
+   return true;
+  }
+  this.applyRoute('primary');
+  return false;
  }
  async reauthorizeTapTap(){
   if(this.platform.config.id!=='taptap'||this.platform.config.tapAuthorizationTest!==true)throw Error('当前包未开放昵称授权自测');
@@ -160,7 +248,7 @@ export class GameClient{
   if(this.cookieIdentity)return new URL('/'+relative,apiBase).href;
   return apiBase+(relative.startsWith('api/')?'/':'/assets/')+relative;
  }
- private ticketKey(id:string){return 'jigsaw:shared-room:'+this.platform.config.apiBase+':'+id;}
+ private ticketKey(id:string){const scope=storageApiScope(this.platform.config);return this.activeServerRole==='staging'?'jigsaw:shared-room:staging:'+scope+':'+id:'jigsaw:shared-room:'+scope+':'+id;}
  private ownerIdentity(){return this.cookieIdentity?(this.account?'account:'+this.account.id:this.profile?'guest:'+(this.profile.code||'anonymous'):null):null;}
  private saveTicket(ticket:RoomTicket){if(!roomPattern.test(ticket?.room?.id)||!roomPattern.test(ticket?.token)||!ticket?.playerId)throw Error('房间凭证无效');this.ticket=ticket;this.ticketOwner=this.ownerIdentity();const saved=JSON.stringify({token:ticket.token,playerId:ticket.playerId,...(this.cookieIdentity?{ownerIdentity:this.ticketOwner}:{})});this.platform.storage.set(this.ticketKey(ticket.room.id),saved);if(this.cookieIdentity){const legacy='together-puzzle:room:'+ticket.room.id;this.platform.storage.setSession?.(legacy,saved);if(this.account)this.platform.storage.set(legacy+':account',saved);}this.onChange?.();return ticket;}
  adoptCachedTicket(ticket:RoomTicket){if(!roomPattern.test(ticket?.room?.id)||!roomPattern.test(ticket?.token)||!ticket?.playerId)return ticket;this.ticket=ticket;this.ticketOwner=this.ownerIdentity();this.onChange?.();return ticket;}

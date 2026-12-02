@@ -50,9 +50,11 @@ export type TelemetryBridge={
  close():void;
 };
 export type GamePropelConfig={baseUrl:string;gameKey:string;experimentIntegrationVersion?:number};
-export type PlatformConfig={id:PlatformId;gameName:string;apiBase:string;assetBase:string;appId?:string;appVersion?:string;rewardedAdUnitId?:string;gameBase?:string;uiBase?:string;bundledArtwork?:Readonly<Record<string,string>>;offlineCatalog?:OfflineCatalog;identityMode?:'guest-device'|'web-cookie'|'taptap';webLinks?:WebLinks;development?:boolean;nativeSocialEnabled?:boolean;buildVersion?:string;tapAuthorizationTest?:boolean;previewTestRoom?:{id:string;inviteCode:string};gamePropel?:GamePropelConfig};
+export type PlatformConfig={id:PlatformId;gameName:string;apiBase:string;assetBase:string;primaryApiBase?:string;primaryAssetBase?:string;fallbackApiBase?:string;fallbackAssetBase?:string;appId?:string;appVersion?:string;rewardedAdUnitId?:string;gameBase?:string;uiBase?:string;bundledArtwork?:Readonly<Record<string,string>>;offlineCatalog?:OfflineCatalog;identityMode?:'guest-device'|'web-cookie'|'taptap';webLinks?:WebLinks;development?:boolean;nativeSocialEnabled?:boolean;buildVersion?:string;tapAuthorizationTest?:boolean;previewTestRoom?:{id:string;inviteCode:string};gamePropel?:GamePropelConfig};
 export type Platform={
  config:PlatformConfig;
+ /** Switch active API/asset endpoint between primary and configured fallback, resetting transport probe state. */
+ setServerRoute?(route:{apiBase:string;assetBase:string}):void;
  canvas:HTMLCanvasElement;
  viewport():Viewport;
  /** Capsule bounds in the same logical coordinates as viewport and input. */

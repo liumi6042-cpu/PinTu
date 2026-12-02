@@ -7,6 +7,8 @@ import {HAIRPIN_ID,weeklyCell} from '../retention';
 import {redeemCells} from '../redeem';
 import type {WelcomeSlot} from '../welcome-greeting';
 import type {ScreenOrientation} from '../orientation-choice';
+import {PLAYER_QQ_GROUP} from '../lag-monitor';
+import {connectionNoticeCopy} from '../server-routes';
 import {type AppHost,beijingMonthDay,clamp,historyPhotoTitle,photoMap} from './shared';
 
 export function drawSavedRoomPanel(this:AppHost,room:MobileOwnedRoom,left:number,cy:number,width:number,own:boolean){
@@ -300,4 +302,39 @@ export function drawCustomUploadNoticePanel(this:AppHost){
   const cancelW=Math.min(110,Math.floor((width-10)*.34)),okW=width-cancelW-10;
   s.button({x:left,y:btnY,w:cancelW,h:btnH},'取消',()=>this.showModal(null),{fontSize:14,disabled:this.busy});
   s.button({x:left+cancelW+10,y:btnY,w:okW,h:btnH},'我知道了，去选图',()=>this.startCustomImagePick(),{tone:'berrydark',fontSize:14,disabled:this.busy});
+ }
+
+export function drawConnectionNoticePanel(this:AppHost){
+  const s=this.stage,v=this.currentViewport(),w=Math.min(s.w-28,440),maxH=Math.max(250,s.h-v.top-v.bottom-28);
+  const copy=connectionNoticeCopy({communityGroupVisible:this.communityGroupVisible,qqGroup:PLAYER_QQ_GROUP,inRoom:this.route==='room'&&!!this.room});
+  const showQq=this.communityGroupVisible,showReset=this.client.manualFallbackActive;
+  const footerRows=1+(showQq?1:0)+(showReset?1:0),btnH=40,rowGap=8,footerH=footerRows*btnH+(footerRows-1)*rowGap;
+  const h=Math.min(maxH,215+footerH);
+  const x=Math.round((s.w-w)/2),y=Math.round(v.top+Math.max(8,(s.h-v.top-v.bottom-h)/2)),left=x+20,width=w-40;
+  s.ctx.fillStyle=this.colors.overlay;s.ctx.fillRect(0,0,s.w,s.h);s.hit({x:0,y:0,w:s.w,h:s.h},()=>{});s.panel({x,y,w,h});
+  s.text(copy.title,x+20,y+18,19,this.colors.ink,800,w-64);
+  s.button({x:x+w-42,y:y+12,w:30,h:30},'',()=>this.dismissConnectionNotice());s.icon('close',{x:x+w-39,y:y+15,w:24,h:24},this.colors.ink);
+  s.ctx.fillStyle=this.colors.line;s.ctx.fillRect(left,y+52,width,1);
+  const footerTop=y+h-footerH-16,bodyTop=y+64,bodyH=Math.max(56,footerTop-12-bodyTop);
+  this.modalStart=bodyTop;this.modalArea={x:x+10,y:bodyTop,w:w-20,h:bodyH};
+  let cy=bodyTop-this.modalScroll;
+  s.clip(this.modalArea,()=>{
+   cy=this.paragraph(copy.body,left,cy,width,13,this.colors.ink)+10;
+   if(this.connectionNoticeReason)cy=this.paragraph('连接详情：'+this.connectionNoticeReason,left,cy,width,11,this.colors.muted)+8;
+  });
+  this.modalExtent=cy-(bodyTop-this.modalScroll)+8;
+  const clamped=Math.max(0,Math.min(this.modalScroll,Math.max(0,this.modalExtent-this.modalArea.h)));
+  if(clamped!==this.modalScroll){this.modalScroll=clamped;this.invalidate();}
+  let fy=footerTop;
+  if(showReset){
+   s.button({x:left,y:fy,w:width,h:btnH},'切回默认主线路并重连',()=>void this.recoverFromManualFallback(),{tone:'gold',fontSize:13,disabled:this.busy});
+   fy+=btnH+rowGap;
+  }
+  if(showQq){
+   s.button({x:left,y:fy,w:width,h:btnH},'复制玩家 QQ 群号：'+PLAYER_QQ_GROUP,()=>void this.copyQqGroup(),{tone:'cream',fontSize:13});
+   fy+=btnH+rowGap;
+  }
+  const dismissW=Math.min(116,Math.floor((width-10)*.34)),retryW=width-dismissW-10;
+  s.button({x:left,y:fy,w:dismissW,h:btnH},'稍后再看',()=>this.dismissConnectionNotice(),{fontSize:14});
+  s.button({x:left+dismissW+10,y:fy,w:retryW,h:btnH},'重新连接',()=>void this.retryFromConnectionNotice(),{tone:'berrydark',fontSize:14,disabled:this.busy});
  }
