@@ -66,6 +66,21 @@ export function createH5Gateway(options){
   const sessionRateLimit=Math.max(10,Number(options.sessionRateLimit)||120);
   const realtimeRateLimit=Math.max(10,Number(options.realtimeRateLimit)||240);
   const adsEnabled=options.adAssistanceEnabled===true&&Boolean(options.rewardedAdUnitId);
+  const serverRole=options.serverRole==='staging'?'staging':'production';
+  const normalizeRouteUrl=value=>{
+    if(typeof value!=='string'||!value.trim())return null;
+    const raw=value.trim();if(/\s|\\|[?#%]/.test(raw))return null;
+    try{
+      const parsed=new URL(raw);
+      const loopback=['127.0.0.1','localhost','[::1]'].includes(parsed.hostname);
+      if(parsed.username||parsed.password||!(parsed.protocol==='https:'||(loopback&&parsed.protocol==='http:')))return null;
+      const clean=raw.replace(/\/+$/,'');
+      return clean===parsed.href.replace(/\/+$/,'')?clean:null;
+    }catch{return null;}
+  };
+  const preferredApiBase=normalizeRouteUrl(options.preferredRoute?.apiBase??options.preferredApiBase);
+  const preferredAssetBase=preferredApiBase?(normalizeRouteUrl(options.preferredRoute?.assetBase??options.preferredAssetBase)??preferredApiBase+'/assets'):null;
+  const preferredRoute=preferredApiBase?{apiBase:preferredApiBase,assetBase:preferredAssetBase}:null;
   const tickets=new Map(),limits=new Map(),deniedOrigins=new Map();
   const logDeniedOrigin=source=>{
     if(!options.logBlockedOrigins)return;
@@ -214,15 +229,15 @@ export function createH5Gateway(options){
         response.end(Buffer.from(await upstream.arrayBuffer()));return;
       }
       if(url.pathname==='/healthz'){
-        try{const status=options.mobileService?.contentStatus?.()??{contentReleaseId:null};json(response,200,{ok:true,service:'jigsaw-h5-gateway',mode:options.mobileService?.mode??'legacy-proxy',contentReleaseId:status.contentReleaseId});}
-        catch{json(response,503,{ok:false,service:'jigsaw-h5-gateway',mode:options.mobileService?.mode??'legacy-proxy',contentReleaseId:null,code:'CONTENT_RELEASE_UNAVAILABLE'});}return;
+        try{const status=options.mobileService?.contentStatus?.()??{contentReleaseId:null};json(response,200,{ok:true,service:'jigsaw-h5-gateway',mode:options.mobileService?.mode??'legacy-proxy',serverRole,contentReleaseId:status.contentReleaseId});}
+        catch{json(response,503,{ok:false,service:'jigsaw-h5-gateway',mode:options.mobileService?.mode??'legacy-proxy',serverRole,contentReleaseId:null,code:'CONTENT_RELEASE_UNAVAILABLE'});}return;
       }
       if(url.pathname==='/h5/config'&&request.method==='GET'){
         const capabilities=options.mobileService?.capabilities??{energy:true,ads:adsEnabled,albumTarget:'mobile-shared'},available=adsEnabled&&capabilities.ads!==false;
         // 横屏/竖屏激励位为新增字段，旧客户端只读 rewardedAdUnitId。
         const orientationUnits=available?{...(options.rewardedAdUnitIdPortrait?{rewardedAdUnitIdPortrait:options.rewardedAdUnitIdPortrait}:{}),...(options.rewardedAdUnitIdLandscape?{rewardedAdUnitIdLandscape:options.rewardedAdUnitIdLandscape}:{})}:{};
         const legacy=clientWebView(request,'config');
-        json(response,200,{rewardedAdUnitId:available?options.rewardedAdUnitId||'':'',...orientationUnits,adRewardEnabled:available,mobileMode:options.mobileService?.mode??null,...(options.mobileService?.realtime?{realtime:{version:1}}:{}),capabilities:{...capabilities,ads:available,...(legacy?{soloLocalPlay:false}:{})}});return;
+        json(response,200,{rewardedAdUnitId:available?options.rewardedAdUnitId||'':'',...orientationUnits,adRewardEnabled:available,mobileMode:options.mobileService?.mode??null,serverRole,...(preferredRoute?{preferredRoute}:{}),...(options.mobileService?.realtime?{realtime:{version:1}}:{}),capabilities:{...capabilities,ads:available,...(legacy?{soloLocalPlay:false}:{})}});return;
       }
       if(url.pathname==='/h5/session'&&request.method==='POST'){
         if(!requestLimit(request,'session',sessionRateLimit)){json(response,429,{error:'请稍后再试'},{'Retry-After':'60'});return;}
@@ -392,6 +407,9 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).hr
   const server=createH5Gateway({
     legacyWebView:{gate:process.env.MOBILE_LEGACY_WEBVIEW!=='off',...(legacyTokens!==undefined?{tokens:legacyTokens}:{})},
     maxSessions:Number(process.env.H5_MAX_SESSIONS)||undefined,
+    serverRole:process.env.H5_SERVER_ROLE==='staging'?'staging':'production',
+    preferredApiBase:process.env.H5_PREFERRED_API_BASE||undefined,
+    preferredAssetBase:process.env.H5_PREFERRED_ASSET_BASE||undefined,
     realtimeOptions:realtimeEnvOptions,
     publicApiBase:process.env.H5_PUBLIC_API_BASE,publicGameBase:process.env.H5_PUBLIC_GAME_BASE,
     mobileService,assetDir:process.env.MOBILE_ASSET_DIR||resolve('public'),

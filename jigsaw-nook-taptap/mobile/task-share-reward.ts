@@ -1,5 +1,6 @@
 import type {Platform} from './ports';
 import type {MobileInviteShareResult} from '../h5/mobile-api';
+import {storageApiScope} from './server-routes';
 
 /** A confirmed share is one durable request, even when its response is lost. */
 export class TaskShareReward{
@@ -7,7 +8,7 @@ export class TaskShareReward{
  private readonly platform:Pick<Platform,'storage'|'randomId'|'config'>;
  private readonly post:(requestId:string)=>Promise<MobileInviteShareResult>;
  private inFlight:Promise<MobileInviteShareResult>|null=null;
- constructor(platform:Pick<Platform,'storage'|'randomId'|'config'>,post:(requestId:string)=>Promise<MobileInviteShareResult>){this.platform=platform;this.post=post;this.key='jigsaw:shared:pending-share:v2:'+platform.config.apiBase;}
+ constructor(platform:Pick<Platform,'storage'|'randomId'|'config'>,post:(requestId:string)=>Promise<MobileInviteShareResult>){this.platform=platform;this.post=post;this.key='jigsaw:shared:pending-share:v2:'+storageApiScope(platform.config);}
  pending(){const requestId=this.platform.storage.get(this.key);return requestId&&/^[a-f0-9]{32}$/.test(requestId)?requestId:null;}
  claim(){
   if(this.inFlight)return this.inFlight;

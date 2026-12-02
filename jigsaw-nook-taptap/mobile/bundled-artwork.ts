@@ -10,10 +10,17 @@ export function bundledArtworkPath(path:string,config:PlatformConfig):string|nul
  let key=path;
  if(isBundledArtworkFile(path,config))return path;
  if(/^https?:\/\//i.test(path)){
-  const assetBase=config.assetBase.replace(/\/$/,''),apiAssets=config.apiBase.replace(/\/$/,'')+'/assets';
-  if(path.startsWith(assetBase+'/'))key=path.slice(assetBase.length);
-  else if(path.startsWith(apiAssets+'/'))key=path.slice(apiAssets.length);
-  else{try{const url=new URL(path);if(url.origin!==new URL(config.apiBase).origin||url.search||url.hash)return null;key=url.pathname;}catch{return null;}}
+  const candidates=[config.assetBase,config.apiBase.replace(/\/$/,'')+'/assets',config.primaryAssetBase,config.primaryApiBase?config.primaryApiBase.replace(/\/$/,'')+'/assets':undefined,config.fallbackAssetBase,config.fallbackApiBase?config.fallbackApiBase.replace(/\/$/,'')+'/assets':undefined].filter((value):value is string=>typeof value==='string'&&!!value).map(value=>value.replace(/\/$/,''));
+  const matchedPrefix=candidates.find(prefix=>path.startsWith(prefix+'/'));
+  if(matchedPrefix)key=path.slice(matchedPrefix.length);
+  else{
+   try{
+    const url=new URL(path);
+    const origins=new Set([config.apiBase,config.primaryApiBase,config.fallbackApiBase].filter((value):value is string=>typeof value==='string'&&!!value).map(value=>{try{return new URL(value).origin;}catch{return '';}}).filter(Boolean));
+    if(!origins.has(url.origin)||url.search||url.hash)return null;
+    key=url.pathname;
+   }catch{return null;}
+  }
  }
  key='/'+key.replace(/^\/+/, '');
  if(!/^\/puzzles\/[a-z0-9-]+-(?:thumbnail|optimized|play)-[a-f0-9]{12}\.webp$/.test(key))return null;

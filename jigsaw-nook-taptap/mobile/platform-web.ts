@@ -81,7 +81,12 @@ export function createComicBack(host:Pick<Window,'history'|'addEventListener'|'r
 }
 /** Browser/TapTap shell for the shared game. No game rules belong in this file. */
 export function createWebPlatform(input:PlatformConfig,canvas:HTMLCanvasElement):Platform{
- const config={...input,apiBase:new URL(input.apiBase,document.baseURI).href.replace(/\/$/,''),assetBase:new URL(input.assetBase,document.baseURI).href.replace(/\/$/,'')};
+ const normalizeBase=(value:string)=>new URL(value,document.baseURI).href.replace(/\/$/,'');
+ const primaryApiBase=normalizeBase(input.primaryApiBase||input.apiBase);
+ const primaryAssetBase=normalizeBase(input.primaryAssetBase||input.assetBase);
+ const fallbackApiBase=input.fallbackApiBase?normalizeBase(input.fallbackApiBase):undefined;
+ const fallbackAssetBase=fallbackApiBase?normalizeBase(input.fallbackAssetBase||fallbackApiBase+'/assets'):undefined;
+ const config:PlatformConfig={...input,apiBase:normalizeBase(input.apiBase),assetBase:normalizeBase(input.assetBase),primaryApiBase,primaryAssetBase,...(fallbackApiBase?{fallbackApiBase,fallbackAssetBase}:{})};
  const cookieIdentity=config.id==='web'&&config.identityMode==='web-cookie';
  if(cookieIdentity&&new URL(config.apiBase).origin!==location.origin)throw Error('账号连接必须使用当前网站');
  // TapTap may execute the package with a wrapper document whose base URI is
@@ -171,8 +176,10 @@ export function createWebPlatform(input:PlatformConfig,canvas:HTMLCanvasElement)
   return view;
  };
  function query(){const url=new URL(location.href),hash=url.hash.slice(1),at=hash.indexOf('?'),result=Object.fromEntries([...url.searchParams,...new URLSearchParams(at<0?'':hash.slice(at+1))]);try{const native=tap()?.getEnterOptionsSync?.()??tap()?.getLaunchOptionsSync?.();return {...result,...tapShareScene(native?.query?.sceneParam)};}catch{return result;}}
- let apiTransport:'undecided'|'browser'|'native'='undecided';
- let apiProbe:Promise<HttpReply>|null=null;
+ const transportByBase=new Map<string,'undecided'|'browser'|'native'>();
+ const probeByBase=new Map<string,Promise<HttpReply>>();
+ const currentTransport=()=>transportByBase.get(config.apiBase)??'undecided';
+ const setCurrentTransport=(value:'undecided'|'browser'|'native')=>{transportByBase.set(config.apiBase,value);};
  async function request(input:HttpInput):Promise<HttpReply>{
   const method=(input.method||'GET').toUpperCase(),host=tap(),timeout=input.timeout??12000;
   const headers={...input.headers};const body=input.body===undefined?undefined:typeof input.body==='string'?input.body:JSON.stringify(input.body);
@@ -198,22 +205,26 @@ export function createWebPlatform(input:PlatformConfig,canvas:HTMLCanvasElement)
   if(!host?.request)return browserRequest();
   // Only race a credential-free config GET. Never race or replay a room action,
   // reward, login, purchase, or other mutation across the two transports.
-  if(apiTransport==='undecided'&&method==='GET'&&body===undefined&&!Object.keys(input.headers??{}).length&&input.url===config.apiBase+'/config'){
-   if(!apiProbe){
+  const baseKey=config.apiBase,apiTransport=currentTransport();
+  if(apiTransport==='undecided'&&method==='GET'&&body===undefined&&!Object.keys(input.headers??{}).length&&input.url===baseKey+'/config'){
+   let probe=probeByBase.get(baseKey);
+   if(!probe){
     const native=nativeRequest();
     const eligible=(reply:HttpReply,transport:'browser'|'native')=>{
      if(reply.status!==200||reply.data?.mobileMode!=='mobile-v3-isolated')throw Error('游戏连接检查未通过');
      return {reply,transport};
     };
-    apiProbe=Promise.any([browserRequest(true).then(reply=>eligible(reply,'browser')),native.then(reply=>eligible(reply,'native'))])
-     .then(result=>{apiTransport=result.transport;return result.reply;})
-     .catch(()=>{apiTransport='native';return native;});
+    probe=Promise.any([browserRequest(true).then(reply=>eligible(reply,'browser')),native.then(reply=>eligible(reply,'native'))])
+     .then(result=>{transportByBase.set(baseKey,result.transport);return result.reply;})
+     .catch(()=>{transportByBase.set(baseKey,'native');return native;})
+     .finally(()=>{probeByBase.delete(baseKey);});
+    probeByBase.set(baseKey,probe);
    }
-   return apiProbe;
+   return probe;
   }
   if(apiTransport==='browser'){
    try{return await browserRequest();}
-   catch(error){apiTransport='native';if(method==='GET'&&body===undefined)return nativeRequest();throw error;}
+   catch(error){setCurrentTransport('native');if(method==='GET'&&body===undefined)return nativeRequest();throw error;}
   }
   return nativeRequest();
  }
@@ -225,9 +236,16 @@ export function createWebPlatform(input:PlatformConfig,canvas:HTMLCanvasElement)
   try{const reply=await request(input);loginLog.add(label+' · '+reply.status+' · '+(Date.now()-started)+'ms');return reply;}
   catch(error){loginLog.add(label+' · 网络失败 · '+(Date.now()-started)+'ms');throw error;}
  };
- const platform:Platform={config,canvas,viewport,request:loggedRequest,audio:audioPlayback.audio,loginLog,...(config.id==='taptap'?{onBack:createComicBack(window,tap),tapAuthorizationDebug,tapNicknameUnavailable:()=>identityController?.nicknameUnavailable()===true}:{}),
+ const setServerRoute=(route:{apiBase:string;assetBase:string})=>{
+  const nextApi=normalizeBase(route.apiBase),nextAsset=normalizeBase(route.assetBase);
+  const allowed=nextApi===primaryApiBase||(!!fallbackApiBase&&nextApi===fallbackApiBase);
+  if(!allowed)throw Error('不允许切换至未配置的服务器地址');
+  if(config.apiBase===nextApi&&config.assetBase===nextAsset)return;
+  config.apiBase=nextApi;config.assetBase=nextAsset;
+ };
+ const platform:Platform={config,setServerRoute,canvas,viewport,request:loggedRequest,audio:audioPlayback.audio,loginLog,...(config.id==='taptap'?{onBack:createComicBack(window,tap),tapAuthorizationDebug,tapNicknameUnavailable:()=>identityController?.nicknameUnavailable()===true}:{}),
   uiSize:()=>uiSize,setUiSize(size){if(!Object.hasOwn(uiSizeFactor,size))return;uiSize=size;invalidateCanvasRect();try{localStorage.setItem(uiSizeKey,size);}catch{}for(const fn of resizeListeners)fn();},
-  networkDiagnostics:()=>({http:config.id==='taptap'&&tap()?.request?apiTransport:'browser'}),
+  networkDiagnostics:()=>({http:config.id==='taptap'&&tap()?.request?currentTransport():'browser'}),
   openSocket(url,handlers){
    const socket=new WebSocket(platformSocketUrl(url,config));let closed=false;
    socket.onopen=()=>{if(!closed)handlers.open();};socket.onmessage=event=>{if(!closed&&typeof event.data==='string')handlers.message(event.data);};socket.onerror=()=>{if(!closed)handlers.error();};socket.onclose=()=>{if(!closed){closed=true;socket.onopen=socket.onmessage=socket.onerror=socket.onclose=null;handlers.close();}};
