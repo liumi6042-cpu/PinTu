@@ -1,4 +1,4 @@
-import type {Platform,Rect} from './ports';
+import type {Platform,Point,Rect} from './ports';
 
 export type DragOffsetDirection='off'|'up'|'up-left'|'up-right';
 export type DragOffsetPreset='near'|'medium'|'far';
@@ -7,13 +7,12 @@ export type StoredDragOffset=DragOffsetConfig&{configured:boolean};
 
 export const DRAG_OFFSET_KEY='jigsaw:drag-offset:v1';
 export const DRAG_OFFSET_MIN=28;
-export const DRAG_OFFSET_MAX=84;
-export const DRAG_OFFSET_RAMP_MS=110;
+export const DRAG_OFFSET_MAX=104;
 
 export const DRAG_OFFSET_PRESETS:readonly{id:DragOffsetPreset;label:string;distance:number}[]=[
- {id:'near',label:'近',distance:36},
- {id:'medium',label:'适中',distance:54},
- {id:'far',label:'远',distance:72},
+ {id:'near',label:'近',distance:40},
+ {id:'medium',label:'适中',distance:60},
+ {id:'far',label:'远',distance:84},
 ];
 
 export const DRAG_OFFSET_DIRECTIONS:readonly{id:DragOffsetDirection;label:string}[]=[
@@ -23,8 +22,8 @@ export const DRAG_OFFSET_DIRECTIONS:readonly{id:DragOffsetDirection;label:string
  {id:'up-right',label:'右上方'},
 ];
 
-export const DEFAULT_DRAG_OFFSET:DragOffsetConfig=Object.freeze({direction:'up',distance:54});
-export const OFF_DRAG_OFFSET:DragOffsetConfig=Object.freeze({direction:'off',distance:54});
+export const DEFAULT_DRAG_OFFSET:DragOffsetConfig=Object.freeze({direction:'up',distance:60});
+export const OFF_DRAG_OFFSET:DragOffsetConfig=Object.freeze({direction:'off',distance:60});
 
 const VALID_DIRECTIONS=new Set<DragOffsetDirection>(['off','up','up-left','up-right']);
 const clamp=(value:number,min:number,max:number)=>Math.max(min,Math.min(max,value));
@@ -66,8 +65,8 @@ export function dragOffsetDirectionLabel(direction:DragOffsetDirection):string{
 }
 
 export function dragOffsetTierLabel(distance:number):string{
- if(distance<=44)return '近';
- if(distance<=62)return '适中';
+ if(distance<=48)return '近';
+ if(distance<=72)return '适中';
  return '远';
 }
 
@@ -83,34 +82,27 @@ export function dragOffsetSummary(config:DragOffsetConfig|null|undefined):string
 }
 
 /**
- * Compute screen-space offset (in logical pixels) to lift a dragged puzzle piece
- * clear of the player's finger.
- * - Large joined clusters (7+ pieces) need no offset because they are already wider than a finger.
- * - Near opposite board edges (bottom for upward lift; right for up-left; left for up-right),
- *   the offset tapers smoothly and monotonically to 0 so edge rows/columns remain reachable.
+ * Compute screen-space virtual-cursor offset (in logical pixels) relative to the finger.
+ * Near opposite board edges (bottom for upward lift; right for up-left; left for up-right),
+ * the offset tapers smoothly and monotonically to 0 so edge rows/columns remain fully reachable.
  */
 export function computeDragOffsetScreen(
- config:DragOffsetConfig,
- opts:{pieceCount?:number;pointer?:{x:number;y:number};bounds?:Rect;ramp?:number}={}
+ config:DragOffsetConfig|null|undefined,
+ opts:{pointer?:{x:number;y:number};bounds?:Rect}={}
 ):{x:number;y:number}{
  if(!config||config.direction==='off')return {x:0,y:0};
  const dist=normalizeDragOffsetDistance(config.distance,DEFAULT_DRAG_OFFSET.distance);
- const count=opts.pieceCount??1;
- const groupScale=count>=7?0:count>=4?.6:1;
- if(groupScale<=0)return {x:0,y:0};
- const ramp=opts.ramp===undefined?1:clamp(opts.ramp,0,1);
- if(ramp<=0)return {x:0,y:0};
 
  let vx=0,vy=-1;
  if(config.direction==='up-left'){vx=-0.68;vy=-0.73;}
  else if(config.direction==='up-right'){vx=0.68;vy=-0.73;}
 
- let ox=vx*dist*groupScale*ramp;
- let oy=vy*dist*groupScale*ramp;
+ let ox=vx*dist;
+ let oy=vy*dist;
 
  const p=opts.pointer,b=opts.bounds;
  if(p&&b&&b.w>0&&b.h>0){
-  const pad=10,extra=28;
+  const pad=4,extra=12;
   if(oy<0){
    const zone=Math.abs(oy)+extra,space=b.y+b.h-p.y;
    if(space<zone)oy*=clamp((space-pad)/Math.max(1,zone-pad),0,1);
@@ -124,4 +116,22 @@ export function computeDragOffsetScreen(
   }
  }
  return {x:ox||0,y:oy||0};
+}
+
+/** Map a raw finger point on the puzzle board to its virtual cursor point. */
+export function applyDragOffsetPoint(
+ point:Point,
+ config:DragOffsetConfig|null|undefined,
+ bounds?:Rect
+):Point{
+ if(!config||config.direction==='off')return point;
+ const offset=computeDragOffsetScreen(config,{pointer:point,bounds});
+ if(!offset.x&&!offset.y)return point;
+ let x=point.x+offset.x;
+ let y=point.y+offset.y;
+ if(bounds&&bounds.w>4&&bounds.h>4){
+  x=clamp(x,bounds.x+2,bounds.x+bounds.w-2);
+  y=clamp(y,bounds.y+2,bounds.y+bounds.h-2);
+ }
+ return {id:point.id,x,y};
 }

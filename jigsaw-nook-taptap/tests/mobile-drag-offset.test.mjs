@@ -9,8 +9,8 @@ import {
  DRAG_OFFSET_MAX,
  DRAG_OFFSET_MIN,
  DRAG_OFFSET_PRESETS,
- DRAG_OFFSET_RAMP_MS,
  OFF_DRAG_OFFSET,
+ applyDragOffsetPoint,
  computeDragOffsetScreen,
  dragOffsetSummary,
  dragOffsetTierLabel,
@@ -46,18 +46,19 @@ const proxy=()=>new Proxy({
  set:(target,key,value)=>(target[key]=value,true),
 });
 
-function boardFixture(cols=4,rows=4){
- const ctx=proxy(),frames=[];let nextFrame=1;
+function boardFixture(cols=4,rows=4,{tapPc=false}={}){
+ const ctx=proxy();
  const canvas=()=>({width:1,height:1,getContext:()=>ctx});
  const platform={
   config:{id:'taptap',apiBase:'/api'},
   canvas:canvas(),
   createCanvas:canvas,
   createImage:()=>({naturalWidth:400,naturalHeight:400,set src(_v){queueMicrotask(()=>this.onload());}}),
+  tapPcHost:()=>tapPc,
   onHide:()=>()=>{},
   onShow:()=>()=>{},
-  frame:fn=>{const id=nextFrame++;frames.push({id,fn});return id;},
-  cancelFrame:id=>{const i=frames.findIndex(item=>item.id===id);if(i>=0)frames.splice(i,1);},
+  frame:()=>1,
+  cancelFrame(){},
  };
  const state=createFittedPuzzle('seaside',cols,rows,123);
  const board=new PuzzleBoard(platform,state,()=>{});
@@ -73,8 +74,7 @@ function boardFixture(cols=4,rows=4){
  };
  const cursors=[];
  board.onCursor=pt=>cursors.push(pt?{...pt}:null);
- const stepFrame=()=>{const batch=frames.splice(0,frames.length);for(const item of batch)item.fn();};
- return {board,state,platform,moves,drops,cursors,stepFrame};
+ return {board,state,platform,ctx,moves,drops,cursors};
 }
 
 function appFixture({id='taptap',w=390,h=844,fine=false,tapPc=false,storageInit=[['jigsaw:room-guide:v1','done']]}={}){
@@ -146,18 +146,18 @@ function appFixture({id='taptap',w=390,h=844,fine=false,tapPc=false,storageInit=
 // ---------------------------------------------------------------------------
 // 1. Pure math & preference storage tests
 // ---------------------------------------------------------------------------
-test('drag-offset math: directions, presets, clamping, group taper, and smooth edge reachability',()=>{
+test('drag-offset math: directions, presets, clamping, virtual point mapping, and smooth edge reachability',()=>{
  assert.deepEqual(computeDragOffsetScreen(OFF_DRAG_OFFSET),{x:0,y:0});
 
- const up=computeDragOffsetScreen({direction:'up',distance:54});
+ const up=computeDragOffsetScreen({direction:'up',distance:60});
  assert.equal(up.x,0);
- assert.equal(up.y,-54);
+ assert.equal(up.y,-60);
 
- const upLeft=computeDragOffsetScreen({direction:'up-left',distance:54});
- assert.ok(upLeft.x<-30&&upLeft.y<-35,'up-left lifts both left and up');
+ const upLeft=computeDragOffsetScreen({direction:'up-left',distance:60});
+ assert.ok(upLeft.x<-38&&upLeft.y<-40,'up-left shifts both left and up');
 
- const upRight=computeDragOffsetScreen({direction:'up-right',distance:54});
- assert.ok(upRight.x>30&&upRight.y<-35,'up-right lifts both right and up');
+ const upRight=computeDragOffsetScreen({direction:'up-right',distance:60});
+ assert.ok(upRight.x>38&&upRight.y<-40,'up-right shifts both right and up');
 
  // Clamping below min and above max
  assert.equal(computeDragOffsetScreen({direction:'up',distance:5}).y,-DRAG_OFFSET_MIN);
@@ -165,35 +165,34 @@ test('drag-offset math: directions, presets, clamping, group taper, and smooth e
 
  // Presets & labels
  assert.equal(DRAG_OFFSET_PRESETS.length,3);
- assert.equal(matchingDragOffsetPreset(36),'near');
- assert.equal(matchingDragOffsetPreset(54),'medium');
- assert.equal(matchingDragOffsetPreset(72),'far');
- assert.equal(matchingDragOffsetPreset(46),null);
- assert.equal(dragOffsetTierLabel(30),'近');
- assert.equal(dragOffsetTierLabel(54),'适中');
- assert.equal(dragOffsetTierLabel(80),'远');
- assert.equal(dragOffsetSummary({direction:'off',distance:54}),'关闭');
- assert.equal(dragOffsetSummary({direction:'up-left',distance:72}),'左上方 · 远');
+ assert.equal(matchingDragOffsetPreset(40),'near');
+ assert.equal(matchingDragOffsetPreset(60),'medium');
+ assert.equal(matchingDragOffsetPreset(84),'far');
+ assert.equal(matchingDragOffsetPreset(52),null);
+ assert.equal(dragOffsetTierLabel(36),'近');
+ assert.equal(dragOffsetTierLabel(60),'适中');
+ assert.equal(dragOffsetTierLabel(90),'远');
+ assert.equal(dragOffsetSummary({direction:'off',distance:60}),'关闭');
+ assert.equal(dragOffsetSummary({direction:'up-left',distance:84}),'左上方 · 远');
 
- // Group size taper: 1-3 full, 4-6 60%, 7+ off
- assert.equal(computeDragOffsetScreen({direction:'up',distance:50},{pieceCount:3}).y,-50);
- assert.ok(Math.abs(computeDragOffsetScreen({direction:'up',distance:50},{pieceCount:5}).y-(-30))<1e-6);
- assert.deepEqual(computeDragOffsetScreen({direction:'up',distance:50},{pieceCount:7}),{x:0,y:0});
-
- // Monotonic edge tapering near bottom edge for upward lift
+ // Smooth edge reachability tapering near opposite borders
  const bounds={x:0,y:0,w:390,h:700};
- const mid=computeDragOffsetScreen({direction:'up',distance:54},{pointer:{x:200,y:400},bounds});
- const low=computeDragOffsetScreen({direction:'up',distance:54},{pointer:{x:200,y:660},bounds});
- const bottom=computeDragOffsetScreen({direction:'up',distance:54},{pointer:{x:200,y:695},bounds});
- assert.equal(mid.y,-54);
+ const mid=computeDragOffsetScreen({direction:'up',distance:60},{pointer:{x:200,y:400},bounds});
+ const low=computeDragOffsetScreen({direction:'up',distance:60},{pointer:{x:200,y:665},bounds});
+ const bottom=computeDragOffsetScreen({direction:'up',distance:60},{pointer:{x:200,y:698},bounds});
+ assert.equal(mid.y,-60);
  assert.ok(low.y<0&&low.y>mid.y,'near bottom edge tapers partially');
  assert.equal(bottom.y,0,'at bottom edge tapers smoothly to 0 so bottom row stays reachable');
 
- // Monotonic edge tapering near right edge for up-left, and left edge for up-right
- const rightEdge=computeDragOffsetScreen({direction:'up-left',distance:54},{pointer:{x:385,y:400},bounds});
+ const rightEdge=computeDragOffsetScreen({direction:'up-left',distance:60},{pointer:{x:388,y:400},bounds});
  assert.equal(rightEdge.x,0,'up-left horizontal offset tapers to 0 at right edge');
- const leftEdge=computeDragOffsetScreen({direction:'up-right',distance:54},{pointer:{x:5,y:400},bounds});
+ const leftEdge=computeDragOffsetScreen({direction:'up-right',distance:60},{pointer:{x:2,y:400},bounds});
  assert.equal(leftEdge.x,0,'up-right horizontal offset tapers to 0 at left edge');
+
+ // applyDragOffsetPoint clamps cleanly inside bounds near top/left edges
+ const nearTopLeft=applyDragOffsetPoint({id:1,x:10,y:15},{direction:'up-left',distance:60},bounds);
+ assert.equal(nearTopLeft.x,2);
+ assert.equal(nearTopLeft.y,2);
 });
 
 test('drag-offset storage defaults unconfigured, persists round-trip, and survives corrupt JSON',()=>{
@@ -202,90 +201,88 @@ test('drag-offset storage defaults unconfigured, persists round-trip, and surviv
 
  assert.deepEqual(readDragOffsetPreference(store),{...DEFAULT_DRAG_OFFSET,configured:false});
 
- const saved=saveDragOffsetPreference(store,{direction:'up-left',distance:68},true);
- assert.deepEqual(saved,{direction:'up-left',distance:68,configured:true});
- assert.deepEqual(readDragOffsetPreference(store),{direction:'up-left',distance:68,configured:true});
+ const saved=saveDragOffsetPreference(store,{direction:'up-left',distance:76},true);
+ assert.deepEqual(saved,{direction:'up-left',distance:76,configured:true});
+ assert.deepEqual(readDragOffsetPreference(store),{direction:'up-left',distance:76,configured:true});
 
  map.set(DRAG_OFFSET_KEY,'{broken');
  assert.deepEqual(readDragOffsetPreference(store),{...DEFAULT_DRAG_OFFSET,configured:false});
 });
 
 // ---------------------------------------------------------------------------
-// 2. PuzzleBoard touch drag smooth offset, mouse isolation & tray pull-out
+// 2. PuzzleBoard full-time virtual cursor (tap, decoration, grab, drag & tray)
 // ---------------------------------------------------------------------------
-test('PuzzleBoard: touch drag smoothly ramps offset, mouse drag has zero offset, and teammate cursor tracks lifted piece',async t=>{
- const {board,state,cursors,stepFrame}=boardFixture(4,4);
+test('PuzzleBoard: tapping shifts decoration & cursor to up-left immediately; grabbing aims via shifted cursor with zero jump',async t=>{
+ const {board,state,ctx,cursors}=boardFixture(4,4);
  t.after(()=>board.destroy());
  await board.setImage('t.png');
  board.fit();
- board.dragOffset={direction:'up',distance:54};
+ board.dragOffset={direction:'up-left',distance:60};
+ const drawnDecorations=[];
+ board.selfDecoration={id:'cat-paw',title:'猫爪',artKey:'paw',color:'#f0a0a8'};
+ board.drawDecoration=(value,rect)=>drawnDecorations.push({value,rect:{...rect}});
 
+ // 1) Tapping the board immediately puts own decoration & shared cursor in the TOP-LEFT of the tap!
+ const tap={id:1,x:240,y:440};
+ const expectedOff=computeDragOffsetScreen(board.dragOffset,{pointer:tap,bounds:board.rect});
+ board.input({type:'down',points:[tap],changed:[tap],pointerKind:'touch'});
+ board.input({type:'up',points:[],changed:[tap],pointerKind:'touch'});
+ board.draw(ctx);
+ const selfDeco=drawnDecorations.at(-1);
+ assert.ok(selfDeco,'self decoration drawn after tap');
+ assert.ok(Math.abs(selfDeco.rect.x-(tap.x+expectedOff.x))<1.5,'decoration x shifted LEFT of tap');
+ assert.ok(Math.abs(selfDeco.rect.y-(tap.y+expectedOff.y))<1.5,'decoration y shifted UP from tap');
+ const tapCursor=board.worldToScreen(cursors.at(-1));
+ assert.ok(Math.abs(tapCursor.x-(tap.x+expectedOff.x))<2&&Math.abs(tapCursor.y-(tap.y+expectedOff.y))<2,'shared cursor also shifted up-left on tap');
+
+ // 2) Grabbing a piece by aiming the shifted cursor at it (finger placed bottom-right of piece)
  const group=state.groups.find(g=>!g.locked&&g.pieces.length===1);
  assert.ok(group);
  const piece=board.pieces[group.pieces[0]];
  const pw=board.board.width/state.cols,ph=board.board.height/state.rows;
+ // Place group comfortably in the middle of the board
+ const centerWorld={x:board.board.x+board.board.width/2,y:board.board.y+board.board.height/2};
+ group.dx=centerWorld.x-(board.board.x+(piece.col+.5)*pw);
+ group.dy=centerWorld.y-(board.board.y+(piece.row+.5)*ph);
  const pieceScreen=()=>{
   const wx=board.board.x+(piece.col+.5)*pw+group.dx;
   const wy=board.board.y+(piece.row+.5)*ph+group.dy;
   return {x:board.rect.x+board.camera.x+wx*board.camera.z,y:board.rect.y+board.camera.y+wy*board.camera.z};
  };
-
- // --- Touch drag ---
- const start=pieceScreen();
- board.input({type:'down',points:[{id:1,x:start.x,y:start.y}],changed:[{id:1,x:start.x,y:start.y}],pointerKind:'touch'});
+ const startPiece=pieceScreen();
+ const rawOff=computeDragOffsetScreen(board.dragOffset);
+ // Put finger at bottom-right of piece so virtual cursor lands right ON the piece!
+ const fingerDown={id:2,x:startPiece.x-rawOff.x,y:startPiece.y-rawOff.y};
+ board.input({type:'down',points:[fingerDown],changed:[fingerDown],pointerKind:'mouse'});
  await new Promise(r=>setTimeout(r,0));
- // Cross drag slop toward center of board so lifted piece & cursor stay well inside WORLD bounds
- const dragTo={id:1,x:board.rect.w/2,y:board.rect.h/2};
- board.input({type:'move',points:[dragTo],changed:[dragTo],pointerKind:'touch'});
- const atStart=pieceScreen();
- assert.ok(Math.abs(atStart.y-dragTo.y)<4,'no sudden jump at exact instant drag starts');
 
- // Advance halfway through ramp and step one animation frame
- clock+=Math.floor(DRAG_OFFSET_RAMP_MS/2);
- stepFrame();
- const midPos=pieceScreen();
- assert.ok(midPos.y<atStart.y-10&&midPos.y>dragTo.y-54,'piece smoothly lifts halfway during ramp');
+ // Move finger (even with mouse in mobile simulator mode!) -> piece stays glued to shifted cursor with zero jump!
+ const fingerMove={id:2,x:fingerDown.x+30,y:fingerDown.y-20};
+ board.input({type:'move',points:[fingerMove],changed:[fingerMove],pointerKind:'mouse'});
+ const movedPiece=pieceScreen();
+ assert.ok(Math.abs(movedPiece.x-(startPiece.x+30))<2&&Math.abs(movedPiece.y-(startPiece.y-20))<2,'piece grabbed via virtual cursor moves 1:1 with zero jump');
+ const dragCursor=board.worldToScreen(cursors.at(-1));
+ assert.ok(Math.abs(dragCursor.x-movedPiece.x)<2&&Math.abs(dragCursor.y-movedPiece.y)<2,'cursor stays aligned with dragged piece');
+ board.input({type:'up',points:[],changed:[fingerMove],pointerKind:'mouse'});
 
- // Advance past full ramp
- clock+=DRAG_OFFSET_RAMP_MS+20;
- stepFrame();
- const fullPos=pieceScreen();
- assert.ok(Math.abs(fullPos.y-(dragTo.y-54))<2,'piece reaches full 54px upward offset after ramp');
- assert.ok(Math.abs(fullPos.x-dragTo.x)<2,'pure upward offset preserves x');
-
- // Shared cursor matches shifted piece position (not raw finger)
- const lastCursor=cursors.at(-1);
- assert.ok(lastCursor,'cursor published during drag');
- const cursorScreen=board.worldToScreen(lastCursor);
- assert.ok(Math.abs(cursorScreen.y-fullPos.y)<2,`teammate cursor aligns with lifted piece (cursorY=${cursorScreen.y}, pieceY=${fullPos.y}, fingerY=${dragTo.y})`);
-
- // Release touch
- board.input({type:'up',points:[],changed:[dragTo],pointerKind:'touch'});
- const dropCursor=cursors.at(-1);
- assert.ok(dropCursor);
- const dropScreen=board.worldToScreen(dropCursor);
- assert.ok(Math.abs(dropScreen.y-fullPos.y)<2,`drop cursor stays on resting lifted piece (dropY=${dropScreen.y}, pieceY=${fullPos.y})`);
-
- // --- Mouse drag on the same board with dragOffset enabled -> ZERO offset ---
- const mStart=pieceScreen();
- board.input({type:'down',points:[{id:2,x:mStart.x,y:mStart.y}],changed:[{id:2,x:mStart.x,y:mStart.y}],pointerKind:'mouse'});
- await new Promise(r=>setTimeout(r,0));
- const mTo={id:2,x:mStart.x+25,y:mStart.y+10};
- board.input({type:'move',points:[mTo],changed:[mTo],pointerKind:'mouse'});
- clock+=DRAG_OFFSET_RAMP_MS+50;
- stepFrame();
- const mPos=pieceScreen();
- assert.ok(Math.abs(mPos.x-mTo.x)<2&&Math.abs(mPos.y-mTo.y)<2,'mouse drag ignores touch offset completely');
- board.input({type:'up',points:[],changed:[mTo],pointerKind:'mouse'});
- board.destroy();
+ // 3) On TapTap PC host, board ignores dragOffset completely even if configured
+ const pc=boardFixture(4,4,{tapPc:true});
+ t.after(()=>pc.board.destroy());
+ await pc.board.setImage('t.png');
+ pc.board.fit();
+ pc.board.dragOffset={direction:'up-left',distance:60};
+ const pcTap={id:3,x:200,y:380};
+ pc.board.input({type:'down',points:[pcTap],changed:[pcTap],pointerKind:'mouse'});
+ const pcCursor=pc.board.worldToScreen(pc.cursors.at(-1));
+ assert.ok(Math.abs(pcCursor.x-pcTap.x)<2&&Math.abs(pcCursor.y-pcTap.y)<2,'TapTap PC never offsets pointer');
 });
 
-test('PuzzleBoard: tray pull-out applies touch offset immediately and still cancels when finger drops back on strip',async t=>{
+test('PuzzleBoard: tray pull-out places piece at virtual cursor immediately and still cancels when raw finger drops back on strip',async t=>{
  const {board,state,drops}=boardFixture(4,4);
  t.after(()=>board.destroy());
  await board.setImage('t.png');
  board.fit();
- board.dragOffset={direction:'up',distance:54};
+ board.dragOffset={direction:'up',distance:60};
  board.trayOpen=true;
  const v=board.trayLayout();
  const expectedGroup=v.groups[v.start];
@@ -294,25 +291,21 @@ test('PuzzleBoard: tray pull-out applies touch offset immediately and still canc
  const start={id:1,x:v.r.x+8+v.cellW/2,y:v.r.y+v.top+v.cellH/2};
 
  board.input({type:'down',points:[start],changed:[start],pointerKind:'touch'});
- // Pull cleanly up out of tray
  const out={id:1,x:start.x,y:v.r.y-120};
  board.input({type:'move',points:[out],changed:[out],pointerKind:'touch'});
  await new Promise(r=>setTimeout(r,0));
 
- // Verify held group is already lifted above raw finger (immediate ramp=1 for tray pull-out)
  const piece=board.pieces[expectedGroup.pieces[0]];
  const ph=board.board.height/state.rows;
  const pieceY=board.rect.y+board.camera.y+(board.board.y+(piece.row+.5)*ph+expectedGroup.dy)*board.camera.z;
- assert.ok(pieceY<out.y-40,`tray pull-out piece floats above finger immediately (pieceY=${pieceY}, fingerY=${out.y})`);
+ assert.ok(Math.abs(pieceY-(out.y-60))<2,`tray pull-out piece sits at virtual cursor (pieceY=${pieceY}, fingerY=${out.y})`);
 
- // Move finger back onto collapsed tray strip and release -> restores original position without drop assist!
  const strip=board.trayFrame;
  const backOnStrip={id:1,x:strip.x+strip.w/2,y:strip.y+strip.h/2};
  board.input({type:'move',points:[backOnStrip],changed:[backOnStrip],pointerKind:'touch'});
  board.input({type:'up',points:[],changed:[backOnStrip],pointerKind:'touch'});
- assert.equal(drops.length,1,'returning finger to tray strip commits restored origin');
+ assert.equal(drops.length,1,'returning raw finger to tray strip commits restored origin');
  assert.deepEqual(drops[0],{gid:expectedGroup.id,dx:origin.dx,dy:origin.dy},'group returns cleanly to original spot');
- board.destroy();
 });
 
 // ---------------------------------------------------------------------------
@@ -327,19 +320,16 @@ test('Scheme A: first mobile room entry auto-opens dragOffset modal once; confir
  assert.equal(f.app.dragOffsetModal.firstTime,true);
  assert.ok(f.texts.includes('拖动防遮挡'));
 
- // Confirm default
  f.tapButton('确认使用');
  assert.equal(f.app.modal,null);
  assert.equal(f.app.dragOffsetConfigured,true);
- assert.deepEqual(f.app.dragOffsetConfig,{direction:'up',distance:54});
- assert.deepEqual(f.board.dragOffset,{direction:'up',distance:54});
- assert.deepEqual(JSON.parse(f.storage.get(DRAG_OFFSET_KEY)),{direction:'up',distance:54,configured:true});
+ assert.deepEqual(f.app.dragOffsetConfig,{direction:'up',distance:60});
+ assert.deepEqual(f.board.dragOffset,{direction:'up',distance:60});
+ assert.deepEqual(JSON.parse(f.storage.get(DRAG_OFFSET_KEY)),{direction:'up',distance:60,configured:true});
 
- // Subsequent frames never auto-pop again
  f.render();
  assert.equal(f.app.modal,null,'never auto-pops after configured');
 
- // New app instance reading same storage also does not auto-pop
  const f2=appFixture({id:'taptap',w:390,h:844,fine:false,storageInit:[['jigsaw:room-guide:v1','done'],[DRAG_OFFSET_KEY,f.storage.get(DRAG_OFFSET_KEY)]]});
  f2.enterMockRoom();
  f2.render();
@@ -347,7 +337,6 @@ test('Scheme A: first mobile room entry auto-opens dragOffset modal once; confir
 });
 
 test('Scheme A: first-time modal "关闭防遮挡" and close (×) both persist configured=true; desktop/TapTap PC never auto-pops',()=>{
- // Explicit disable button
  const fOff=appFixture({id:'taptap',w:390,h:844,fine:false});
  fOff.enterMockRoom();
  fOff.render();
@@ -358,7 +347,6 @@ test('Scheme A: first-time modal "关闭防遮挡" and close (×) both persist c
  assert.equal(fOff.board.dragOffset.direction,'off');
  assert.equal(JSON.parse(fOff.storage.get(DRAG_OFFSET_KEY)).configured,true);
 
- // Dismiss via closeModal() on first-time prompt also marks configured
  const fClose=appFixture({id:'taptap',w:390,h:844,fine:false});
  fClose.enterMockRoom();
  fClose.render();
@@ -368,14 +356,12 @@ test('Scheme A: first-time modal "关闭防遮挡" and close (×) both persist c
  assert.equal(fClose.app.dragOffsetConfigured,true);
  assert.equal(JSON.parse(fClose.storage.get(DRAG_OFFSET_KEY)).configured,true);
 
- // Desktop web never auto-pops and passes OFF_DRAG_OFFSET to board
  const fDesk=appFixture({id:'web',w:1280,h:800,fine:true});
  fDesk.enterMockRoom();
  fDesk.render();
  assert.equal(fDesk.app.modal,null);
  assert.equal(fDesk.board.dragOffset.direction,'off');
 
- // TapTap PC host never auto-pops
  const fTapPc=appFixture({id:'taptap',w:844,h:390,fine:false,tapPc:true});
  fTapPc.enterMockRoom();
  fTapPc.render();
@@ -388,7 +374,7 @@ for(const spec of [
  {name:'landscape 844x390',w:844,h:390},
 ]){
  test(`interactive dragOffset modal (${spec.name}): live test pad, direction, 3 presets, slider, reset & save`,()=>{
-  const f=appFixture({id:'taptap',w:spec.w,h:spec.h,fine:false,storageInit:[['jigsaw:room-guide:v1','done'],[DRAG_OFFSET_KEY,JSON.stringify({direction:'up',distance:54,configured:true})]]});
+  const f=appFixture({id:'taptap',w:spec.w,h:spec.h,fine:false,storageInit:[['jigsaw:room-guide:v1','done'],[DRAG_OFFSET_KEY,JSON.stringify({direction:'up',distance:60,configured:true})]]});
   f.enterMockRoom();
   f.app.openDragOffsetModal(false);
   f.render();
@@ -406,50 +392,49 @@ for(const spec of [
   const normAfterMove={...state.fingerNorm};
   f.app.input({type:'up',points:[],changed:[{id:1,x:px-20,y:py-25}]});
   assert.equal(state.activeControl,null);
-  assert.deepEqual(state.fingerNorm,normAfterMove,'finger spot stays visible after lift so slider adjustment animates in place');
+  assert.deepEqual(state.fingerNorm,normAfterMove);
 
   // 2) Click 3 quick preset buttons (近 / 适中 / 远)
-  f.tapButton('近');assert.equal(state.draft.distance,36);
+  f.tapButton('近');assert.equal(state.draft.distance,40);
   f.render();
-  f.tapButton('远');assert.equal(state.draft.distance,72);
+  f.tapButton('远');assert.equal(state.draft.distance,84);
   f.render();
-  f.tapButton('适中');assert.equal(state.draft.distance,54);
+  f.tapButton('适中');assert.equal(state.draft.distance,60);
   f.render();
 
-  // 3) Drag continuous slider to intermediate custom value & edges
+  // 3) Drag continuous slider (28..104, span 76 -> 25% = 47, 75% = 85)
   const track=state.sliderTrackRect,sy=track.y+track.h/2;
-  const qx=track.x+track.w*.25; // 28 + 0.25 * 56 = 42
+  const qx=track.x+track.w*.25;
   f.app.input({type:'down',points:[{id:2,x:qx,y:sy}],changed:[{id:2,x:qx,y:sy}]});
   assert.equal(state.activeControl?.kind,'slider');
-  assert.equal(state.draft.distance,42);
-  const hx=track.x+track.w*.75; // 28 + 0.75 * 56 = 70
+  assert.equal(state.draft.distance,47);
+  const hx=track.x+track.w*.75;
   f.app.input({type:'move',points:[{id:2,x:hx,y:sy}],changed:[{id:2,x:hx,y:sy}]});
-  assert.equal(state.draft.distance,70);
+  assert.equal(state.draft.distance,85);
   f.app.input({type:'up',points:[],changed:[{id:2,x:hx,y:sy}]});
   assert.equal(state.activeControl,null);
 
-  // 4) Switch direction to 左上方 via stage hit, then 恢复默认, then change again and 保存设置
+  // 4) Reset default & save
   state.draft.direction='up-left';
   f.render();
-  assert.ok(f.texts.some(t=>t.includes('70')));
+  assert.ok(f.texts.some(t=>t.includes('85')));
   f.tapButton('恢复默认');
   assert.deepEqual(state.draft,DEFAULT_DRAG_OFFSET);
-  assert.equal(f.app.modal,'dragOffset','reset default stays in modal for preview');
+  assert.equal(f.app.modal,'dragOffset');
 
-  state.draft={direction:'up-right',distance:66};
+  state.draft={direction:'up-right',distance:74};
   f.render();
   f.tapButton('保存设置');
   assert.equal(f.app.modal,null);
-  assert.deepEqual(f.app.dragOffsetConfig,{direction:'up-right',distance:66});
-  assert.deepEqual(f.board.dragOffset,{direction:'up-right',distance:66});
+  assert.deepEqual(f.app.dragOffsetConfig,{direction:'up-right',distance:74});
+  assert.deepEqual(f.board.dragOffset,{direction:'up-right',distance:74});
  });
 }
 
 test('both Settings modal and in-room 更多 (tools) modal expose 拖动防遮挡 and open the dedicated panel',()=>{
- const f=appFixture({id:'taptap',w:390,h:844,fine:false,storageInit:[['jigsaw:room-guide:v1','done'],[DRAG_OFFSET_KEY,JSON.stringify({direction:'up-left',distance:36,configured:true})]]});
+ const f=appFixture({id:'taptap',w:390,h:844,fine:false,storageInit:[['jigsaw:room-guide:v1','done'],[DRAG_OFFSET_KEY,JSON.stringify({direction:'up-left',distance:40,configured:true})]]});
  f.enterMockRoom();
 
- // Settings modal entry
  f.app.showModal('settings');
  f.render();
  const settingsBtn=f.buttons.find(b=>b.label==='拖动防遮挡 · 左上方 · 近');
@@ -458,7 +443,6 @@ test('both Settings modal and in-room 更多 (tools) modal expose 拖动防遮�
  assert.equal(f.app.modal,'dragOffset');
  assert.equal(f.app.dragOffsetModal.firstTime,false);
 
- // In-room 更多 (tools) modal entry
  f.app.showModal('tools');
  f.render();
  const toolsBtn=f.buttons.find(b=>b.label==='拖动防遮挡 · 左上方 · 近');

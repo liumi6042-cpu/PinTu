@@ -108,12 +108,12 @@ function drawLiveTestPad(host:AppHost,state:DragOffsetModalState,r:Rect,compact:
  c.globalAlpha=1;
 
  // Fingertip position (resting demo spot or player's dragged spot).
- const fx=state.fingerNorm?r.x+state.fingerNorm.x*r.w:r.x+r.w*.5;
- const fy=state.fingerNorm?r.y+state.fingerNorm.y*r.h:r.y+r.h*(off?.56:.76);
+ const fx=state.fingerNorm?r.x+state.fingerNorm.x*r.w:r.x+r.w*(draft.direction==='up-left'?.56:draft.direction==='up-right'?.44:.5);
+ const fy=state.fingerNorm?r.y+state.fingerNorm.y*r.h:r.y+r.h*(off?.56:.78);
 
  // Compute true preview offset (no miniature edge clamping so player feels real chosen distance),
  // then keep piece cleanly inside the pad viewport.
- const offset=computeDragOffsetScreen(draft,{pieceCount:1,ramp:1});
+ const offset=computeDragOffsetScreen(draft);
  const margin=pieceSize*.68;
  const px=clamp(fx+offset.x,r.x+margin,r.x+r.w-margin);
  const py=clamp(fy+offset.y,r.y+margin+14,r.y+r.h-margin);
@@ -163,6 +163,23 @@ function drawLiveTestPad(host:AppHost,state:DragOffsetModalState,r:Rect,compact:
  c.globalAlpha=.28;
  c.beginPath();c.arc(px-pieceSize*.14,py-pieceSize*.12,pieceSize*.13,0,Math.PI*2);c.fill();
  c.restore();
+
+ // Virtual cursor (player's equipped decoration or crisp arrow) + pinpoint at the exact shifted spot (px, py).
+ const equipped=host.client?.profile?.collection?.equipped??null;
+ if(equipped&&typeof s.decoration==='function'){
+  s.decoration(equipped,{x:px,y:py,w:22,h:22});
+ }else{
+  c.save();c.translate(px,py);
+  c.beginPath();c.moveTo(1,1);c.lineTo(1,16);c.lineTo(5,12);c.lineTo(8.5,19.5);c.lineTo(12,18);c.lineTo(8.5,11);c.lineTo(15,11);c.closePath();
+  c.fillStyle=colors.berry;c.fill();c.strokeStyle=colors.onAccent;c.lineWidth=1.2;c.stroke();
+  c.restore();
+ }
+ if(!off){
+  c.save();
+  c.beginPath();c.arc(px,py,3.6,0,Math.PI*2);c.fillStyle='rgba(255,250,244,0.92)';c.fill();
+  c.beginPath();c.arc(px,py,2,0,Math.PI*2);c.fillStyle=colors.berry;c.fill();
+  c.restore();
+ }
 
  // Fingertip indicator drawn AFTER piece so "关闭" visually demonstrates finger occlusion.
  const dragging=state.activeControl?.kind==='pad';
@@ -287,7 +304,7 @@ export function drawDragOffsetPanel(this:AppHost){
  // Header + close button
  if(landscape){
   s.text('拖动防遮挡',left,y+12,17,colors.ink,800,120);
-  s.text('拖拼块时避开手指，看清边缘',left+104,y+16,11,colors.muted,500,innerW-140);
+  s.text('点击和拖动光标自动偏移，避开手指',left+104,y+16,11,colors.muted,500,innerW-140);
   s.button({x:x+w-38,y:y+8,w:28,h:28},'',()=>this.closeModal());
   s.icon('close',{x:x+w-35,y:y+11,w:22,h:22},colors.ink);
   s.ctx.fillStyle=colors.line;s.ctx.fillRect(left,y+42,innerW,1);
@@ -340,7 +357,7 @@ export function drawDragOffsetPanel(this:AppHost){
 
  // Portrait / Tablet layout
  s.text('拖动防遮挡',left,y+14,19,colors.ink,800,innerW-40);
- s.text('拖动拼块时自动避开手指，看清拼块边缘',left,y+39,12,colors.muted,500,innerW-40);
+ s.text('点击和拖动光标自动偏移，用光标对准抓拼块',left,y+39,12,colors.muted,500,innerW-40);
  s.button({x:x+w-42,y:y+12,w:30,h:30},'',()=>this.closeModal());
  s.icon('close',{x:x+w-39,y:y+15,w:24,h:24},colors.ink);
  s.ctx.fillStyle=colors.line;s.ctx.fillRect(left,y+60,innerW,1);

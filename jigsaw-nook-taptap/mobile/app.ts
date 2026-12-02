@@ -58,7 +58,7 @@ import {drawRoomPanelView,drawDesktopToolsPanel,drawToolColumnPanel,drawLandscap
 import {storyCompletionLinesPanel,drawCompletionTransitionPanel,drawSettleButtonPanel,drawCompletionSeatPanel,drawCompletionSeatsPanel,drawCompletionPicturePanel,drawCompletionBarPanel,drawCompletionContentPanel,drawLandscapeCompletionPanel,drawCompletionEffectsPanel} from './panels/completion-panel';
 
 /** Shown under 更多 so testers can tell which package they are running; bump it with every TapTap package. */
-const CLIENT_PACKAGE_VERSION='v53.55';
+const CLIENT_PACKAGE_VERSION='v53.56';
 /** Server /api/mobile/gifts/open validates 1..20 gifts per request; larger bulk opens are split into sequential batches. */
 const GIFT_OPEN_BATCH_LIMIT=20;
 
@@ -2157,7 +2157,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
     cy=this.paragraph('默认开启，同桌其他玩家拼合时也会有轻响；如想更安静可随时关闭。',left,cy,width,12)+18;
     s.text('画面',left,cy,15,this.colors.ink,750);cy+=28;this.rowOptions([['smooth','流畅'],['power-saving','省电']],this.performanceMode,left,cy,width,value=>this.setPerformanceMode(value),39);cy+=48;cy=this.paragraph(this.performanceMode==='power-saving'?'持续画面最高30帧，拖动流畅度略有降低。':'跟随设备正常刷新频率，优先保证拖动流畅。',left,cy,width,12)+18;
     if(this.platform.config.id==='web'||this.desktop||this.platform.config.id==='taptap'||this.touchDragOffsetAvailable){heading('操作');if(this.desktop){cy=this.paragraph('快捷键（电脑）：E 边缘 · H 提示 · B 底图 · F 适配 · '+(this.soloRoom?'R 整理 · ':'')+'T 收起/展开工具 · 空格或中键拖动平移 · 滚轮缩放 · Esc 返回',left,cy,width,12)+12;}
-     if(this.touchDragOffsetAvailable){this.button(left,cy,width,'拖动防遮挡 · '+dragOffsetSummary(this.dragOffsetConfig),()=>this.openDragOffsetModal(false),'cream',39);cy+=47;cy=this.paragraph('手机拖动拼块时自动向所选方向偏移，避免手指挡住拼块。',left,cy,width,12)+14;}
+     if(this.touchDragOffsetAvailable){this.button(left,cy,width,'拖动防遮挡 · '+dragOffsetSummary(this.dragOffsetConfig),()=>this.openDragOffsetModal(false),'cream',39);cy+=47;cy=this.paragraph('手机点击与拖动时将光标和拼块向所选方向偏移，用光标对准抓取，避免手指挡住。',left,cy,width,12)+14;}
      if(this.platform.config.id==='web'&&this.platform.fullscreen?.available()){this.button(left,cy,width,this.platform.fullscreen.active()?'退出全屏':'全屏',()=>void this.toggleFullscreen(),'cream',39);cy+=51;}
     if(this.canRotate){this.button(left,cy,width,this.stage.w>this.stage.h?'切换竖屏':'切换横屏',()=>void this.toggleOrientation(),'cream',39);cy+=51;}
     if(this.platform.config.id==='taptap'){this.button(left,cy,width,(this.welcomeEnabled?'✓ ':'')+'进入问候',()=>this.setWelcomeEnabled(!this.welcomeEnabled),'cream',39);cy+=47;cy=this.paragraph('每天回到小窝时，按时间段打个招呼。',left,cy,width,12)+18;}
