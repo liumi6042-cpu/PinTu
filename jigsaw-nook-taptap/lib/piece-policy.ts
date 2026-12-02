@@ -11,7 +11,17 @@ export const PIECE_PREFERENCE_KEY='puzzle:piece-count:v1';
 // A practical floor for new games, evaluated after the square-body crop.
 // It is not a promise of unlimited sharp zoom or photographic native detail.
 export const MIN_PIECE_PIXELS=30;
+export const HIGH_PIECES_MIN_COUNT=500;
+export const HIGH_PIECES_MIN_IMAGE_PIXELS=4_000_000;
 export const PIECE_RESOLUTION_ERROR='这张图片暂不支持该片数，请选择较少片数或其他图片。';
+export function highResolutionMinPiecePixels(count:number){return count>=1000?60:85;}
+export function supportsHighResolutionPieces(width:number,height:number,count:number,pixels?:number){
+ if(!Number.isFinite(width)||!Number.isFinite(height)||width<=0||height<=0)return false;
+ if(!Number.isInteger(count)||count<HIGH_PIECES_MIN_COUNT)return true;
+ if(width*height<HIGH_PIECES_MIN_IMAGE_PIXELS)return false;
+ const resolvedPixels=pixels??gridForDimensions(width,height,count)?.pixels;
+ return typeof resolvedPixels==='number'&&resolvedPixels>=highResolutionMinPiecePixels(count);
+}
 export function countsForDimensions(width:number,height:number){
  if(!Number.isFinite(width)||!Number.isFinite(height)||width<=0||height<=0)return [];
  // Ask the same question the board will: can a fitted grid hold this many pieces
@@ -19,7 +29,7 @@ export function countsForDimensions(width:number,height:number){
  // instead would hide levels a portrait picture can actually play — a 1122-wide
  // photo cannot fill 40 columns at 30 pixels, yet a fitted 28x35=980 board
  // comfortably can, and the gallery would show it as unavailable.
- return NEW_GAME_LEVELS.filter(level=>gridForDimensions(width,height,level.count)).map(level=>level.count);
+ return NEW_GAME_LEVELS.filter(level=>{const grid=gridForDimensions(width,height,level.count);return !!grid&&supportsHighResolutionPieces(width,height,level.count,grid.pixels);}).map(level=>level.count);
 }
 // --- Dynamic grids for member uploads -------------------------------------
 // An uploaded picture keeps its own aspect ratio instead of being cropped into a

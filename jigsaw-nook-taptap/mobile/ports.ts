@@ -7,6 +7,8 @@ export type Viewport={width:number;height:number;dpr:number;top:number;bottom:nu
 export type Point={id:number;x:number;y:number};
 export type Input={
  type:'down'|'move'|'up'|'cancel'|'wheel'|'key';points:Point[];changed:Point[];
+ /** Pointer device kind when known; touch enables finger drag offset while mouse/pen stay exact. */
+ pointerKind?:'touch'|'mouse'|'pen';
  /** Desktop wheel distances in CSS pixels; changed[0] is the canvas-local anchor. */
  deltaX?:number;deltaY?:number;
  /** Middle-button or Space + left-button gesture: pan without acquiring a piece. */

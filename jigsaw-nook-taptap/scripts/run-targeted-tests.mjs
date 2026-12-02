@@ -26,6 +26,7 @@ export const TEST_GROUPS = {
     {file: 'tests/mobile-room-mistouch-app.test.mjs', ts: true},
     {file: 'tests/mobile-room-client.test.mjs', ts: true},
     {file: 'tests/mobile-drag-cancel.test.mjs', ts: true},
+    {file: 'tests/mobile-drag-offset.test.mjs', ts: true},
     {file: 'tests/mobile-tray-drag.test.mjs', ts: true},
     {file: 'tests/mobile-tray-minimap.test.mjs', ts: true},
     {file: 'tests/mobile-tray-shuffle.test.mjs', ts: true},
@@ -60,6 +61,7 @@ export const TEST_GROUPS = {
     {file: 'tests/mobile-redeem-client.test.mjs', ts: true},
     {file: 'tests/mobile-retention-client.test.mjs', ts: true},
     {file: 'tests/mobile-orientation-picker.test.mjs', ts: true},
+    {file: 'tests/mobile-drag-offset.test.mjs', ts: true},
     {file: 'tests/mobile-welcome-greeting.test.mjs', ts: true},
     {file: 'tests/mobile-lobby-popup-order.test.mjs', ts: true},
     {file: 'tests/tap-orientation.test.mjs', ts: true},
@@ -92,6 +94,7 @@ export const TEST_GROUPS = {
     {file: 'tests/mobile-cheers.test.mjs', ts: false},
     {file: 'tests/room-realtime-cheers.test.mjs', ts: false},
     {file: 'tests/multiplayer-lag-optimizations.test.mjs', ts: true},
+    {file: 'tests/mobile-500-clarity.test.mjs', ts: true},
   ],
   h5: [
     {file: 'tests/h5-gateway.test.mjs', ts: false},
@@ -106,6 +109,7 @@ export const TEST_GROUPS = {
 const PATH_RULES = [
   [/^mobile\/panels\/story-panel\.ts$|^mobile\/(?:story-|bundled-story)/, ['story']],
   [/^mobile\/panels\/completion-panel\.ts$|^mobile\/(?:completion-|cheer-)/, ['completion']],
+  [/^mobile\/panels\/drag-offset-panel\.ts$|^mobile\/drag-offset\.ts$/, ['board', 'modals']],
   [/^mobile\/panels\/room-hud-panel\.ts$|^mobile\/(?:puzzle-board|room-)|^lib\/(?:room-client|puzzle-engine|cursor-client)/, ['board']],
   [/^mobile\/panels\/modals-panel\.ts$|^mobile\/(?:redeem|retention|welcome-greeting|orientation-choice|tap-orientation|privacy-policy)/, ['modals']],
   [/^mobile\/panels\/(?:collection|tasks-supplies)-panel\.ts$|^mobile\/(?:collection-copy|economy-copy|tap-rewarded|taptap-share|task-share-reward|telemetry|legacy-runtime)/, ['economy', 'modals']],

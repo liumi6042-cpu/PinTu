@@ -12,6 +12,19 @@ import type {RetentionView} from '../retention';
 import type {ThemeId} from '../theme';
 import {RESTORABLE_PHOTOS} from '../../lib/puzzle-catalog';
 import {photoGuidance} from '../../lib/play-guidance';
+import {activeRoomArtwork} from '../../lib/room-artwork';
+import {gridForDimensions,supportsHighResolutionPieces} from '../../lib/piece-policy';
+
+export function resolvePhotoDimensions(photo:{id:string;width?:number;height?:number}|null|undefined){
+ if(!photo)return undefined;
+ if(typeof photo.width==='number'&&photo.width>0&&typeof photo.height==='number'&&photo.height>0)return {width:photo.width,height:photo.height};
+ const upgraded=activeRoomArtwork(photo.id);if(upgraded)return {width:upgraded.width,height:upgraded.height};
+ const guidance=photoGuidance(photo.id);return guidance?{width:guidance.width,height:guidance.height}:undefined;
+}
+export function supportedGalleryPieceCounts(photo:{id:string;width?:number;height?:number}|null|undefined,availableCounts:readonly number[]){
+ const size=resolvePhotoDimensions(photo);if(!size)return [...availableCounts];
+ return availableCounts.filter(count=>!!gridForDimensions(size.width,size.height,count)&&supportsHighResolutionPieces(size.width,size.height,count));
+}
 import collectionCatalog from '../../lib/mobile-collection-catalog.json';
 import publicPhrases from '../../config/social-phrases.json';
 import type {MobileChapter,MobileLevelClear,MobileLevelsView,MobileOwnedRoom,MobileTaskView} from '../../h5/mobile-api';
@@ -65,7 +78,7 @@ export interface AppHost {
 
 export type Direction='all'|'portrait'|'landscape'|'square';
 export type PerformanceMode='smooth'|'power-saving';
-export type Modal='orientation'|'weeklyGift'|'welcome'|'members'|'playerCard'|'history'|'filters'|'settings'|'manage'|'invite'|'tools'|'chat'|'social'|'completion'|'levelComic'|'purchase'|'packPreview'|'albums'|'tasks'|'coins'|'fragments'|'privacyRequests'|'redeem'|'lagFeedback'|'customUploadNotice'|'connectionNotice'|null;
+export type Modal='orientation'|'weeklyGift'|'welcome'|'members'|'playerCard'|'history'|'filters'|'settings'|'manage'|'invite'|'tools'|'chat'|'social'|'completion'|'levelComic'|'purchase'|'packPreview'|'albums'|'tasks'|'coins'|'fragments'|'privacyRequests'|'redeem'|'lagFeedback'|'customUploadNotice'|'connectionNotice'|'dragOffset'|null;
 export type PrivacyRequest={requestId:string;type:'access'|'delete';status:string;createdAt:number;verificationCode:string};
 export type RecentPlayer={code:string;name:string;level:number;online:boolean;lastSeenAt:number;roomTitle:string;seenAt:number;requested:boolean};
 export type RoomListing=RoomCard&{actualPieces?:number;photo?:SharedPhoto;thumbSrc?:string;members?:{name:string;level:number;decoration?:{id?:string;artKey:string;color:string}|null}[]};

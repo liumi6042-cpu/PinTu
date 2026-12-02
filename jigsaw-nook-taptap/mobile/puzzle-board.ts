@@ -9,11 +9,12 @@ import {roomRoundPath} from './room-chrome';
 import {gestureFrameSample,type GestureFrame} from '../lib/puzzle-gesture-cache';
 import {MergeHolderLog,detectTeamMerges} from '../lib/team-merge';
 import {fadePixels,seededTilts,readWindSave,writeWindSave,windStorageKey,dropJoinsShadow,safeDropOffset,type BoardVariant} from './story-variants';
+import {computeDragOffsetScreen,DRAG_OFFSET_RAMP_MS,OFF_DRAG_OFFSET,type DragOffsetConfig} from './drag-offset';
 
 type Command={op:'M'|'L'|'C'|'Z';args:number[]};
 type Owner=RoomPieceOwner;
 /** sx/sy is the finger's screen point at grab; live turns on once the finger passes DRAG_SLOP or another finger moves the camera. */
-type Drag={id:number;pointer:number;x:number;y:number;dx:number;dy:number;serial:number;sx:number;sy:number;live:boolean;at:number;lastInputAt:number;local?:boolean};
+type Drag={id:number;pointer:number;x:number;y:number;dx:number;dy:number;serial:number;sx:number;sy:number;live:boolean;at:number;lastInputAt:number;local?:boolean;touch:boolean;fromTray:boolean;offsetStartAt:number;offsetDone:boolean;ox:number;oy:number};
 const DRAG_IDLE_MS=15000;
 type Pan={pointer:number;x:number;y:number;cx:number;cy:number};
 type Pinch={a:number;b:number;distance:number;zoom:number;worldX:number;worldY:number;held:boolean};
@@ -186,6 +187,8 @@ export class PuzzleBoard implements RoomTable {
  /** Points kept free below an open tray for bottom room controls (任务, 锁定, ⊞, 缩放); null falls back to compact vs portrait. */
  trayBottomInset:number|null=null;
  selfDecoration:RoomDecoration|null=null;drawDecoration:((value:RoomDecoration,rect:Rect)=>void)|null=null;
+ /** Touch finger-clearance offset while dragging loose pieces; defaults off so desktop/tests stay exact. */
+ dragOffset:DragOffsetConfig={...OFF_DRAG_OFFSET};
  onCursor:((point:CursorPoint|null)=>void)|null=null;
  private pieces;private paths:Command[][];private polygons:{x:number;y:number}[][]|null=null;private hit:CanvasRenderingContext2D;
  private picture:HTMLCanvasElement;private atlas:HTMLCanvasElement|null=null;
@@ -620,10 +623,10 @@ export class PuzzleBoard implements RoomTable {
     const others=[...this.pointers.values()].filter(p=>p.id!==this.drag!.pointer);
     // Two fingers landing together mean zoom, even when the first one happened to land on a piece.
     if(others.length===1&&!this.drag.live&&now-this.drag.at<=PINCH_GRACE_MS){this.beginPinch();return true;}
-    if(others.length)this.drag.live=true;
+    if(others.length&&!this.drag.live){this.drag.live=true;this.drag.offsetStartAt=now;if(!this.drag.offsetDone)this.animateFeedback();}
     if(others.length>=2){if(!this.pinch){this.pan=null;this.pinch=this.pinchBetween(others[0],others[1],true);}}
     else if(!this.pan||this.pan.pointer===this.drag.pointer){const p=added.find(p=>p.id!==this.drag!.pointer);if(p){const v=this.local(p);this.pan={pointer:p.id,x:v.x,y:v.y,cx:this.camera.x,cy:this.camera.y};}}
-    this.publishCursor(this.pointers.get(this.drag.pointer)!);this.changed();return true;
+    this.publishCursor(this.dragCursorPoint(this.pointers.get(this.drag.pointer)??null));this.changed();return true;
    }
    if(this.pointers.size>=2){
     // A still thumb or palm already on the table must not turn this touch into a pinch: set it aside until it lifts.
@@ -635,32 +638,35 @@ export class PuzzleBoard implements RoomTable {
    this.publishCursor(p);
    if(group&&this.ready&&this.network&&this.networkReady){
     const refusal=this.holdRefusal(group);if(refusal){this.tell(refusal);return true;}
-    this.startDrag(group,p,world,now,false);
+    this.startDrag(group,p,world,now,false,this.isTouchPointer(input),false);
    }else if(locked)this.lockedTouch={id:p.id,x:p.x,y:p.y};
    else{const v=this.local(p);this.pan={pointer:p.id,x:v.x,y:v.y,cx:this.camera.x,cy:this.camera.y};}
    this.changed();return true;
   }
   if(!this.pointers.size){if(input.type==='move'){const p=input.changed[0]??input.points[0];this.publishCursor(p&&inside(p,this.rect)?p:null);this.changed();}return false;}
   if(input.type==='move'){
-   for(const p of input.points)if(this.pointers.has(p.id)){this.pointers.set(p.id,p);if(this.drag?.pointer===p.id)this.drag.lastInputAt=Date.now();const s=this.touchStarts.get(p.id);if(s&&!s.moved&&Math.hypot(p.x-s.x,p.y-s.y)>=DRAG_SLOP)s.moved=true;}
+   const now=Date.now();
+   for(const p of input.points)if(this.pointers.has(p.id)){this.pointers.set(p.id,p);if(this.drag?.pointer===p.id)this.drag.lastInputAt=now;const s=this.touchStarts.get(p.id);if(s&&!s.moved&&Math.hypot(p.x-s.x,p.y-s.y)>=DRAG_SLOP)s.moved=true;}
    // The first swipe on a locked table explains why the view stays put.
    const held=this.lockedTouch&&this.pointers.get(this.lockedTouch.id);if(held&&!this.lockTold&&Math.hypot(held.x-this.lockedTouch!.x,held.y-this.lockedTouch!.y)>=DRAG_SLOP*2){this.lockTold=true;this.tell('画面已锁定：双指可移动和缩放，点锁可解开');}
    const a=this.pinch&&this.pointers.get(this.pinch.a),b=this.pinch&&this.pointers.get(this.pinch.b);
    if(this.pinch&&a&&b){const center={x:(a.x+b.x)/2-this.rect.x,y:(a.y+b.y)/2-this.rect.y},z=Math.min(5,Math.max(.08,this.pinch.zoom*Math.hypot(a.x-b.x,a.y-b.y)/this.pinch.distance));this.camera={x:center.x-this.pinch.worldX*z,y:center.y-this.pinch.worldY*z,z};}
    else if(this.pan){const p=this.pointers.get(this.pan.pointer);if(p){const v=this.local(p);this.camera.x=this.pan.cx+v.x-this.pan.x;this.camera.y=this.pan.cy+v.y-this.pan.y;}}
-   // The held piece follows its finger after the camera moves, so it stays under that finger.
-   if(this.drag){const p=this.pointers.get(this.drag.pointer);if(p&&!this.drag.live&&Math.hypot(p.x-this.drag.sx,p.y-this.drag.sy)>=DRAG_SLOP)this.drag.live=true;if(p&&this.drag.live){const v=this.world(p),dx=this.drag.dx+v.x-this.drag.x,dy=this.drag.dy+v.y-this.drag.y;moveGroup(this.state,this.drag.id,dx,dy);if(!this.drag.local)this.network?.move(this.drag.id,dx,dy);}}
-   if(this.drag)this.publishCursor(this.pointers.get(this.drag.pointer)??null);else if(this.pointers.size===1)this.publishCursor([...this.pointers.values()][0]);else this.publishCursor(null);this.changed();return true;
+   // The held piece follows its finger (plus optional touch clearance offset) after camera moves.
+   if(this.drag){const p=this.pointers.get(this.drag.pointer);if(p&&!this.drag.live&&Math.hypot(p.x-this.drag.sx,p.y-this.drag.sy)>=DRAG_SLOP){this.drag.live=true;this.drag.offsetStartAt=now;if(!this.drag.offsetDone)this.animateFeedback();}if(p&&this.drag.live)this.applyDragPosition(now);}
+   if(this.drag)this.publishCursor(this.dragCursorPoint(this.pointers.get(this.drag.pointer)??null));else if(this.pointers.size===1)this.publishCursor([...this.pointers.values()][0]);else this.publishCursor(null);this.changed();return true;
   }
   if(input.type==='up'){
+   let dropCursor:Point|null=null;
    if(this.drag&&input.changed.some(p=>p.id===this.drag!.pointer)){
     const drag=this.drag,group=this.state.groups.find(g=>g.id===drag.id),tray=this.trayDrag,lift=input.changed.find(p=>p.id===drag.pointer)!;
+    dropCursor=this.dragCursorPoint(lift);
     // Let go on the tray strip: the group goes back to the spot it was pulled from, without drop assist.
     const back=!!tray&&tray.id===drag.id&&inside(lift,this.trayLayout().r);
     if(!group||group.locked)this.endDrag();
     else{
      this.trayDrag=null;this.clearDrag();
-     if(back){moveGroup(this.state,group.id,tray!.ox,tray!.oy);this.commitDrop(group,{serial:drag.serial,live:false,local:drag.local});}else this.commitDrop(group,drag);
+     if(back){dropCursor=lift;moveGroup(this.state,group.id,tray!.ox,tray!.oy);this.commitDrop(group,{serial:drag.serial,live:false,local:drag.local});}else this.commitDrop(group,drag);
     }
     this.releaseDragSurface();
    }
@@ -670,7 +676,7 @@ export class PuzzleBoard implements RoomTable {
    // A pinch begun while holding keeps zooming on two remaining fingers; otherwise one remaining finger pans.
    if(this.pointers.size){const others=[...this.pointers.values()].filter(p=>p.id!==this.drag?.pointer),p=others[0];if(heldPinch&&others.length>=2)this.pinch=this.pinchBetween(others[0],others[1],!!this.drag);else if(p){const v=this.local(p);this.pan={pointer:p.id,x:v.x,y:v.y,cx:this.camera.x,cy:this.camera.y};}}else this.releaseGestureSurface();
    // A release outside the board retains the last valid room position.
-   const point=this.drag?this.pointers.get(this.drag.pointer):this.pointers.size===1?[...this.pointers.values()][0]:this.pointers.size===0?input.changed[0]:null;
+   const point=this.drag?this.dragCursorPoint(this.pointers.get(this.drag.pointer)??null):this.pointers.size===1?[...this.pointers.values()][0]:this.pointers.size===0?(dropCursor??input.changed[0]):null;
    this.publishCursor(point&&inside(point,this.rect)?point:null);this.changed();return true;
   }
   return false;
@@ -681,10 +687,38 @@ export class PuzzleBoard implements RoomTable {
   if(!this.tilted(group)&&this.network?.canAcquire?.(group.id)===false)return '正在同步拼块位置，请稍候';
   return null;
  }
+ private isTouchPointer(input:Input){
+  if(input.pointerKind==='touch')return true;
+  if(input.pointerKind==='mouse'||input.pointerKind==='pen')return false;
+  return this.platform.config?.id!=='web'&&this.platform.tapPcHost?.()!==true;
+ }
+ private dragScreenOffset(drag:Drag,p:Point,now:number){
+  if(!drag.touch||this.dragOffset.direction==='off')return {x:0,y:0};
+  const group=this.state.groups.find(g=>g.id===drag.id);if(!group)return {x:0,y:0};
+  const t=drag.fromTray?1:Math.max(0,Math.min(1,(now-drag.offsetStartAt)/DRAG_OFFSET_RAMP_MS));
+  if(t>=1)drag.offsetDone=true;
+  const ramp=1-(1-t)**3;
+  return computeDragOffsetScreen(this.dragOffset,{pieceCount:group.pieces.length,pointer:p,bounds:this.rect,ramp});
+ }
+ private applyDragPosition(now:number){
+  const drag=this.drag;if(!drag||!drag.live)return false;
+  const p=this.pointers.get(drag.pointer);if(!p)return false;
+  const offset=this.dragScreenOffset(drag,p,now);
+  drag.ox=offset.x;drag.oy=offset.y;
+  const v=this.world({id:p.id,x:p.x+offset.x,y:p.y+offset.y}),dx=drag.dx+v.x-drag.x,dy=drag.dy+v.y-drag.y;
+  moveGroup(this.state,drag.id,dx,dy);
+  if(!drag.local)this.network?.move(drag.id,dx,dy);
+  return true;
+ }
+ private dragCursorPoint(p:Point|null){
+  if(!p||!this.drag||!this.drag.live||(!this.drag.ox&&!this.drag.oy))return p;
+  return {id:p.id,x:p.x+this.drag.ox,y:p.y+this.drag.oy};
+ }
  /** Holds a group under finger p and asks the room for it. A refused claim puts it back where the room has it. */
- private startDrag(group:Group,p:Point,world:{x:number;y:number},now:number,live:boolean){
+ private startDrag(group:Group,p:Point,world:{x:number;y:number},now:number,live:boolean,touch=false,fromTray=false,initialOffset:{x:number;y:number}={x:0,y:0}){
   // A tilted piece moves on this device only: the room hears of it once it is upright.
-  const network=this.network!,serial=++this.serial,local=this.tilted(group);this.drag={id:group.id,pointer:p.id,x:world.x,y:world.y,dx:group.dx,dy:group.dy,serial,sx:p.x,sy:p.y,live,at:now,lastInputAt:now,local};raiseGroup(this.state,group.id);
+  const network=this.network!,serial=++this.serial,local=this.tilted(group),offsetDone=fromTray||!touch||this.dragOffset.direction==='off'||group.pieces.length>=7;
+  this.drag={id:group.id,pointer:p.id,x:world.x,y:world.y,dx:group.dx,dy:group.dy,serial,sx:p.x,sy:p.y,live,at:now,lastInputAt:now,local,touch,fromTray,offsetStartAt:now,offsetDone,ox:initialOffset.x,oy:initialOffset.y};raiseGroup(this.state,group.id);
   this.watchDragInput();
   if(this.variant?.kind==='wind'&&group.pieces.length===1)this.selected=group.id;
   const settle=this.settleTimers.get(group.id);if(settle){clearTimeout(settle);this.settleTimers.delete(group.id);}
@@ -692,16 +726,18 @@ export class PuzzleBoard implements RoomTable {
   this.mergeLog.hold(group.id,{player:SELF_HOLDER,name:this.selfPlayer?.name??'我',color:this.selfPlayer?.color??'#f08aa6'});
   void network.acquire(group.id).then(ok=>{if(!ok&&this.drag?.serial===serial){this.cancelNetworkDrag(group.id);this.tell('这组拼块没能确认，已恢复服务器位置');}}).catch(()=>{if(this.drag?.serial===serial)this.cancelNetworkDrag(group.id);});
  }
- /** A tray cell dragged past DRAG_SLOP: the group leaves its spot and is held with the cell's piece centred under the finger. */
- private beginTrayDrag(id:number,p:Point){
+ /** A tray cell dragged past DRAG_SLOP: the group leaves its spot and is held with the cell's piece centred under the finger (plus touch offset). */
+ private beginTrayDrag(id:number,p:Point,touch=false){
   const group=this.state.groups.find(g=>g.id===id&&!g.locked);
   if(!group){this.tell('这块刚被拼好，请选择其他碎片');return;}
   if(!this.ready||!this.network||!this.networkReady)return;
   const refusal=this.holdRefusal(group);if(refusal){this.tell(refusal);return;}
-  const piece=this.pieces[group.pieces[0]],w=this.board.width/this.state.cols,h=this.board.height/this.state.rows,world=this.world(p),now=Date.now();
+  const piece=this.pieces[group.pieces[0]],w=this.board.width/this.state.cols,h=this.board.height/this.state.rows,now=Date.now();
+  const offset=touch&&this.dragOffset.direction!=='off'?computeDragOffsetScreen(this.dragOffset,{pieceCount:group.pieces.length,pointer:p,bounds:this.rect,ramp:1}):{x:0,y:0};
+  const world=this.world({id:p.id,x:p.x+offset.x,y:p.y+offset.y});
   const dx=world.x-this.board.x-(piece.col+.5)*w,dy=world.y-this.board.y-(piece.row+.5)*h;
   this.trayDrag={id:group.id,pointer:p.id,ox:group.dx,oy:group.dy};this.pointers.set(p.id,p);this.touchStarts.set(p.id,{x:p.x,y:p.y,at:now,moved:true});
-  moveGroup(this.state,group.id,dx,dy);this.startDrag(group,p,world,now,true);if(!this.drag?.local)this.network.move(group.id,dx,dy);this.publishCursor(p);
+  moveGroup(this.state,group.id,dx,dy);this.startDrag(group,p,world,now,true,touch,true,offset);if(!this.drag?.local)this.network.move(group.id,dx,dy);this.publishCursor(this.dragCursorPoint(p));
  }
  private beginPinch(){
   this.releaseDragSurface();
@@ -1197,7 +1233,7 @@ export class PuzzleBoard implements RoomTable {
    // Another finger means a pinch or a grip, never a long press.
    if(input.type==='down'&&input.changed.some(q=>q.id!==touch.id))this.stopTrayLift(touch);
    // A finger that slides off a cell, or moves at all once a long press lifted it, pulls that group out onto the table.
-   if(input.type==='move'&&p&&touch.group!==undefined&&(moved>=DRAG_SLOP||touch.lifted&&moved>0)){this.endTrayTouch();this.beginTrayDrag(touch.group,p);this.changed();return true;}
+   if(input.type==='move'&&p&&touch.group!==undefined&&(moved>=DRAG_SLOP||touch.lifted&&moved>0)){this.endTrayTouch();this.beginTrayDrag(touch.group,p,this.isTouchPointer(input));this.changed();return true;}
    if(moved>9){touch.action=null;this.stopTrayLift(touch);}if(input.type==='up'&&input.changed.some(p=>p.id===touch.id)){this.endTrayTouch();touch.action?.();this.changed();}return true;}
   if(!this.tray||input.type!=='down'||this.pointers.size)return false;const p=input.changed[0],v=this.trayLayout();if(!p)return false;
   const reach=(b:Rect)=>!this.trayDrag&&inside(p,{x:v.r.x+b.x,y:v.r.y+b.y-v.reach,w:b.w,h:b.h+v.reach});if(!inside(p,v.r)&&!reach(v.prev)&&!reach(v.next))return false;
@@ -1244,14 +1280,16 @@ export class PuzzleBoard implements RoomTable {
  private animateFeedback(){
   const moving=[...this.cursors.values()].some(c=>Math.hypot(c.x-c.value.x,c.y-c.value.y)>.08);
   const remoteMoving=this.remoteOffsets.size>0&&this.state.groups.some(g=>{const pos=this.remoteOffsets.get(g.id);return !!pos&&!!this.owners[g.id]&&!g.locked&&this.drag?.id!==g.id&&Math.hypot(pos.x-g.dx,pos.y-g.dy)>.08;});
+  const dragRamping=!!(this.drag?.live&&!this.drag.offsetDone);
   if(this.frame||this.destroyed||this.feedbackHidden)return;
-  if(!this.flashes.length&&!this.teamBursts.length&&!moving&&!remoteMoving&&this.locateUntil<=Date.now()&&!(this.hintIds.length&&Math.min(this.hintUntil,this.hintPulseUntil)>Date.now())&&!this.variantAnimating(Date.now())){this.frameAt=null;return;}
+  if(!this.flashes.length&&!this.teamBursts.length&&!moving&&!remoteMoving&&!dragRamping&&this.locateUntil<=Date.now()&&!(this.hintIds.length&&Math.min(this.hintUntil,this.hintPulseUntil)>Date.now())&&!this.variantAnimating(Date.now())){this.frameAt=null;return;}
   const queuedAt=Date.now();
   this.frame=this.platform.frame(timestamp=>{
    this.frame=0;if(this.destroyed||this.feedbackHidden)return;
    // Interpolate only toward the newest authoritative point. Elapsed frame
    // time controls the curve; hidden time never becomes movement or prediction.
    const now=Date.now(),hasTimestamp=Number.isFinite(timestamp),tick=hasTimestamp?timestamp:now,elapsed=this.frameAt===null?now-queuedAt:tick-this.frameAt,dt=Math.max(0,elapsed)||(!hasTimestamp?16:0),amount=1-Math.exp(-dt/CURSOR_SMOOTHING_MS);this.frameAt=tick;this.flashes=this.flashes.filter(f=>f.until>now);if(this.teamBursts.length&&this.teamBursts[0].until<=now)this.teamBursts=this.teamBursts.filter(f=>f.until>now);
+   if(this.drag?.live&&!this.drag.offsetDone&&this.applyDragPosition(now))this.publishCursor(this.dragCursorPoint(this.pointers.get(this.drag.pointer)??null));
    for(const c of this.cursors.values()){c.x+=(c.value.x-c.x)*amount;c.y+=(c.value.y-c.y)*amount;if(Math.hypot(c.x-c.value.x,c.y-c.value.y)<=.08){c.x=c.value.x;c.y=c.value.y;}}
    if(this.remoteOffsets.size){
     const byId=new Map(this.state.groups.map(g=>[g.id,g]));

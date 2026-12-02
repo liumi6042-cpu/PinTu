@@ -302,12 +302,13 @@ export function createWebPlatform(input:PlatformConfig,canvas:HTMLCanvasElement)
     }
     if(type==='move'&&event.pointerType==='mouse'&&event.buttons===0&&active.has(event.pointerId)){up(event);return;}
     const hover=type==='move'&&event.pointerType==='mouse'&&!active.has(event.pointerId);if(type!=='down'&&!active.has(event.pointerId)&&!hover)return;event.preventDefault();const r=readCanvasRect(type==='down'),point={id:event.pointerId,x:(event.clientX-r.left)/scale,y:(event.clientY-r.top)/scale};
-    if(hover){fn({type,points:[],changed:[point]});return;}
+    const pointerKind:'touch'|'mouse'|'pen'=event.pointerType==='touch'?'touch':event.pointerType==='pen'?'pen':'mouse';
+    if(hover){fn({type,points:[],changed:[point],pointerKind});return;}
     if(type==='down'){canvas.focus({preventScroll:true});if(event.button===1||(event.pointerType==='mouse'&&space))panPointers.add(event.pointerId);}
     const pan=panPointers.has(event.pointerId);
     if(type==='down'||type==='move')active.set(event.pointerId,point);else active.delete(event.pointerId);
     if(type==='down')try{canvas.setPointerCapture(event.pointerId);}catch{}
-    fn({type,points:[...active.values()],changed:[point],...(pan?{pan:true}:{})});
+    fn({type,points:[...active.values()],changed:[point],pointerKind,...(pan?{pan:true}:{})});
     if(type==='up'||type==='cancel'){panPointers.delete(event.pointerId);if(primaryPointers.get(event.pointerType)===event.pointerId)primaryPointers.delete(event.pointerType);try{canvas.releasePointerCapture(event.pointerId);}catch{}}
    };
    const down=handle('down'),move=handle('move'),up=handle('up'),cancel=handle('cancel');
@@ -343,7 +344,7 @@ export function createWebPlatform(input:PlatformConfig,canvas:HTMLCanvasElement)
     }
     if(type==='move')for(const t of Array.from(event.touches)){const p=point(t);if(active.has(p.id))active.set(p.id,p);}
     if(type==='up')for(const p of changed)active.delete(p.id);
-    if(changed.length)fn({type,points:[...active.values()],changed});
+    if(changed.length)fn({type,points:[...active.values()],changed,pointerKind:'touch'});
    };
    const touchDown=touch('down'),touchMove=touch('move'),touchUp=touch('up'),touchCancel=touch('cancel');
    const hide=()=>{if(document.hidden)reset();};
