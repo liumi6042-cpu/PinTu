@@ -7,12 +7,13 @@ import {randomBytes,createHash} from 'node:crypto';
 import {createServer} from 'node:http';
 import {createMobileService,mobileGridForPhoto} from '../server/mobile-service.mjs';
 import {createH5Gateway} from '../server/h5-gateway.mjs';
-import {PHOTOS,photoGuidance,gridForDimensions,placedCount} from '../outputs/mobile/engine.mjs';
+import {PHOTOS,photoGuidance,gridForDimensions,placedCount,currentRoomArtwork,HIGH_PIECES_MIN_COUNT,supportsHighResolutionPieces} from '../outputs/mobile/engine.mjs';
 import {newProfile,xpForLevel,restoreEnergy,applyContribution,completionDistribution} from '../server/mobile-economy.mjs';
 const rid=()=>randomBytes(16).toString('hex');
 const listen=server=>new Promise(resolve=>server.listen(0,'127.0.0.1',()=>resolve('http://127.0.0.1:'+server.address().port)));
 const close=server=>new Promise(resolve=>server.close(resolve));
 const photo=PHOTOS.find(p=>{const d=photoGuidance(p.id),g=gridForDimensions(d.width,d.height,48);return p.galleryVisible!==false&&g.count===48;});
+const hdPhoto=PHOTOS.find(p=>p.id==='morning-meadow-tree-hd-v3');
 
 void test('V3 economy boundaries, overflow, zero energy and exact contribution allocation',()=>{
  assert.equal(Array.from({length:29},(_,i)=>xpForLevel(i+1)).reduce((a,b)=>a+b,0),4417);assert.equal(xpForLevel(29),300);assert.equal(xpForLevel(1000),300);
@@ -80,7 +81,8 @@ void test('isolated HTTP service: authoritative multiplayer, growth, supply, per
   // 500-piece tables open at level 10 on TapTap.
   fixture.prepare("UPDATE mobile_profiles SET data=json_set(data,'$.level',10) WHERE id=?").run(b.identity);
   assert.equal((await request(b,'/api/rooms',{mode:'selected',imageId:'invalid',pieces:500,visibility:'public',requestId:rid()})).status,400);assert.equal((await request(b,'/api/mobile/profile')).data.supply.create,3,'one completed ad refills creation tickets after the first private room');
-  const paidInput={mode:'selected',imageId:photo.id,pieces:500,visibility:'public',requestId:rid()},paid=await Promise.all([request(b,'/api/rooms',paidInput),request(b,'/api/rooms',paidInput)]);assert.equal(paid[0].status,201);assert.equal(paid[1].data.room.id,paid[0].data.room.id);assert.equal((await request(b,'/api/mobile/profile')).data.supply.create,2);
+  const blockedLowRes=await request(b,'/api/rooms',{mode:'selected',imageId:photo.id,pieces:500,visibility:'public',requestId:rid()});assert.equal(blockedLowRes.status,400);assert.equal(blockedLowRes.data.code,'UNSUPPORTED_RESOLUTION');assert.equal((await request(b,'/api/mobile/profile')).data.supply.create,3,'rejected low-res 500 request must not spend a creation ticket');
+  const paidInput={mode:'selected',imageId:hdPhoto.id,pieces:500,visibility:'public',requestId:rid()},paid=await Promise.all([request(b,'/api/rooms',paidInput),request(b,'/api/rooms',paidInput)]);assert.equal(paid[0].status,201);assert.equal(paid[1].data.room.id,paid[0].data.room.id);assert.equal((await request(b,'/api/mobile/profile')).data.supply.create,2);
   const chatInput={text:'一起加油！',requestId:rid(),after:0};const chat=await request(a,roomPath+'/chat',chatInput,{token:ticket.token});assert.equal(chat.status,200);assert.equal((await request(a,roomPath+'/chat',chatInput,{token:ticket.token})).data.message.id,chat.data.message.id);assert.equal((await request(a,roomPath+'/chat',{text:'arbitrary text',requestId:rid()},{token:ticket.token})).data.code,'PRESET_CHAT_ONLY');
   const cursor=await request(a,roomPath+'/cursors',{clientId:rid(),seq:1,point:{x:100,y:100}},{token:ticket.token});assert.equal(cursor.status,200);assert.equal(cursor.data.cursors.find(c=>c.playerId===ticket.playerId).level,pa.level);
   const supplyReq={kind:'energy',requestId:rid()},challenge=(await request(a,'/api/mobile/supply/challenge',supplyReq)).data;
@@ -138,9 +140,18 @@ void test('two service instances share atomic last-energy decisions and durable 
  }finally{fixture.close();a.close();b.close();rmSync(dir,{recursive:true,force:true});}
 });
 
-void test('every published mobile grid stays between 48 and 500 actual pieces',()=>{
- for(const picture of PHOTOS)for(const count of [48,108,300,500]){
-  const grid=mobileGridForPhoto(picture,count);assert.ok(grid,`${picture.id} ${count}`);assert.ok(grid.count>=48&&grid.count<=500,`${picture.id} ${count}: ${grid.count}`);assert.equal(grid.cols*grid.rows,grid.count);assert.ok(Math.abs(grid.count-count)<=count*.15);assert.ok(grid.pixels>=(count<=108?20:30));
+void test('every published mobile grid stays between 48 and 500 actual pieces and enforces clarity at 500',()=>{
+ for(const picture of PHOTOS){
+  const active=currentRoomArtwork(picture,500,false),resolved={...picture,...active},supports500=supportsHighResolutionPieces(resolved.width,resolved.height,500);
+  for(const count of [48,108,300,500]){
+   const grid=mobileGridForPhoto(resolved,count);
+   if(count<HIGH_PIECES_MIN_COUNT||supports500){
+    assert.ok(grid,`${picture.id} ${count}`);assert.ok(grid.count>=48&&grid.count<=500,`${picture.id} ${count}: ${grid.count}`);assert.equal(grid.cols*grid.rows,grid.count);assert.ok(Math.abs(grid.count-count)<=count*.15);assert.ok(grid.pixels>=(count<=108?20:30));
+    if(count>=HIGH_PIECES_MIN_COUNT)assert.ok(grid.pixels>=85,`${picture.id} 500px floor: ${grid.pixels}`);
+   }else{
+    assert.equal(grid,null,`${picture.id} ${count} blocked below 4MP clarity floor`);
+   }
+  }
  }
  assert.equal(mobileGridForPhoto(photo,1000),null);
 });

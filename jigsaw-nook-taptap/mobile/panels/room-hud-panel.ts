@@ -42,12 +42,12 @@ export function drawRoomPanelView(this:AppHost){
    s.panel({x,y,w,h:43});s.text('联机自测 D4：'+label,x+8,y+6,10,this.colors.ink,600,w-16);
    s.text(available?'目标 '+(d.previewTargetHz??'—')+'/秒 · 实发 '+(d.platformSendRate??0)+' · 成功 '+(d.platformSucceeded??0)+' · 失败 '+(d.platformFailed??0)+' · 收 '+(d.platformReceived??0):'平台统计未启用 · 点击查看原因',x+8,y+24,9,this.colors.muted,600,w-16);
    s.hit({x,y,w,h:43},()=>this.showModal('settings'));
-  }else if(this.adminDiagEnabled)this.drawAdminDiagnostics();
+  }else if(this.adminDiagEnabled||this.localTestRoom)this.drawAdminDiagnostics();
   this.drawLagAlertBanner?.();
   if(this.completionFx)this.drawCompletionTransition();this.drawSettleButton();
   if(!room.connected||room.networkDegraded)this.drawReconnectBanner(room);
   this.drawStoryIntro();
-  if(!this.storyIntro){if(this.roomGuideStep)this.drawRoomGuide();else if(this.imageReady&&!this.modal&&!this.roomGuideSeen()){this.roomGuideStep=1;this.invalidate();}else if(this.shouldOfferDragOffset?.()){this.openDragOffsetModal(true);}}
+  if(!this.storyIntro&&!this.localTestRoom){if(this.roomGuideStep)this.drawRoomGuide();else if(this.imageReady&&!this.modal&&!this.roomGuideSeen()){this.roomGuideStep=1;this.invalidate();}else if(this.shouldOfferDragOffset?.()){this.openDragOffsetModal(true);}}
  }
 
 export function drawDesktopToolsPanel(this:AppHost,x:number,y:number,safeBottom:number){
@@ -76,7 +76,7 @@ export function drawToolColumnPanel(this:AppHost,r:Rect){
    items.forEach(([kind,label],index)=>{const b={x:r.x+6,y:top+index*(height+gap),w:r.w-12,h:height},badge=kind==='hint'||kind==='underlay',active=this.toolActive(kind),disabled=badge&&this.assistanceUnavailable(kind);
     if(active||s.isPressed(b))this.drawLandscapeSurface(b,8,roomColors.roseL);
     s.icon(this.roomIcon(kind),{x:b.x+(b.w-22)/2,y:b.y+Math.min(10,Math.max(0,height-39)),w:22,h:22},roomColors.ink);s.text(label,b.x+(b.w-s.measure(label,11,700))/2,b.y+Math.min(38,height-11),11,roomColors.ink,700);
-    if(badge){const grant=this.activeAid(kind),paused=kind==='underlay'&&!grant?this.pausedUnderlay():undefined,free=this.aid?.freeRemaining?.[kind]??0,text=grant||paused?this.aidBadge(kind):!this.aid?'读取中':this.aid.newcomerProtected||free>0?'免费':'看广告',bw=s.measure(text,8.5,700)+6;
+    if(badge){const grant=this.activeAid(kind),paused=kind==='underlay'&&!grant?this.pausedUnderlay():undefined,free=this.aid?.freeRemaining?.[kind]??0,text=this.localTestRoom?(active?'已开启':'免费'):grant||paused?this.aidBadge(kind):!this.aid?'读取中':this.aid.newcomerProtected||free>0?'免费':'看广告',bw=s.measure(text,8.5,700)+6;
      this.drawLandscapeSurface({x:b.x,y:b.y,w:bw,h:13},3,paused?'#e6f0e1':roomColors.goldL);s.text(text,b.x+3,b.y+2,8.5,paused?'#3c6b42':'#7a4d10',700);
     }if(!disabled)s.hit(b,()=>this.roomTool(kind));
    });
@@ -98,7 +98,7 @@ export function drawLandscapeButtonPanel(this:AppHost,r:Rect,label:string,action
 
 export function drawRoomTopBarPanel(this:AppHost,r:Rect,mode:'desktop'|'portrait'|'landscape'){
   if(mode!=='portrait')r={...r,w:Math.min(r.w,this.stage.w-this.menuReserve(r)-r.x)};
-  const s=this.stage,room=this.room!,photo=activeRoomPhoto(room.snapshot,photoMap.get(room.state.imageId)),title=room.snapshot.title||photo?.title||'一起拼图',total=room.state.cols*room.state.rows,placed=placedCount(room.state),percent=Math.floor(placed/Math.max(1,total)*100),members=room.snapshot.members,kind=total+' 片 · '+(room.snapshot.visibility==='private'?'私人房':'公开房'),ink=this.colors.ink;
+  const s=this.stage,room=this.room!,photo=activeRoomPhoto(room.snapshot,photoMap.get(room.state.imageId)),title=room.snapshot.title||photo?.title||'一起拼图',total=room.state.cols*room.state.rows,placed=placedCount(room.state),percent=Math.floor(placed/Math.max(1,total)*100),members=room.snapshot.members,kind=total+' 片 · '+(this.localTestRoom?'本机测试':room.snapshot.visibility==='private'?'私人房':'公开房'),ink=this.colors.ink;
   const back=(x:number,y:number)=>{s.button({x,y,w:36,h:36},'',()=>this.exitRoom());s.icon('back',{x:x+7,y:y+7,w:22,h:22});};
   const avatars=(right:number,y:number,size:number)=>{const shown=members.slice(0,3),label=members.length+'/'+seatLimit(room.snapshot),lw=s.measure(label,13,700);let x=right-lw;s.text(label,x,y+(size-13)/2,13,ink,700);x-=6+(shown.length?size+(shown.length-1)*(size*.62):0);const start=x;shown.forEach((_member,index)=>s.icon('avatar',{x:x+index*size*.62,y,w:size,h:size*1.08}));return start;};
   if(mode==='desktop'){
@@ -398,12 +398,12 @@ export function drawAdminDiagnosticsPanel(this:AppHost){
 export function drawLagAlertBannerPanel(this:AppHost){
   if(this.modal||this.completionFx||this.nineGridRoom)return;
   const alert=this.lagSnapshot?.activeAlert;if(!alert)return;
-  const landscape=this.layout==='phoneLandscape';
-  if(landscape&&this.adminDiagEnabled&&this.adminDiagExpanded)return;
+  const landscape=this.layout==='phoneLandscape',diagVisible=this.adminDiagEnabled||this.localTestRoom;
+  if(landscape&&diagVisible&&this.adminDiagExpanded)return;
   const s=this.stage,baseY=landscape?this.roomHeaderTop()+56:this.roomArea.y+6;
   const diagCardH=14+((this.communityGroupVisible===true?8:7)*15)+36;
-  const y=landscape?baseY:baseY+(this.adminDiagEnabled?(this.adminDiagExpanded?28+diagCardH+8:30):0);
-  const leftReserve=landscape&&this.adminDiagEnabled?96:8;
+  const y=landscape?baseY:baseY+(diagVisible?(this.adminDiagExpanded?28+diagCardH+8:30):0);
+  const leftReserve=landscape&&diagVisible?96:8;
   const maxW=Math.max(180,this.roomArea.w-leftReserve-8);
   const w=Math.min(maxW,410),h=46,x=Math.max(this.roomArea.x+leftReserve,this.roomArea.x+(this.roomArea.w-w)/2),r={x,y,w,h};
   this.drawLandscapeSurface(r,10,'rgba(44,29,28,0.92)','#f0967e',1.5);

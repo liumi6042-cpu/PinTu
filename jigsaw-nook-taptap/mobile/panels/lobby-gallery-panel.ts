@@ -6,7 +6,7 @@ import {inviteOrder} from '../friend-invite';
 import {streakBadge,streakHint} from '../retention';
 import {CUSTOM_UPLOAD_ID} from '../../lib/custom-image-policy';
 import type {PreparedCustomImage} from '../custom-image-picker';
-import {type AppHost,type RoomListing,type SharedPhoto,clamp,orientation,photoMap,seatLimit} from './shared';
+import {type AppHost,type RoomListing,type SharedPhoto,clamp,orientation,photoMap,seatLimit,supportedGalleryPieceCounts} from './shared';
 
 export function drawInviteBannerPanel(this:AppHost){
   if(!this.inviteBanner&&this.incomingInvite&&this.inviteBannerAllowed){const next=this.incomingInvite;this.incomingInvite=null;if(!this.inviteSeen.has(next.message.id)&&next.message.roomId!==this.room?.ticket.room.id){this.inviteSeen.add(next.message.id);this.inviteBanner={...next,until:Date.now()+60000};}}
@@ -413,7 +413,8 @@ export function drawCreatePanelView(this:AppHost,r:Rect,photo:SharedPhoto|null,o
     y+=23;
    }
    this.drawPictureButton({x,y,w,h:44},createLabel,createAction,'berrydark','players',15,19,disabled);y+=54;
-   if(!sheet)this.drawPictureButton({x,y,w,h:38},'随机开一桌（公开 · 免费）',()=>void this.launch({mode:'random',pieces:this.pieces,visibility:'public',direction:this.direction}),'cream','dice',compact?12:13,16,this.busy||!p);
+   if(this.localBenchmarkAvailable){this.drawPictureButton({x,y,w,h:38},compact?'专用：本机 1000 片测试':'专用：本机 1000 片测清晰度/卡顿',()=>void this.launchLocal1000CustomTest(),'gold','piece',compact?12:13,16,this.busy);y+=48;}
+   if(!sheet&&y+38<=r.y+r.h-4)this.drawPictureButton({x,y,w,h:38},'随机开一桌（公开 · 免费）',()=>void this.launch({mode:'random',pieces:this.pieces,visibility:'public',direction:this.direction}),'cream','dice',compact?12:13,16,this.busy||!p);
    return;
   }
   // Creation rules are unchanged: owned public rooms are free, otherwise the first choice or a ticket.
@@ -425,7 +426,9 @@ export function drawCreatePanelView(this:AppHost,r:Rect,photo:SharedPhoto|null,o
   const adReq=adImg?.adRequired??adFullPack?.adRequired??2,adProg=adImg?.adProgress??0;
   const adDailyUsed=adFullPack?.dailyUsed??0,adDailyLimit=adFullPack?.dailyLimit??4,adDailyUnlocked=adFullPack?.dailyUnlocked??0,adDailyUnlockLimit=adFullPack?.dailyUnlockLimit??2;
   const adDailyBlocked=adLocked&&(adDailyUsed>=adDailyLimit||(adProg+1>=adReq&&adDailyUnlocked>=adDailyUnlockLimit));
-  const createLabel=adLocked?(adDailyBlocked?'今日次数已用完 · 明天再来':adProg>0?'再看 '+(adReq-adProg)+' 次广告解锁（'+adProg+'/'+adReq+'）':'看广告解锁（0/'+adReq+'）'):lockedPack?'解锁图包':!this.usesCreationTickets?'开一桌':roomCount>=this.ownRoomLimit?'管理房间':freeOwned||freeFirst||available?'开一桌':'观看 TapTap 广告',createAction=()=>{if(adLocked&&photo){void this.unlockAdImage(photo.id);return;}if(lockedPack){const full=this.collection?.packs.find(item=>item.id===lockedPack.id);if(full)this.openPackPreview(full);else this.navigate('collection');return;}if(!this.formalWeb&&roomCount>=this.ownRoomLimit){this.showModal('manage');return;}if(!this.selected){this.note('先选择一张图片');return;}if(!this.usesCreationTickets||freeOwned||freeFirst||available)void this.launch({mode:'selected',pieces:this.pieces,visibility:this.visibility,imageId:this.selected});else void this.claimSupply('create');};
+  const supportedCounts=photo?supportedGalleryPieceCounts(photo,this.pieceCounts):this.pieceCounts,supportedSet=new Set<number>(supportedCounts);
+  const selectedPieces=supportedSet.has(this.pieces)?this.pieces:(supportedCounts.filter(n=>!this.pieceLevel(n)).at(-1)??supportedCounts.at(-1)??48);
+  const createLabel=adLocked?(adDailyBlocked?'今日次数已用完 · 明天再来':adProg>0?'再看 '+(adReq-adProg)+' 次广告解锁（'+adProg+'/'+adReq+'）':'看广告解锁（0/'+adReq+'）'):lockedPack?'解锁图包':!this.usesCreationTickets?'开一桌':roomCount>=this.ownRoomLimit?'管理房间':freeOwned||freeFirst||available?'开一桌':'观看 TapTap 广告',createAction=()=>{if(adLocked&&photo){void this.unlockAdImage(photo.id);return;}if(lockedPack){const full=this.collection?.packs.find(item=>item.id===lockedPack.id);if(full)this.openPackPreview(full);else this.navigate('collection');return;}if(!this.formalWeb&&roomCount>=this.ownRoomLimit){this.showModal('manage');return;}if(!this.selected){this.note('先选择一张图片');return;}if(!this.usesCreationTickets||freeOwned||freeFirst||available)void this.launch({mode:'selected',pieces:selectedPieces,visibility:this.visibility,imageId:this.selected});else void this.claimSupply('create');};
   const disabled=this.busy||!p||adDailyBlocked||(!lockedPack&&this.usesCreationTickets&&!freeOwned&&!freeFirst&&!available&&!this.ticketClaimAvailable&&roomCount<3);
   if(photo){s.frame({x,y,w:Math.round(thumb*1.3),h:thumb},'plus-cream-normal');s.image(this.client.asset(photo.thumbSrc),{x:x+3,y:y+3,w:Math.round(thumb*1.3)-6,h:thumb-6});const tx=x+thumb*1.3+10,tw=w-thumb*1.3-(sheet?44:10);s.text(photo.title,tx,y+4,compact?15:17,ink,800,tw);s.text(photo.category,tx,y+(compact?26:30),12,this.colors.muted,600,tw);
    const tag=this.photoTag(photo.id,owned),pack=tag.tone==='locked'?this.galleryPack(photo.id):null;if(pack){const label=(pack as CollectionPack).unlock==='ad'?'看整本「'+pack.title+'」 ›':'解锁图包 ›';s.text(label,tx,y+thumb-16,12,this.colors.berry,700);s.hit({x:tx-4,y:y+thumb-22,w:s.measure(label,12,700)+8,h:24},()=>{const full=this.collection?.packs.find(item=>item.id===pack.id);if(full)this.openPackPreview(full);else this.navigate('collection');});}}
@@ -433,13 +436,15 @@ export function drawCreatePanelView(this:AppHost,r:Rect,photo:SharedPhoto|null,o
   if(sheet){s.button({x:r.x+r.w-46,y:r.y+10,w:34,h:34},'',()=>{this.selected=null;this.invalidate();});s.icon('close',{x:r.x+r.w-41,y:r.y+15,w:24,h:24},ink);}
   y+=thumb+12;
   const row=(label:string,draw:(rr:Rect)=>void)=>{if(sheet){const lw=56;s.text(label,x,y+8,13,this.colors.muted,700);draw({x:x+lw,y,w:w-lw,h:32});y+=40;}else{s.text(label,x,y,13,this.colors.muted,700);draw({x,y:y+20,w,h:34});y+=66;}};
-  row('片数',rr=>s.segments(rr,this.pieceCounts.map(n=>[n,this.pieceLevel(n)?n+'·'+this.pieceLevel(n)+'级':String(n)] as const),this.pieces,n=>{if(this.pieceLevel(n)){this.note(this.pieceLevel(n)+'级解锁'+n+'片房间，你现在 Lv.'+(this.client.profile?.level??0));return;}this.pieces=n;this.invalidate();},this.pieceCounts.filter(n=>this.pieceLevel(n))));
+  const mutedPieces=this.pieceCounts.filter(n=>!!this.pieceLevel(n)||(!!photo&&!supportedSet.has(n)));
+  row('片数',rr=>s.segments(rr,this.pieceCounts.map(n=>[n,this.pieceLevel(n)?n+'·'+this.pieceLevel(n)+'级':(photo&&!supportedSet.has(n)?n+'·需高清':String(n))] as const),selectedPieces,n=>{if(this.pieceLevel(n)){this.note(this.pieceLevel(n)+'级解锁'+n+'片房间，你现在 Lv.'+(this.client.profile?.level??0));return;}if(photo&&!supportedSet.has(n)){this.note('当前图片清晰度暂不支持 '+n+' 片，请选择 '+supportedCounts.join('/')+' 片，或换高清图片');return;}this.pieces=n;this.invalidate();},mutedPieces));
   row('谁能加入',rr=>s.segments(rr,[['public','公开'],['private','私人']] as const,this.visibility,v=>{this.visibility=v;this.invalidate();}));
   const tables=this.selected?this.rooms.filter(room=>room.imageId===this.selected&&room.players<seatLimit(room)&&room.acceptingNew!==false&&!room.completed):[];
   if(tables.length){const label='这张图有 '+tables.length+' 桌公开房正在拼 · 去加入 ›';s.text(label,x,y,12,this.colors.berry,700,w);s.hit({x:x-4,y:y-6,w,h:26},()=>{const best=[...tables].sort((a,b)=>b.placed/Math.max(1,b.actualPieces??b.pieces)-a.placed/Math.max(1,a.actualPieces??a.pieces))[0];if(best)void this.enterRoom(best.id);});y+=26;}
   if(this.usesCreationTickets){const cost=freeOwned?'这张图的公开房免费':freeFirst?'首次开桌免费':'需要 1 张建房券';s.text(cost+' · 私人房或其他图用 1 张建房券',x,y,12,this.colors.ink,600,w);y+=19;const stock='建房券 '+(p?.supply.create??0)+'/3';s.text(stock,x,y,12,this.colors.muted,700);if(this.ticketClaimAvailable){const lx=x+s.measure(stock,12,700)+8,label='· 观看 TapTap 广告';s.text(label,lx,y,12,this.colors.berry,700);s.hit({x:lx-4,y:y-6,w:s.measure(label,12,700)+8,h:26},()=>void this.claimSupply('create'));}y+=23;}
   this.drawPictureButton({x,y,w,h:44},createLabel,createAction,'berrydark','players',16,19,disabled);y+=54;
-  if(!sheet)this.drawPictureButton({x,y,w,h:38},'随机开一桌（公开 · 免费）',()=>void this.launch({mode:'random',pieces:this.pieces,visibility:'public',direction:this.direction}),'cream','dice',compact?12:13,16,this.busy||!p);
+  if(this.localBenchmarkAvailable){this.drawPictureButton({x,y,w,h:38},compact?'专用：本机 1000 片测试':'专用：本机 1000 片测清晰度/卡顿',()=>void this.launchLocal1000Test(photo),'gold','piece',compact?12:13,16,this.busy||!photo);y+=48;}
+  if(!sheet&&y+38<=r.y+r.h-4)this.drawPictureButton({x,y,w,h:38},'随机开一桌（公开 · 免费）',()=>void this.launch({mode:'random',pieces:this.pieces,visibility:'public',direction:this.direction}),'cream','dice',compact?12:13,16,this.busy||!p);
  }
 
 export function drawPictureButtonPanel(this:AppHost,r:Rect,label:string,fn:()=>void,tone='cream',icon='',fontSize=11,iconSize=16,disabled=false,selected=false){

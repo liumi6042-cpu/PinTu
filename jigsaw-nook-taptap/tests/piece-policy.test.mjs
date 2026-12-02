@@ -15,18 +15,21 @@ test('four new-game choices retain legacy grids and reject remembered paused cou
  assert.deepEqual(NEW_GAME_LEVELS.map(l=>l.count),[108,300,500,1000]);
  for(const value of [null,'1500','2000','5000','no',5000])assert.equal(preferredPieceCount(value),300);
  for(const level of NEW_GAME_LEVELS)assert.equal(preferredPieceCount(String(level.count)),level.count);
- assert.deepEqual(countsForDimensions(1774,887),[108,300,500,1000]);
+ assert.deepEqual(countsForDimensions(1774,887),[108,300]);
+ assert.deepEqual(countsForDimensions(1254,1254),[108,300]);
  assert.deepEqual(countsForDimensions(3144,1572),[108,300,500,1000]);
+ assert.deepEqual(countsForDimensions(2432,1824),[108,300,500,1000]);
  assert.deepEqual(countsForDimensions(240,240),[108]);
  assert.deepEqual(countsForDimensions(NaN,887),[]);assert.deepEqual(allowedPieceCounts('unknown'),[]);
- assert.equal(countsForDimensions(1200,750).includes(1000),true);assert.equal(countsForDimensions(800,750).includes(1000),false,'a fitted board still refuses 1000 pieces when no grid clears the 30-pixel floor');
+ assert.equal(countsForDimensions(1200,750).includes(1000),false,'low-res images stay blocked above 300 pieces even if 30px pixels pass');assert.equal(countsForDimensions(800,750).includes(1000),false,'a fitted board still refuses 1000 pieces when no grid clears the 30-pixel floor');
  assert.equal(countsForDimensions(30000,15000).includes(5000),false,'large native dimensions cannot bypass the operational limit');
 });
 test('all editions reject paused high counts while every allowed new-game option remains playable',()=>{
  for(const id of [small,large])for(const n of [2000,5000])assert.throws(()=>makeRoom('rejected',id,n,1000),{message:HIGH_PIECES_PAUSED});
  for(const n of [1500,3000,4000])assert.throws(()=>makeRoom('retired',large,n,1000));
  for(const id of [small,large])for(const n of allowedPieceCounts(id))assert.equal(makeRoom('allowed',id,n,1000).puzzle.groups.length,n);
- assert.equal(maximumPieces(small),1000);assert.equal(maximumPieces(large),1000);
+ for(const n of [500,1000])assert.throws(()=>makeRoom('low-res-rejected',small,n,1000),{message:PIECE_RESOLUTION_ERROR});
+ assert.equal(maximumPieces(small),300);assert.equal(maximumPieces(large),1000);
 });
 test('old low-resolution large rooms and all retired grids still restore, join, shuffle and restart',()=>{
  const now=100000,oldId='mountain-lake-reflection-native-v2';
@@ -142,7 +145,7 @@ test('a piece-count band keeps a fitted board on the same leaderboard as its lev
  for(const n of [108,300,500,1000]){const grid=gridForDimensions(w,h,n);assert.equal(pieceBand(grid.count),n,`a fitted ${n}-piece board reports as ${n}`);}
 });
 test('filtered random pool covers all eligible pictures without selecting unavailable artwork',()=>{ assert.ok(published.length>0);assert.deepEqual(PHOTOS.map(photo=>photo.id),published.map(photo=>photo.id));
- for(const level of NEW_GAME_LEVELS){const pool=PHOTOS.filter(p=>supportsPieceCount(p.id,level.count));assert.equal(pool.length,published.length);for(let i=0;i<pool.length;i++)assert.equal(randomPhoto(pool,()=> (i+.5)/pool.length).id,pool[i].id);}
+ for(const level of NEW_GAME_LEVELS){const pool=PHOTOS.filter(p=>supportsPieceCount(p.id,level.count));if(level.count<500)assert.equal(pool.length,published.length);else assert.ok(pool.length>0&&pool.length<published.length,'high piece counts filter to HD artwork only');for(let i=0;i<pool.length;i++)assert.equal(randomPhoto(pool,()=> (i+.5)/pool.length).id,pool[i].id);}
  for(const n of [2000,5000])assert.equal(PHOTOS.filter(p=>supportsPieceCount(p.id,n)).length,0);
  assert.equal(latestPublishedPhoto('mountain-lake-reflection').id,large);assert.equal(latestPublishedPhoto('mountain-lake-reflection-native-v2').id,large);
  const previous=RESTORABLE_PHOTOS.find(p=>p.id==='mountain-lake-reflection-native-v2');

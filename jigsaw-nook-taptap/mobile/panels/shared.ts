@@ -12,6 +12,19 @@ import type {RetentionView} from '../retention';
 import type {ThemeId} from '../theme';
 import {RESTORABLE_PHOTOS} from '../../lib/puzzle-catalog';
 import {photoGuidance} from '../../lib/play-guidance';
+import {activeRoomArtwork} from '../../lib/room-artwork';
+import {gridForDimensions,supportsHighResolutionPieces} from '../../lib/piece-policy';
+
+export function resolvePhotoDimensions(photo:{id:string;width?:number;height?:number}|null|undefined){
+ if(!photo)return undefined;
+ if(typeof photo.width==='number'&&photo.width>0&&typeof photo.height==='number'&&photo.height>0)return {width:photo.width,height:photo.height};
+ const upgraded=activeRoomArtwork(photo.id);if(upgraded)return {width:upgraded.width,height:upgraded.height};
+ const guidance=photoGuidance(photo.id);return guidance?{width:guidance.width,height:guidance.height}:undefined;
+}
+export function supportedGalleryPieceCounts(photo:{id:string;width?:number;height?:number}|null|undefined,availableCounts:readonly number[]){
+ const size=resolvePhotoDimensions(photo);if(!size)return [...availableCounts];
+ return availableCounts.filter(count=>!!gridForDimensions(size.width,size.height,count)&&supportsHighResolutionPieces(size.width,size.height,count));
+}
 import collectionCatalog from '../../lib/mobile-collection-catalog.json';
 import publicPhrases from '../../config/social-phrases.json';
 import type {MobileChapter,MobileLevelClear,MobileLevelsView,MobileOwnedRoom,MobileTaskView} from '../../h5/mobile-api';

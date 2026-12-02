@@ -269,6 +269,22 @@ export class PuzzleBoard implements RoomTable {
  /** One finger on empty table, whether or not the view lock stops it from panning. */
  get backgroundTouch(){return (!!this.pan||!!this.lockedTouch)&&!this.drag&&!this.pinch;}
  performanceDetails(){return {gesture:this.pinch?'缩放':this.pan?'移动背景':this.drag?'拖动碎片':'静止',cache:!!(this.dragSurface||this.gestureSurface||this.idleSurface),pieces:this.pieces.length,pointers:this.pointers.size,builds:this.surfaceBuilds,allocations:this.surfaceAllocations,bufferBytes:this.surfaceBuffer?this.surfaceBuffer.width*this.surfaceBuffer.height*4:0};}
+ /** Picture & atlas resolution metrics for clarity inspection in large-piece rooms. */
+ clarityDetails(){
+  if(!this.ready)return null;
+  const cols=this.state.cols,rows=this.state.rows,pw=this.picture.width,ph=this.picture.height;
+  const w=this.board.width/cols,h=this.board.height/rows;
+  const nativeScale=Math.min(pw/this.board.width,ph/this.board.height);
+  return {
+   pictureWidth:pw,pictureHeight:ph,cols,rows,pieces:cols*rows,
+   piecePixelsX:Math.round(pw/cols),piecePixelsY:Math.round(ph/rows),
+   atlasWidth:this.atlas?.width??0,atlasHeight:this.atlas?.height??0,
+   atlasPiecePx:Math.round(Math.min(w,h)*this.tile.scale),
+   nativeScale:Number(nativeScale.toFixed(2)),
+   atlasScale:Number(this.tile.scale.toFixed(2)),
+   crispZoomReady:nativeScale>this.tile.scale*CRISP_NATIVE_RATIO,
+  };
+ }
  get imagePreparation():ImagePreparation{return this.preparation;}
  setTheme(theme:ThemeId){if(this.currentTheme===theme)return;this.currentTheme=theme;this.releasePaperSurface();this.changed();}
  get edgeOnly(){return this.edges;}set edgeOnly(value:boolean){this.cancelInput(true);this.edges=value;this.changed();}
