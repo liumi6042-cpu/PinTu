@@ -268,6 +268,7 @@ function MobileGame({ state, photo, persist, leave, collaboration, onNext, mobil
     const [theme, setTheme] = useState<TableTheme>('beige'), themeRef = useRef<TableTheme>('beige');
     const [trayOpen,setTrayOpen] = useState(false), trayOpenRef=useRef(false);
     trayOpenRef.current=trayOpen;
+    useEffect(()=>{table.current?.setTrayOpen(trayOpen);},[trayOpen]);
     const [, refreshRoom] = useState(0), completionGate = useRef(new CompletionGate());
     useEffect(()=>{try{const saved=parseTableTheme(localStorage.getItem('mobile:table-background'));setTheme(saved);themeRef.current=saved;table.current?.setTheme(saved);}catch{}},[]);
     const getTable = useCallback(() => table.current, []), total = state.cols * state.rows, imageSource = puzzleImageSource(photo, total);
@@ -288,7 +289,7 @@ function MobileGame({ state, photo, persist, leave, collaboration, onNext, mobil
                 if (canceled) return;
                 setMetrics({ placed: placedCount(state), elapsed: state.elapsed, zoom: table.current?.camera.z ?? 1 }); persist(state);
             }, setMessage, { mobileFeedback: true });
-            table.current = engine; engine.setTheme(themeRef.current);
+            table.current = engine; engine.setTheme(themeRef.current); engine.setTrayOpen(trayOpenRef.current);
             // Begin at a touch-friendly scale. ResizeCanvas preserves the current
             // world center on rotation; the explicit fit tool still shows all pieces.
             let initializedView = false;

@@ -109,7 +109,7 @@ test('atlas icons and recoloured decorations preserve aspect ratio and matching 
 
 test('puzzle themes only change UI and keep decoded pictures, atlas and room state intact',async()=>{
  const p=platform(),state=createFittedPuzzle('theme-test',4,3,123),board=new PuzzleBoard(p,state,()=>{});
- board.setRect({x:0,y:80,w:379,h:500});await board.setImage('original-picture.png');board.trayOpen=true;board.showPreview=true;
+ board.setRect({x:0,y:80,w:379,h:500});await board.setImage('original-picture.png');board.trayOpen=true;board.focusMobilePiece(state.groups[0].pieces[0]);board.showPreview=true;
  const atlas=board.atlas,picture=board.picture,before=JSON.stringify(state);
  const draw=theme=>{board.setTheme(theme);p.commands.length=0;board.draw(p.ctx);return p.commands.filter(c=>c.op==='drawImage');};
  // The first draw also paints the tray's piece pictures (one shared recording context here); compare later draws.

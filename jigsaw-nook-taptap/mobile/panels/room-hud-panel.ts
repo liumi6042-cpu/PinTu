@@ -36,7 +36,7 @@ export function drawRoomPanelView(this:AppHost){
    // The large reference covers the board like a dialog; its own close button and backdrop dismiss it.
    if(!board.previewZoomed){
     const map=board.minimapFrame;this.drawChatBubble(map?Math.max(headerBottom+8,map.y+map.h+8):headerBottom+8);
-    if(this.tabletLandscapeRoom&&board.trayOpen){
+    if(this.tabletLandscapeRoom&&board.trayOpen&&!board.trayFloating){
      // Tablet landscape docks the open tray at the bottom covering the gift; keep 锁定 and ⊞ clear above the tray.
      const trayTop=board.trayFullFrame?.y??safeBottom,toolsY=Math.min(safeBottom-65,trayTop-58);
      if(!this.toolsOpen)this.drawBoardQuickTools(s.w-119,toolsY+56);
@@ -165,7 +165,7 @@ export function drawChatBubblePanel(this:AppHost,y:number){
   if(latest){if(this.bubbleSeen<0)this.bubbleSeen=latest.id;else if(latest.id>this.bubbleSeen){this.bubbleSeen=latest.id;if(latest.code!==this.client.profile?.code||this.platform.config.id!=='web'&&this.layout==='phoneLandscape')this.chatBubble={message:latest,until:Date.now()+5000};}}
   const bubble=this.chatBubble;if(!bubble||Date.now()>bubble.until||this.modal)return;
   if(this.platform.config.id!=='web'&&this.layout==='phoneLandscape'){
-   const c=s.ctx,name=bubble.message.name,text='：'+bubble.message.text,nameW=Math.min(s.measure(name,12,700),this.roomArea.w*.35),w=Math.min(this.roomArea.w-78,this.room?.snapshot.completedAt&&!this.completionFx?(this.roomArea.w-112)/2-20:Infinity,nameW+s.measure(text,12,500)+20),tray=this.board?.trayFrame,r={x:tray?64:12,y:tray?tray.y-26:this.roomArea.h-32,w:tray?Math.max(1,w-52):w,h:20},member=this.room?.snapshot.members.find(member=>member.id===bubble.message.playerId);
+   const c=s.ctx,name=bubble.message.name,text='：'+bubble.message.text,nameW=Math.min(s.measure(name,12,700),this.roomArea.w*.35),w=Math.min(this.roomArea.w-78,this.room?.snapshot.completedAt&&!this.completionFx?(this.roomArea.w-112)/2-20:Infinity,nameW+s.measure(text,12,500)+20),rawTray=this.board?.trayFrame,dockLike=rawTray&&(!this.board?.trayFloating||(rawTray.x<w+64&&rawTray.y+rawTray.h>this.roomArea.h-40)),tray=dockLike?rawTray:null,r={x:tray?64:12,y:tray?Math.max(this.roomHeaderTop()+54,tray.y-26):this.roomArea.h-32,w:tray?Math.max(1,w-52):w,h:20},member=this.room?.snapshot.members.find(member=>member.id===bubble.message.playerId);
    const remaining=bubble.until-Date.now();c.save();c.globalAlpha=Math.min(1,remaining/1000);this.drawLandscapeSurface(r,14,'rgba(255,250,243,.95)',roomColors.lineD,1.5);if(remaining<1000)this.invalidate();
    s.text(name,r.x+10,r.y+4,12,member?.color||roomColors.ink,700,nameW);s.text(text,r.x+10+nameW,r.y+4,12,roomColors.ink,500,w-nameW-20);c.restore();this.bubbleHit(bubble,r);this.landscapeChatVisible=true;return;
   }
@@ -361,7 +361,7 @@ export function drawAdminDiagnosticsPanel(this:AppHost){
    const rows=['诊断'+(this.adminDiagExpanded?' ◂':' ▸'),...(snap.verticalLines??[])];
    const rowH=14,pillH=10+rows.length*rowH;
    const pillW=Math.max(58,Math.min(82,Math.ceil(Math.max(...rows.map((row:string)=>s.measure(row,9.5,700))))+14));
-   const maxBottom=(this.board?.trayFrame?this.board.trayFrame.y-6:this.roomArea.y+this.roomArea.h-10);
+   const maxBottom=(this.board?.trayFrame&&!this.board.trayFloating?this.board.trayFrame.y-6:this.roomArea.y+this.roomArea.h-10);
    const pillY=Math.max(headerTop+54,Math.min(startY,maxBottom-pillH));
    pill={x:this.roomArea.x+12,y:pillY,w:pillW,h:pillH};
    this.drawLandscapeSurface(pill,10,'rgba(34,26,22,0.84)',border,1);

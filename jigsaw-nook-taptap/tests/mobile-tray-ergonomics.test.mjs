@@ -4,16 +4,29 @@ import {build} from 'esbuild';
 import {fileURLToPath} from 'node:url';
 import {createFittedPuzzle} from '../lib/puzzle-engine.ts';
 import {
+ DEFAULT_TRAY_FLOAT_SIZE,
  flipTrayHand,
+ flipTrayLandscapeMode,
+ normalizeTrayFloatSize,
  normalizeTrayHand,
+ normalizeTrayLandscapeMode,
+ readTrayFloatSizePreference,
  readTrayHandPreference,
+ readTrayLandscapeModePreference,
+ saveTrayFloatSizePreference,
  saveTrayHandPreference,
+ saveTrayLandscapeModePreference,
+ TRAY_FLOAT_SIZE_KEY,
  TRAY_HAND_KEY,
+ TRAY_LANDSCAPE_MODE_KEY,
 } from '../mobile/tray-preferences.ts';
 import {
  PuzzleBoard,
+ TRAY_FLOAT_FOOT_PX,
+ TRAY_FLOAT_MIN_W,
  TRAY_HEAD_LANDSCAPE,
  TRAY_HEAD_PX,
+ TRAY_STRIP_PX,
  TRAY_SWIPE_PX,
 } from '../mobile/puzzle-board.ts';
 import {boardThemeColors} from '../mobile/theme.ts';
@@ -343,7 +356,363 @@ test('H5 MobileTray renders inline 换左手/换右手 button beside ×, data-tr
   const leftHtml=renderTray({state,getTable:()=>null,onClose:()=>{}});
   assert.match(leftHtml,/data-tray-hand="left"/);
   assert.match(leftHtml,/换右手/);
+
+  assert.match(rightHtml,/data-tray-mode="dock"/);
+  assert.match(rightHtml,/class="mobile-tray-mode"[^>]*><span>悬浮框<\/span>/);
+  assert.equal(/class="mobile-tray-float-bar"/.test(rightHtml),false,'docked tray hides float slider bar');
+
+  store.set(TRAY_LANDSCAPE_MODE_KEY,'float');
+  store.set(TRAY_FLOAT_SIZE_KEY,'0.75');
+  const floatHtml=renderTray({state,getTable:()=>null,onClose:()=>{}});
+  assert.match(floatHtml,/data-tray-mode="float"/);
+  assert.match(floatHtml,/class="mobile-tray-mode"[^>]*><span>固底<\/span>/);
+  assert.match(floatHtml,/class="mobile-tray-size"[^>]*value="75"/);
+  assert.match(floatHtml,/--tray-float-width:424px/);
  }finally{
   globalThis.localStorage=prevStorage;
+ }
+});
+
+test('landscape mode and float-size preferences default safely, clamp [0, 1], persist, and survive broken storage',()=>{
+ assert.equal(normalizeTrayLandscapeMode(undefined),'dock');
+ assert.equal(normalizeTrayLandscapeMode('float'),'float');
+ assert.equal(normalizeTrayLandscapeMode('other'),'dock');
+ assert.equal(flipTrayLandscapeMode('dock'),'float');
+ assert.equal(flipTrayLandscapeMode('float'),'dock');
+
+ assert.equal(normalizeTrayFloatSize(undefined),DEFAULT_TRAY_FLOAT_SIZE);
+ assert.equal(normalizeTrayFloatSize('not-num'),DEFAULT_TRAY_FLOAT_SIZE);
+ assert.equal(normalizeTrayFloatSize(-2),0);
+ assert.equal(normalizeTrayFloatSize(3.5),1);
+ assert.equal(normalizeTrayFloatSize('0.624'),0.62);
+
+ const store=new Map();
+ const storage={get:k=>store.get(k)??null,set:(k,v)=>store.set(k,v)};
+ assert.equal(readTrayLandscapeModePreference(storage),'dock');
+ assert.equal(readTrayFloatSizePreference(storage),DEFAULT_TRAY_FLOAT_SIZE);
+ assert.equal(saveTrayLandscapeModePreference(storage,'float'),'float');
+ assert.equal(saveTrayFloatSizePreference(storage,0.8),0.8);
+ assert.equal(readTrayLandscapeModePreference(storage),'float');
+ assert.equal(readTrayFloatSizePreference(storage),0.8);
+
+ const broken={get(){throw new Error('denied');},set(){throw new Error('quota');}};
+ assert.equal(readTrayLandscapeModePreference(broken),'dock');
+ assert.equal(readTrayFloatSizePreference(broken),DEFAULT_TRAY_FLOAT_SIZE);
+ assert.equal(saveTrayLandscapeModePreference(broken,'float'),'float');
+ assert.equal(saveTrayFloatSizePreference(broken,0.9),0.9);
+});
+
+test('landscape dock ↔ float toggle, header dragging, size slider, and pull-out work seamlessly and clamp inside bounds',async()=>{
+ const p=makePlatform({w:844,h:390}),board=new PuzzleBoard(p,createFittedPuzzle('t',10,10,123),()=>{});
+ board.setRect({x:0,y:0,w:844,h:390});
+ board.previewTopInset=58;
+ await board.setImage('t.png');
+ board.networkReady=true;
+ let dropped=0;
+ board.network={canAcquire:()=>true,acquire:async()=>true,move(){},drop:async()=>{dropped++;},release(){}};
+ board.trayOpen=true;
+ board.draw(p.ctx);
+
+ const docked=board.trayLayout();
+ assert.equal(board.trayFloating,false,'landscape starts docked at bottom by default');
+ assert.ok(docked.mode,'docked landscape exposes mode switch pill');
+ assert.equal(docked.slider,null,'docked mode shows no float size slider');
+ assert.ok(docked.r.w>800,'docked tray spans width');
+
+ const modes=[],sizes=[];
+ board.onTrayLandscapeModeChange=m=>modes.push(m);
+ board.onTrayFloatSizeChange=s=>sizes.push(s);
+
+ // Switch to free-floating adjustable box.
+ const modePt=centerOf(docked,docked.mode);
+ tap(board,modePt.x,modePt.y);
+ assert.equal(board.trayLandscapeMode,'float');
+ assert.equal(board.trayFloating,true);
+ assert.deepEqual(modes,['float']);
+
+ p.commands.length=0;
+ board.draw(p.ctx);
+ let fl=board.trayLayout();
+ assert.equal(fl.floating,true);
+ assert.equal(fl.foot,TRAY_FLOAT_FOOT_PX);
+ assert.ok(fl.slider&&fl.grip&&fl.mode,'floating tray exposes slider, drag grip, and dock mode switch');
+ assert.ok(fl.r.w<docked.r.w*0.6,'floating box is compact and unobtrusive');
+ assert.ok(fl.r.x+fl.r.w>=844-16&&fl.r.y+fl.r.h>=390-16,'floating box opens cleanly in bottom-right');
+ assert.ok(p.commands.some(c=>c[0]==='fillText'&&c[3]==='⊟ 固底'),'shows ⊟ 固底 pill on floating box');
+ assert.ok(p.commands.some(c=>c[0]==='fillText'&&c[3]==='大小'),'shows size slider label');
+
+ // Drag top grip to move box into top-left corner, staying clamped below header.
+ const gripPt=centerOf(fl,fl.grip);
+ board.input({type:'down',points:[pt(gripPt.x,gripPt.y)],changed:[pt(gripPt.x,gripPt.y)]});
+ board.input({type:'move',points:[pt(gripPt.x-1000,gripPt.y-1000)],changed:[pt(gripPt.x-1000,gripPt.y-1000)]});
+ board.input({type:'up',points:[],changed:[pt(gripPt.x-1000,gripPt.y-1000)]});
+ fl=board.trayLayout();
+ assert.equal(fl.r.x,8,'drag clamps to left table margin');
+ assert.equal(fl.r.y,58,'drag clamps safely below top header bar');
+
+ // Slide the bottom size slider up to max, then down to min.
+ const tr=fl.slider,slX=fl.r.x+tr.x+tr.w*board.trayFloatSize,slY=fl.r.y+tr.y+tr.h/2;
+ board.input({type:'down',points:[pt(slX,slY)],changed:[pt(slX,slY)]});
+ board.input({type:'move',points:[pt(slX+300,slY)],changed:[pt(slX+300,slY)]});
+ board.input({type:'up',points:[],changed:[pt(slX+300,slY)]});
+ assert.equal(board.trayFloatSize,1,'sliding right reaches max size');
+ assert.equal(sizes.at(-1),1,'slider release emits size callback');
+ const big=board.trayLayout();
+ assert.ok(big.r.w>fl.r.w&&big.columns>fl.columns,'larger slider expands box width and piece columns');
+
+ board.input({type:'down',points:[pt(big.r.x+big.slider.x+big.slider.w,big.r.y+big.slider.y+big.slider.h/2)],changed:[pt(big.r.x+big.slider.x+big.slider.w,big.r.y+big.slider.y+big.slider.h/2)]});
+ board.input({type:'move',points:[pt(big.r.x-200,big.r.y+big.slider.y+big.slider.h/2)],changed:[pt(big.r.x-200,big.r.y+big.slider.y+big.slider.h/2)]});
+ board.input({type:'up',points:[],changed:[pt(big.r.x-200,big.r.y+big.slider.y+big.slider.h/2)]});
+ assert.equal(board.trayFloatSize,0,'sliding left reaches min size');
+ const tiny=board.trayLayout();
+ assert.equal(tiny.r.w,TRAY_FLOAT_MIN_W,'min slider width matches compact minimum');
+
+ // Pulling a piece out from the floating box still shrinks it to a strip at its spot and drops cleanly.
+ const cellX=tiny.r.x+8+tiny.cellW/2,cellY=tiny.r.y+tiny.top+tiny.cellH/2;
+ board.input({type:'down',points:[pt(cellX,cellY)],changed:[pt(cellX,cellY)]});
+ board.input({type:'move',points:[pt(cellX,cellY-28)],changed:[pt(cellX,cellY-28)]});
+ await new Promise(r=>setTimeout(r,20));
+ assert.equal(board.trayLayout().r.h,TRAY_STRIP_PX,'pull-out shrinks floating tray to a strip');
+ board.input({type:'up',points:[],changed:[pt(cellX,cellY-28)]});
+ await new Promise(r=>setTimeout(r,20));
+ assert.equal(dropped,1);
+
+ // Toggle back to bottom dock cleanly via ⊟ 固底.
+ const back=board.trayLayout();
+ const dockPt=centerOf(back,back.mode);
+ tap(board,dockPt.x,dockPt.y);
+ assert.equal(board.trayLandscapeMode,'dock');
+ assert.equal(board.trayFloating,false);
+ assert.deepEqual(modes,['float','dock']);
+ board.destroy();
+});
+
+test('open tray auto-hides unplaced loose table pieces while keeping placed pieces and revealing only the tapped located piece',async()=>{
+ const p=makePlatform({w:844,h:390}),state=createFittedPuzzle('t',4,3,123);
+ state.groups[0].locked=true;
+ const board=new PuzzleBoard(p,state,()=>{});
+ board.setRect({x:0,y:0,w:844,h:390});
+ board.previewTopInset=58;
+ await board.setImage('t.png');
+ board.fit();
+ board.networkReady=true;
+ board.network={canAcquire:()=>true,acquire:async()=>true,move(){},drop:async()=>{},release(){}};
+
+ const tableAtlasDraws=()=>p.commands.filter(c=>c[0]==='drawImage'&&c[3]===board.atlas).length;
+ const placedDraws=()=>p.commands.filter(c=>c[0]==='drawImage'&&c[3]===board.placedSurface?.canvas).length;
+ const tableSpotOf=group=>{
+  const id=group.pieces[0],piece=board.pieces[id],pw=board.board.width/state.cols,ph=board.board.height/state.rows;
+  return board.worldToScreen({x:board.board.x+(piece.col+.5)*pw+group.dx,y:board.board.y+(piece.row+.5)*ph+group.dy});
+ };
+
+ // Closed tray: all loose pieces render on table and can be hit directly.
+ p.commands.length=0;
+ board.draw(p.ctx);
+ assert.equal(tableAtlasDraws(),11,'closed tray renders all 11 loose pieces');
+ assert.ok(placedDraws()>=1,'locked piece layer renders');
+ const targetLoose=state.groups[2];
+ assert.equal(board.groupAt(tableSpotOf(targetLoose))?.id,targetLoose.id,'closed tray hits loose piece on table');
+
+ // Open tray: loose table pieces hide automatically while locked pieces stay on the board.
+ board.trayOpen=true;
+ p.commands.length=0;
+ board.draw(p.ctx);
+ assert.equal(tableAtlasDraws(),0,'open tray hides all unplaced loose pieces on table');
+ assert.ok(placedDraws()>=1,'locked placed pieces remain visible when tray is open');
+ assert.equal(board.groupAt(tableSpotOf(targetLoose)),null,'hidden loose piece cannot be picked up from desk');
+
+ // Tap a piece in the tray (点选定位): ONLY that one piece temporarily appears with focus highlight.
+ const v=board.trayLayout(),firstTrayGroup=v.groups[0];
+ const cellCenter={x:v.r.x+8+v.cellW*0.5,y:v.r.y+v.top+v.cellH*0.5};
+ tap(board,cellCenter.x,cellCenter.y);
+ assert.equal(board.focusedPiece,firstTrayGroup.pieces[0]);
+ p.commands.length=0;
+ board.draw(p.ctx);
+ assert.equal(tableAtlasDraws(),firstTrayGroup.pieces.length,'only the 1 tapped located group appears on table');
+ assert.ok(p.commands.some(c=>c[0]==='stroke'&&c[2]===boardThemeColors('light').focus),'located piece draws focus highlight');
+ assert.equal(board.groupAt(tableSpotOf(firstTrayGroup))?.id,firstTrayGroup.id,'located piece on table is interactive');
+
+ // Switching locate to another tray piece reveals only the newly located one.
+ const secondTrayGroup=v.groups[1];
+ tap(board,v.r.x+8+v.cellW*1.5,v.r.y+v.top+v.cellH*0.5);
+ assert.equal(board.focusedPiece,secondTrayGroup.pieces[0]);
+ p.commands.length=0;
+ board.draw(p.ctx);
+ assert.equal(tableAtlasDraws(),secondTrayGroup.pieces.length,'switching focus reveals only the new piece');
+ assert.equal(board.groupAt(tableSpotOf(firstTrayGroup)),null,'previous unplaced piece hides again');
+ assert.equal(board.groupAt(tableSpotOf(secondTrayGroup))?.id,secondTrayGroup.id,'newly located piece is interactive');
+
+ // Closing the tray restores all remaining loose pieces and clears locate highlight.
+ board.trayOpen=false;
+ board.fit();
+ p.commands.length=0;
+ board.draw(p.ctx);
+ assert.equal(board.focusedPiece,null);
+ assert.equal(tableAtlasDraws(),11,'closing tray restores all unplaced table pieces');
+ board.destroy();
+});
+
+test('GameApp persists trayLandscapeMode and trayFloatSize across rooms and shows mode toast',async()=>{
+ const storage=new Map([['jigsaw:room-guide:v1','done']]);
+ const p=makePlatform({w:844,h:390});
+ p.randomId=()=>'rid-2';
+ p.storage={get:k=>storage.get(k)??null,set:(k,v)=>storage.set(k,v),remove:k=>storage.delete(k)};
+ globalThis.matchMedia=()=>({matches:false});
+ const prevWindow=globalThis.window,prevDoc=globalThis.document;
+ globalThis.window=Object.assign(new EventTarget(),{innerWidth:844,innerHeight:390,location:{href:'http://localhost/'}});
+ globalThis.document={hidden:false,createElement:()=>p.createCanvas()};
+ try{
+  const stage=new Stage(p,v=>v),notes=[];
+  const client={
+   config:{capabilities:{soloLocalPlay:true,energy:false}},
+   profile:{name:'小拼',level:5,xp:10,xpToNext:100,code:'P1',collection:{},supply:{create:2,energy:1},ownedRooms:[]},
+   asset:v=>v,
+   fetchLike:async()=>Response.json({}),
+  };
+  const app=new GameApp(p,client,stage);
+  app.note=text=>notes.push(text);
+  app.ready=true;
+  app.privacyAccepted=true;
+  const makeTicket=id=>({
+   token:'tok-'+id,
+   playerId:'a'.repeat(32),
+   cachedOffline:true,
+   room:{
+    id,
+    title:'山岚',
+    visibility:'solo',
+    puzzle:createFittedPuzzle('landscape',4,4,123),
+    revision:1,
+    serverTime:Date.now(),
+    expiresAt:Date.now()+60000,
+    startedAt:null,
+    completedAt:null,
+    members:[{id:'a'.repeat(32),name:'小拼',color:'#5b8b70',lastSeen:Date.now()}],
+    leases:{},
+    image:'t.png',
+   },
+  });
+
+  await app.attachTicket(makeTicket('3'.repeat(32)));
+  app.board.setRect({x:0,y:0,w:844,h:390});
+  app.board.previewTopInset=58;
+  assert.equal(app.board.trayLandscapeMode,'dock','landscape room starts docked by default');
+  app.board.trayOpen=true;
+  app.board.draw(p.ctx);
+
+  let v=app.board.trayLayout();
+  let modePt=centerOf(v,v.mode);
+  tap(app.board,modePt.x,modePt.y);
+  assert.equal(app.board.trayLandscapeMode,'float');
+  assert.equal(storage.get(TRAY_LANDSCAPE_MODE_KEY),'float');
+  assert.equal(notes.at(-1),'已切为自由悬浮小框，可拖动位置与调整大小');
+
+  // Adjust slider & lift to persist custom size.
+  v=app.board.trayLayout();
+  const slPt={x:v.r.x+v.slider.x+v.slider.w*0.82,y:v.r.y+v.slider.y+v.slider.h/2};
+  app.board.input({type:'down',points:[pt(slPt.x,slPt.y)],changed:[pt(slPt.x,slPt.y)]});
+  app.board.input({type:'up',points:[],changed:[pt(slPt.x,slPt.y)]});
+  assert.ok(Number(storage.get(TRAY_FLOAT_SIZE_KEY))>0.65,'persists adjusted float size');
+  const savedSize=app.board.trayFloatSize;
+
+  // Next room restores both float mode and saved size automatically.
+  await app.attachTicket(makeTicket('4'.repeat(32)));
+  assert.equal(app.board.trayLandscapeMode,'float');
+  assert.equal(app.board.trayFloatSize,savedSize);
+
+  app.board.setRect({x:0,y:0,w:844,h:390});
+  app.board.trayOpen=true;
+  app.board.draw(p.ctx);
+  v=app.board.trayLayout();
+  const handPt=centerOf(v,v.hand);
+  tap(app.board,handPt.x,handPt.y);
+  assert.equal(app.board.trayHand,'left','can toggle left/right hand directly inside floating mode');
+  const leftFloat=app.board.trayLayout();
+  assert.ok(leftFloat.prev.x<leftFloat.next.x&&leftFloat.next.x+leftFloat.next.w<leftFloat.hand.x&&leftFloat.hand.x+leftFloat.hand.w<leftFloat.close.x,'mirrored floating controls stay ordered without overlap');
+  for(const pair of [[leftFloat.prev,leftFloat.next],[leftFloat.next,leftFloat.grip],[leftFloat.grip,leftFloat.hand],[leftFloat.hand,leftFloat.close]]){
+   assert.equal(overlap(pair[0],pair[1]),false,'mirrored floating controls never overlap');
+  }
+  modePt=centerOf(leftFloat,leftFloat.mode);
+  tap(app.board,modePt.x,modePt.y);
+  assert.equal(app.board.trayLandscapeMode,'dock');
+  assert.equal(storage.get(TRAY_LANDSCAPE_MODE_KEY),'dock');
+  assert.equal(notes.at(-1),'已固定在屏幕下方');
+  app.leaveRoom();
+ }finally{
+  globalThis.window=prevWindow;
+  globalThis.document=prevDoc;
+ }
+});
+
+test('PuzzleTable setTrayOpen hides loose pieces except located focusedPiece and restores on close',async()=>{
+ const {PuzzleTable}=await import('../lib/puzzle-table.ts');
+ const prevDoc=globalThis.document,prevWin=globalThis.window,prevRo=globalThis.ResizeObserver,prevPath=globalThis.Path2D,prevDpr=globalThis.devicePixelRatio,prevRaf=globalThis.requestAnimationFrame,prevCaf=globalThis.cancelAnimationFrame;
+ const drawCtx=()=>{
+  let strokeStyle='';
+  const ops=[];
+  const base={
+   get strokeStyle(){return strokeStyle;},
+   set strokeStyle(v){strokeStyle=v;},
+   isPointInPath:()=>true,
+   measureText:()=>({width:24}),
+   createRadialGradient:()=>({addColorStop(){}}),
+   createLinearGradient:()=>({addColorStop(){}}),
+  };
+  return {ops,ctx:new Proxy(base,{get:(t,k)=>k in t?t[k]:(...a)=>ops.push([k,...a]),set:(t,k,v)=>(t[k]=v,true)})};
+ };
+ const main=drawCtx();
+ const mkCanvas=()=>{const d=drawCtx();return{width:844,height:390,style:{},dataset:{},parentElement:null,focus(){},addEventListener(){},removeEventListener(){},getBoundingClientRect:()=>({left:0,top:0,width:844,height:390}),getContext:()=>d.ctx};};
+ const rootCanvas={...mkCanvas(),getContext:()=>main.ctx};
+ let rafCb=null;
+ const flushRaf=()=>{while(rafCb){const fn=rafCb;rafCb=null;fn();}};
+ globalThis.ResizeObserver=class{observe(){}disconnect(){}};
+ globalThis.Path2D=class{constructor(d){this.d=d;}};
+ globalThis.window={setInterval,clearInterval};
+ globalThis.devicePixelRatio=1;
+ globalThis.requestAnimationFrame=fn=>{rafCb=fn;return 1;};
+ globalThis.cancelAnimationFrame=()=>{rafCb=null;};
+ globalThis.document={hidden:false,createElement:()=>mkCanvas(),addEventListener(){},removeEventListener(){}};
+ let table=null;
+ try{
+  const state=createFittedPuzzle('web-hide',4,3,123);
+  state.groups[0].locked=true;
+  const img={naturalWidth:600,naturalHeight:400};
+  table=new PuzzleTable(rootCanvas,state,img,()=>{},()=>{},{mobileFeedback:true});
+  table.width=844;table.height=390;table.fit();
+  const imgDraws=()=>main.ops.filter(o=>o[0]==='drawImage').length;
+  const pointOf=group=>{
+   const id=group.pieces[0],piece=table.pieces[id],pw=table.board.width/state.cols,ph=table.board.height/state.rows;
+   return{x:table.board.x+(piece.col+.5)*pw+group.dx,y:table.board.y+(piece.row+.5)*ph+group.dy};
+  };
+
+  main.ops.length=0;table.draw(false);flushRaf();
+  const allDraws=imgDraws();
+  assert.ok(allDraws>=state.cols*state.rows,'closed tray draws all pieces');
+  assert.equal(table.groupAt(pointOf(state.groups[2]).x,pointOf(state.groups[2]).y)?.id,state.groups[2].id);
+
+  table.setTrayOpen(true);
+  main.ops.length=0;table.draw(false);flushRaf();
+  const hiddenDraws=imgDraws();
+  assert.ok(hiddenDraws<allDraws,'open tray hides unplaced loose pieces on Web table');
+  assert.equal(table.groupAt(pointOf(state.groups[2]).x,pointOf(state.groups[2]).y),undefined);
+
+  const looseId=state.groups[2].pieces[0];
+  assert.equal(table.focusMobilePiece(looseId,48),true);
+  main.ops.length=0;table.draw(false);flushRaf();
+  assert.equal(imgDraws(),hiddenDraws+state.groups[2].pieces.length,'focusMobilePiece reveals only the located piece');
+  assert.equal(table.groupAt(pointOf(state.groups[2]).x,pointOf(state.groups[2]).y)?.id,state.groups[2].id);
+
+  table.setTrayOpen(false);
+  main.ops.length=0;table.draw(false);flushRaf();
+  assert.equal(imgDraws(),allDraws,'closing tray restores all loose pieces');
+ }finally{
+  table?.destroy();
+  globalThis.document=prevDoc;
+  globalThis.window=prevWin;
+  globalThis.ResizeObserver=prevRo;
+  globalThis.Path2D=prevPath;
+  globalThis.devicePixelRatio=prevDpr;
+  globalThis.requestAnimationFrame=prevRaf;
+  globalThis.cancelAnimationFrame=prevCaf;
  }
 });

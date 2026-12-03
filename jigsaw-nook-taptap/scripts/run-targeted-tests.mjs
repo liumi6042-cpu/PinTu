@@ -111,7 +111,7 @@ const PATH_RULES = [
   [/^mobile\/panels\/story-panel\.ts$|^mobile\/(?:story-|bundled-story)/, ['story']],
   [/^mobile\/panels\/completion-panel\.ts$|^mobile\/(?:completion-|cheer-)/, ['completion']],
   [/^mobile\/panels\/drag-offset-panel\.ts$|^mobile\/drag-offset\.ts$/, ['board', 'modals']],
-  [/^mobile\/panels\/room-hud-panel\.ts$|^mobile\/(?:puzzle-board|room-|tray-)|^lib\/(?:room-client|puzzle-engine|cursor-client)/, ['board']],
+  [/^mobile\/panels\/room-hud-panel\.ts$|^mobile\/(?:puzzle-board|room-|tray-)|^lib\/(?:room-client|puzzle-engine|puzzle-table|cursor-client)/, ['board']],
   [/^mobile\/panels\/modals-panel\.ts$|^mobile\/(?:redeem|retention|welcome-greeting|orientation-choice|tap-orientation|privacy-policy)/, ['modals']],
   [/^mobile\/panels\/(?:collection|tasks-supplies)-panel\.ts$|^mobile\/(?:collection-copy|economy-copy|tap-rewarded|taptap-share|task-share-reward|telemetry|legacy-runtime)/, ['economy', 'modals']],
   [/^mobile\/panels\/lobby-gallery-panel\.ts$|^mobile\/(?:social-|friend-invite)/, ['social', 'modals']],
@@ -123,7 +123,7 @@ const PATH_RULES = [
   [/^h5\//, ['h5', 'server']],
   [/^config\/(?:levels|story-|social-phrases)/, ['story', 'social']],
   [/^config\//, ['server', 'economy']],
-  [/^app\/account-gate\.tsx$/, ['h5']],
+  [/^app\/(?:account-gate|puzzle-app)\.tsx$/, ['h5']],
 ];
 
 function normalizePath(rawPath) {
