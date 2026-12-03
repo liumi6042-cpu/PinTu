@@ -239,13 +239,20 @@ test('horizontal swipe inside the tray or header pages cleanly without claiming 
  board.input({type:'up',points:[],changed:[pt(cellX+45,cellY)]});
  assert.equal(board.trayPage,0,'boundary swipe right keeps page 0');
 
- // 4. Swiping left on the tray header blank space also pages forward.
- const hdrX=v.r.x+(v.hand.x+v.hand.w+v.prev.x)/2,hdrY=v.r.y+v.top/2;
- board.input({type:'down',points:[pt(hdrX,hdrY)],changed:[pt(hdrX,hdrY)]});
- board.input({type:'move',points:[pt(hdrX-TRAY_SWIPE_PX-6,hdrY)],changed:[pt(hdrX-TRAY_SWIPE_PX-6,hdrY)]});
- board.input({type:'up',points:[],changed:[pt(hdrX-TRAY_SWIPE_PX-6,hdrY)]});
- assert.equal(board.trayPage,1,'header blank swipe turns page');
+ // 4. Swiping left on the opaque floating pager capsule flips forward, while the transparent center header gap passes gestures through to the table.
+ const capX=v.r.x+(v.prev.x+v.prev.w+v.next.x)/2,capY=v.r.y+v.pager.y+v.pager.h/2;
+ board.input({type:'down',points:[pt(capX,capY)],changed:[pt(capX,capY)]});
+ board.input({type:'move',points:[pt(capX-TRAY_SWIPE_PX-6,capY)],changed:[pt(capX-TRAY_SWIPE_PX-6,capY)]});
+ board.input({type:'up',points:[],changed:[pt(capX-TRAY_SWIPE_PX-6,capY)]});
+ assert.equal(board.trayPage,1,'pager capsule swipe turns page');
  assert.equal(claims,0);
+
+ const gapX=v.r.x+(v.hand.x+v.hand.w+v.prev.x)/2,gapY=v.r.y+v.top/2,camBeforeGap={...board.camera};
+ board.input({type:'down',points:[pt(gapX,gapY)],changed:[pt(gapX,gapY)]});
+ board.input({type:'move',points:[pt(gapX-40,gapY)],changed:[pt(gapX-40,gapY)]});
+ board.input({type:'up',points:[],changed:[pt(gapX-40,gapY)]});
+ assert.equal(board.trayPage,1,'dragging in the transparent center header gap does not hijack tray paging');
+ assert.notEqual(board.camera.x,camBeforeGap.x,'transparent center header gap passes pan gestures directly to the board');
 
  // 5. Mostly upward drag from a cell still pulls the piece out cleanly.
  board.input({type:'down',points:[pt(cellX,cellY)],changed:[pt(cellX,cellY)]});
