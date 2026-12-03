@@ -131,22 +131,28 @@
 .mobile-cursor-decoration .mobile-art{width:17px;height:20px;}
 .mobile-room-member-list .mobile-member-art{width:25px;height:25px;}
 .mobile-room-member-list .mobile-member-art .mobile-art{width:25px;height:25px;}
-.mobile-piece-tray{position:absolute;z-index:4;left:12px;right:12px;bottom:calc(78px + env(safe-area-inset-bottom));height:143px;padding:7px 8px;background:#fff4e8f5;border:2px solid #b48077;box-shadow:3px 3px #d8b1a3;color:#703448;box-sizing:border-box;}
-.mobile-tray-heading{display:flex;align-items:center;gap:7px;height:26px;font-size:12px;}
-.mobile-tray-heading strong{flex:1;white-space:nowrap;}
+.mobile-piece-tray{position:absolute;z-index:4;left:12px;right:12px;bottom:calc(78px + env(safe-area-inset-bottom));height:148px;padding:6px 8px;background:#fff4e8f5;border:2px solid #b48077;box-shadow:3px 3px #d8b1a3;color:#703448;box-sizing:border-box;}
+.mobile-tray-heading{display:flex;align-items:center;gap:6px;height:28px;font-size:12px;}
+.mobile-tray-heading strong{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .mobile-tray-heading small{font-size:10px;font-weight:400;color:#9b7670;margin-left:4px;}
-.mobile-tray-heading>span{font-size:10px;color:#9b7670;}
-.mobile-tray-heading button{display:flex;align-items:center;justify-content:center;min-width:32px;height:30px;border:0;background:transparent;color:inherit;}
+.mobile-tray-heading>span{font-size:10px;color:#9b7670;white-space:nowrap;}
+.mobile-tray-heading button{display:inline-flex;align-items:center;justify-content:center;gap:3px;height:26px;padding:0 7px;border:1px solid #d1aca6;border-radius:7px;background:#f8eddf;color:inherit;font-size:11px;font-weight:700;white-space:nowrap;}
+.mobile-tray-heading .mobile-tray-close{min-width:28px;padding:0;}
+.mobile-piece-tray[data-tray-hand=left] .mobile-tray-heading{flex-direction:row-reverse;}
 .mobile-tray-scroller{display:flex;align-items:center;gap:5px;height:70px;overflow-x:auto;overscroll-behavior:contain;touch-action:pan-x;scrollbar-width:thin;}
 .mobile-tray-scroller>button{position:relative;flex:0 0 62px;width:62px;height:62px;background:#f9e9d8;border:1px solid #dfbead;border-radius:0;padding:3px;touch-action:pan-x;}
 .mobile-tray-scroller>button.is-selected{background:#edc9c2;border:2px solid #a65f75;}
 .mobile-tray-scroller canvas{width:100%;height:100%;display:block;}
 .mobile-tray-scroller small{position:absolute;right:1px;bottom:1px;background:#fff5e9;padding:0 3px;font-size:10px;color:#834756;}
 .mobile-tray-scroller p{font-size:12px;margin:auto;}
-.mobile-tray-pagination{display:flex;align-items:center;gap:5px;height:27px;font-size:10px;}
-.mobile-tray-pagination>span{flex:1;color:#9b7670;}
-.mobile-tray-pagination button{display:flex;align-items:center;justify-content:center;min-width:30px;height:27px;border:0;background:transparent;color:inherit;}
-.mobile-tray-pagination output{font-variant-numeric:tabular-nums;}
+.mobile-tray-pagination{display:flex;align-items:center;gap:6px;height:32px;font-size:11px;}
+.mobile-tray-pagination>span{flex:1;color:#9b7670;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.mobile-tray-pager{display:flex;align-items:center;gap:5px;flex-shrink:0;}
+.mobile-tray-pager button{display:inline-flex;align-items:center;justify-content:center;gap:2px;min-width:42px;height:28px;padding:0 7px;border:1px solid #cda394;border-radius:8px;background:#f8eddf;color:#75424f;font-size:11px;font-weight:700;}
+.mobile-tray-pager .mobile-tray-next{min-width:60px;background:#b94e68;border-color:#8f354c;color:#fffaf3;}
+.mobile-tray-pager button:disabled{opacity:.42;background:transparent;border-color:#d8c1ba;color:#997a76;}
+.mobile-tray-pager output{min-width:34px;text-align:center;font-weight:700;font-variant-numeric:tabular-nums;}
+.mobile-piece-tray[data-tray-hand=left] .mobile-tray-pagination{flex-direction:row-reverse;}
 .mobile-game[data-tray-open=true] .mobile-tool-dock .mobile-game-tools{bottom:226px;}
 html[data-h5-host=taptap] .mobile-game-header{padding-top:42px;}
 .mobile-game[data-table-theme=dark]{--mg-ink:#f5e1d6;--mg-muted:#bd9ba0;--mg-line:#604f54;--mg-bg:#2d252b;--mg-accent:#d699ac;}
@@ -154,7 +160,8 @@ html[data-h5-host=taptap] .mobile-game-header{padding-top:42px;}
 .mobile-game[data-table-theme=dark] .mobile-game-board{background:#26272b;}
 .mobile-game[data-table-theme=dark] .mobile-game-title-row h1,.mobile-game[data-table-theme=dark] .mobile-game-status .mobile-level{color:var(--mg-ink);}
 .mobile-game[data-table-theme=dark] .mobile-game-tools,.mobile-game[data-table-theme=dark] .mobile-piece-tray{background:#352c31f5;color:var(--mg-ink);border-color:#906875;box-shadow:3px 3px #17151b66;}
-.mobile-game[data-table-theme=dark] .mobile-tool-symbol,.mobile-game[data-table-theme=dark] .mobile-tray-scroller>button{background:#44343c;border-color:#80616b;}
+.mobile-game[data-table-theme=dark] .mobile-tool-symbol,.mobile-game[data-table-theme=dark] .mobile-tray-scroller>button,.mobile-game[data-table-theme=dark] .mobile-tray-heading button,.mobile-game[data-table-theme=dark] .mobile-tray-pager button{background:#44343c;border-color:#80616b;color:var(--mg-ink);}
+.mobile-game[data-table-theme=dark] .mobile-tray-pager .mobile-tray-next{background:#a95167;border-color:#843b4d;color:#fff2e3;}
 .mobile-game[data-table-theme=dark] .mobile-game-tools>button.active{background:#624451;}
 .mobile-game[data-table-theme=dark] .mobile-game-overlay{background:#30282ef0;}
 @media(max-width:379px){
@@ -183,7 +190,7 @@ html[data-h5-host=taptap] .mobile-game-header{padding-top:42px;}
  .mobile-game-invite{order:4;min-height:38px;flex-shrink:0;}
  .mobile-tool-dock.is-open .mobile-game-tools{right:64px;bottom:0;width:310px;}
  .mobile-game[data-tray-open=true] .mobile-tool-dock.is-open .mobile-game-tools{bottom:0;}
- .mobile-piece-tray{left:110px;right:80px;height:132px;bottom:calc(78px + env(safe-area-inset-bottom));}.mobile-tray-scroller{height:59px;}.mobile-tray-scroller>button{flex-basis:52px;width:52px;height:52px;}
+ .mobile-piece-tray{left:110px;right:80px;height:136px;bottom:calc(78px + env(safe-area-inset-bottom));}.mobile-tray-scroller{height:59px;}.mobile-tray-scroller>button{flex-basis:52px;width:52px;height:52px;}
  html[data-h5-host=taptap] .mobile-game-header{padding-top:5px;padding-right:124px;}
  .mobile-game-dialog{max-height:calc(100dvh - 16px);padding:18px!important;}
  .mobile-complete-dialog img{max-height:24dvh;}

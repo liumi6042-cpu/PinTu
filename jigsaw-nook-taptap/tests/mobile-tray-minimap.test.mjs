@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {PuzzleBoard,DRAG_SLOP,TRAY_STRIP_PX,TRAY_PIECE_FILL,TRAY_TILE_CACHE,TRAY_TILE_BYTES,TRAY_SOURCE_ZOOM,TRAY_ROW_POKE,TRAY_MIN_PIECE_PT,TRAY_FLOOR_ZOOM_MAX,TRAY_BIG_ROOM_PIECES} from '../mobile/puzzle-board.ts';
+import {PuzzleBoard,DRAG_SLOP,TRAY_STRIP_PX,TRAY_PIECE_FILL,TRAY_TILE_CACHE,TRAY_TILE_BYTES,TRAY_SOURCE_ZOOM,TRAY_ROW_POKE,TRAY_MIN_PIECE_PT,TRAY_FLOOR_ZOOM_MAX,TRAY_BIG_ROOM_PIECES,TRAY_HEAD_LANDSCAPE,TRAY_FOOT_LANDSCAPE,TRAY_FOOT_PX} from '../mobile/puzzle-board.ts';
 import {createFittedPuzzle} from '../lib/puzzle-engine.ts';
 
 // Players asked (11-03) for the corner map while the tray is open, and for bigger tray pieces.
@@ -122,14 +122,16 @@ test('a tray piece stays within 1.15 screen pixels per picture pixel; a 300+ roo
  }
 });
 
-for(const layout of ['portrait','landscape'])test(`${layout}: one control row — pager left, hint and × right — and no title or footer text`,async()=>{
+for(const layout of ['portrait','landscape'])test(`${layout}: one control row — close and swap left, hint center, pager right — and no title or footer text`,async()=>{
  const {p,board}=await setup(layout,{cols:25,rows:20}),v=board.trayLayout();
  p.commands.length=0;board.draw(p.ctx);const texts=p.commands.filter(([name])=>name==='fillText').map(([,text,x,y])=>({text,x,y}));
  assert.ok(!texts.some(t=>/碎片托盘|散片保持原位/.test(t.text)),'the title and footer words are gone');
- const hint=texts.find(t=>t.text==='点选定位 · 拖出放置'),page=texts.find(t=>t.text===`1/${v.pages}`);assert.ok(hint&&page);
+ const hint=texts.find(t=>t.text.includes('点选定位')&&t.text.includes('拖出放置')),page=texts.find(t=>t.text===`1/${v.pages}`);assert.ok(hint&&page);
  assert.ok(page.y<v.r.y+v.top&&hint.y<v.r.y+v.top,'pager and hint share the top row');assert.ok(page.x<v.r.x+v.next.x&&page.x>v.r.x+v.prev.x,'page number between the arrows');
- assert.ok(v.next.x+v.next.w<hint.x-v.r.x-8,'the pager stays clear of the hint');assert.ok(hint.x-v.r.x+8*hint.text.length<=v.close.x,'and the hint of ×');
- assert.equal(v.r.h,v.top+v.rows*v.cellH+(layout==='portrait'?6:4),'no footer row');
+ assert.ok(v.close.x+v.close.w<v.hand.x,'× stays separate from swap button');
+ assert.ok(v.hand.x+v.hand.w<hint.x-v.r.x,'left controls stay clear of center hint');
+ assert.ok(hint.x-v.r.x+8*hint.text.length<=v.prev.x+2,'center hint stays clear of right-hand pager');
+ assert.equal(v.r.h,v.top+v.rows*v.cellH+(layout==='portrait'?TRAY_FOOT_PX:TRAY_FOOT_LANDSCAPE),'no footer row');
  if(layout==='portrait')assert.ok(v.r.h/board.rect.h>=.34&&v.r.h/board.rect.h<=.371,'portrait tray about 37% of the table');
  // The arrows answer 44 pt tall: a tap 10 pt above the tray still turns the page.
  const tap=pt=>{board.input({type:'down',points:[pt],changed:[pt]});board.input({type:'up',points:[],changed:[pt]});};
@@ -149,7 +151,7 @@ test('on a dpr 3.5 screen tray pictures are painted at 3.5x and land on whole sc
 test('landscape: a compact tray — slim control row, 2 short rows, ~31% of the table, pager still easy to hit',async()=>{
  for(const [w,h,dpr] of [[844,390,2],[915,412,2.6]]){
   const p=platform(),board=new PuzzleBoard(p,createFittedPuzzle('test',10,10,123),()=>{});board.setRect({x:0,y:0,w,h});await board.setImage('t.png');board.trayOpen=true;p.ctx.getTransform=()=>({a:dpr,e:0,f:0});board.draw(p.ctx);
-  const v=board.trayLayout();assert.equal(v.top,24,'a 24 pt control row');assert.equal(v.rows,2);assert.ok(v.r.h/h<=.32,`tray ${(v.r.h/h*100).toFixed(1)}% of the table`);
+  const v=board.trayLayout();assert.equal(v.top,TRAY_HEAD_LANDSCAPE,'a slim compact control row');assert.equal(v.rows,2);assert.ok(v.r.h/h<=.32,`tray ${(v.r.h/h*100).toFixed(1)}% of the table`);
   assert.ok(v.cellH>=36&&v.cellW>=40,'cells stay tappable');assert.ok(v.prev.w>=44&&v.next.w>=44,'pager arrows 44 pt wide');
   p.commands.length=0;board.draw(p.ctx);const tiles=new Set(board.trayTiles.values()),cells=p.commands.filter(([name,...a])=>name==='drawImage'&&a.length===9&&tiles.has(a[0]));
   for(const [,,,,,,dx,dy,dw,dh]of cells){assert.ok(dw<=56&&dw>=48,`landscape pieces about a quarter smaller than v53.18's 69 pt, got ${dw.toFixed(1)}`);assert.ok(dy>=v.r.y+v.top-TRAY_ROW_POKE-.5,'the first row starts right under the control row');}

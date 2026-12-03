@@ -10,6 +10,8 @@ import {gestureFrameSample,type GestureFrame} from '../lib/puzzle-gesture-cache'
 import {MergeHolderLog,detectTeamMerges} from '../lib/team-merge';
 import {fadePixels,seededTilts,readWindSave,writeWindSave,windStorageKey,dropJoinsShadow,safeDropOffset,type BoardVariant} from './story-variants';
 import {computeDragOffsetScreen,DRAG_OFFSET_RAMP_MS,OFF_DRAG_OFFSET,type DragOffsetConfig} from './drag-offset';
+import {flipTrayHand,type TrayHand} from './tray-preferences';
+export type {TrayHand} from './tray-preferences';
 
 type Command={op:'M'|'L'|'C'|'Z';args:number[]};
 type Owner=RoomPieceOwner;
@@ -71,15 +73,14 @@ export const TRAY_LIFT_MS=300;
  * as wide as a portrait one. Cells are at most square (pieces are), rows never under TRAY_ROW_MIN, and the tray takes at
  * most TRAY_HEIGHT_PORTRAIT / TRAY_HEIGHT_LANDSCAPE of the table's height. */
 export const TRAY_COLUMNS_PORTRAIT=5,TRAY_ROWS_PORTRAIT=4,TRAY_CELL_LANDSCAPE=58,TRAY_ROW_MIN=36,TRAY_HEIGHT_PORTRAIT=.37,TRAY_HEIGHT_LANDSCAPE=.31;
-/** A compact landscape tray: a slim 24 pt control row, 2 rows, and cells no wider than the (sharpness-capped) piece needs,
- * never under TRAY_CELL_MIN_W, so small pieces of low-resolution pictures fill more columns. */
-export const TRAY_HEAD_LANDSCAPE=24,TRAY_FOOT_LANDSCAPE=4,TRAY_CELL_MIN_W=40,TRAY_CELL_GAP=4;
-/** The tray's one control row (pager left, hint, × right) and the padding under the grid. A portrait row is wider than tall,
- * so a piece may reach TRAY_ROW_POKE past its cell's top and bottom: opposite tabs of neighbouring rows at most just touch.
- * The pager arrows also take taps TRAY_PAGER_REACH above the tray, so they are 44 pt tall. */
+/** Horizontal drag inside the tray past this distance flips pages without pulling a piece out. */
+export const TRAY_SWIPE_PX=28;
+/** Compact landscape tray: slightly taller header bar paired with slim footer so 2-row heights stay within 31%. */
+export const TRAY_HEAD_LANDSCAPE=26,TRAY_FOOT_LANDSCAPE=2,TRAY_CELL_MIN_W=40,TRAY_CELL_GAP=4;
+/** Tray header and footer padding. Pager and swap controls reach above the tray so touch targets stay >= 44 pt tall. */
 /** A landscape tray sits this close to the bottom of the table (portrait keeps 75 pt for its bottom bar). */
 export const TRAY_LANDSCAPE_BOTTOM=6;
-export const TRAY_HEAD_PX=32,TRAY_FOOT_PX=6,TRAY_ROW_POKE=2,TRAY_PAGER_REACH=12;
+export const TRAY_HEAD_PX=36,TRAY_FOOT_PX=4,TRAY_ROW_POKE=2,TRAY_PAGER_REACH=12;
 /** A tray piece, tabs included, fills its cell (the cells keep a 5 pt gap between them). */
 export const TRAY_PIECE_FILL=1;
 /** A tray piece is never drawn larger than this many screen pixels per pixel of the picture, so it stays sharp:
@@ -191,6 +192,9 @@ export class PuzzleBoard implements RoomTable {
  selfDecoration:RoomDecoration|null=null;drawDecoration:((value:RoomDecoration,rect:Rect)=>void)|null=null;
  /** Touch finger-clearance offset while dragging loose pieces; defaults off so desktop/tests stay exact. */
  dragOffset:DragOffsetConfig={...OFF_DRAG_OFFSET};
+ /** Tray pager side preference: right puts pagination on the right thumb edge; left mirrors them. */
+ trayHand:TrayHand='right';
+ onTrayHandChange:((hand:TrayHand)=>void)|null=null;
  onCursor:((point:CursorPoint|null)=>void)|null=null;
  private pieces;private paths:Command[][];private polygons:{x:number;y:number}[][]|null=null;private hit:CanvasRenderingContext2D;
  private picture:HTMLCanvasElement;private atlas:HTMLCanvasElement|null=null;
@@ -210,7 +214,7 @@ export class PuzzleBoard implements RoomTable {
  private trayDensity=0;private trayTileBytes=0;
  /** The tray draw each picture was last used in: pictures on screen now are never dropped, even past the byte budget. */
  private trayTileUsed=new Map<string,number>();private trayDraws=0;
- private trayTouch:{id:number;x:number;y:number;action:(()=>void)|null;group?:number;lift?:ReturnType<typeof setTimeout>|null;lifted?:boolean}|null=null;
+ private trayTouch:{id:number;x:number;y:number;action:(()=>void)|null;group?:number;swiping?:boolean;turned?:boolean;lift?:ReturnType<typeof setTimeout>|null;lifted?:boolean}|null=null;
  /** A group pulled out of the tray: the finger holding it and the spot it came from. */
  private trayDrag:{id:number;pointer:number;ox:number;oy:number}|null=null;
  private drag:Drag|null=null;private dragIdleTimer:ReturnType<typeof setTimeout>|null=null;private pan:Pan|null=null;private pinch:Pinch|null=null;private serial=0;
@@ -999,8 +1003,8 @@ export class PuzzleBoard implements RoomTable {
  }
  get locating(){return this.locateUntil>Date.now();}
  find(){const group=this.state.groups.find(g=>!g.locked&&!this.owners[g.id]&&visibleGroup(g,this.pieces,this.edges));return group?this.focusMobilePiece(group.pieces[0]):false;}
- /** The tray and its controls (close/prev/next are relative to r). A landscape tray is compact: its page arrows sit in the
-  * header row and it has no footer. full=true ignores the strip a drag-out shrinks it to, so what sits above it stays put. */
+ /** The tray and its controls (close/hand/prev/next are relative to r). Right-hand mode places pager buttons at the
+  * far right edge and close + swap on the left; left-hand mode mirrors them. full=true ignores the strip during drag-out. */
  private trayLayout(full=false){
   const rect=this.rect,compact=rect.w>rect.h,bottom=this.trayBottomInset??(compact?TRAY_LANDSCAPE_BOTTOM:75),w=Math.max(1,rect.w-10),inner=Math.max(1,w-16),top=compact?TRAY_HEAD_LANDSCAPE:TRAY_HEAD_PX,chrome=top+(compact?TRAY_FOOT_LANDSCAPE:TRAY_FOOT_PX);
   const limit=Math.min(Math.max(1,rect.h-Math.max(76,bottom+1)),Math.max(compact?80:100,rect.h*(compact?TRAY_HEIGHT_LANDSCAPE:TRAY_HEIGHT_PORTRAIT))),room=Math.max(1,limit-chrome);
@@ -1009,10 +1013,19 @@ export class PuzzleBoard implements RoomTable {
   const columns=compact?Math.max(1,Math.min(24,Math.floor(inner/target))):Math.max(TRAY_COLUMNS_PORTRAIT,Math.floor(inner/80)),cellW=inner/columns;
   const rows=compact?Math.max(1,Math.min(2,Math.floor(room/TRAY_ROW_MIN))):Math.max(1,Math.min(TRAY_ROWS_PORTRAIT,Math.floor(room/TRAY_ROW_MIN)));
   const cellH=Math.max(1,compact?Math.min(room/rows,Math.max(TRAY_ROW_MIN,capped+TRAY_CELL_GAP-2*TRAY_ROW_POKE)):Math.min(cellW,room/rows)),tall=chrome+rows*cellH,height=this.trayDrag&&!full?Math.min(tall,TRAY_STRIP_PX):tall;
-  const r={x:rect.x+5,y:rect.y+rect.h-height-bottom,w,h:height},prev={x:4,y:0,w:48,h:top},next={x:92,y:0,w:48,h:top},close={x:w-38,y:0,w:38,h:top};
+  const r={x:rect.x+5,y:rect.y+rect.h-height-bottom,w,h:height};
+  const btnH=compact?22:28,btnY=Math.round((top-btnH)/2),closeW=compact?34:32,handW=compact?64:w>=350?58:46,prevW=compact?56:44,labelW=compact?40:36,nextW=compact?70:64;
+  let close:Rect,hand:Rect,prev:Rect,next:Rect;
+  if(this.trayHand==='left'){
+   prev={x:4,y:btnY,w:prevW,h:btnH};next={x:prev.x+prev.w+labelW,y:btnY,w:nextW,h:btnH};
+   close={x:w-4-closeW,y:btnY,w:closeW,h:btnH};hand={x:close.x-6-handW,y:btnY,w:handW,h:btnH};
+  }else{
+   close={x:4,y:btnY,w:closeW,h:btnH};hand={x:close.x+close.w+6,y:btnY,w:handW,h:btnH};
+   next={x:w-4-nextW,y:btnY,w:nextW,h:btnH};prev={x:next.x-labelW-prevW,y:btnY,w:prevW,h:btnH};
+  }
   const pageSize=Math.max(1,columns*rows),groups=this.trayGroups(),start=this.trayStart(groups,pageSize),page=Math.ceil(start/pageSize),pages=Math.max(1,page+Math.ceil((groups.length-start)/pageSize));
-  // The pager arrows answer above the tray too, so with the slim landscape row they are still 44 pt tall.
-  return{r,top,reach:Math.max(TRAY_PAGER_REACH,44-top),columns,rows,pageSize,groups,start,page,pages,cellW,cellH,compact,close,prev,next};
+  // Pager and hand-swap buttons extend above the tray so touch targets stay at least 44 pt tall.
+  return{r,top,reach:Math.max(TRAY_PAGER_REACH,44-btnH),columns,rows,pageSize,groups,start,page,pages,cellW,cellH,compact,close,hand,prev,next};
  }
  /** Loose visible groups in this room's tray order. Cached until the room state or the edge filter changes. */
  private trayGroups(){
@@ -1035,7 +1048,17 @@ export class PuzzleBoard implements RoomTable {
  /** The tray page number; setting it starts that page at a multiple of the page size. */
  get trayPage(){return this.trayLayout().page;}
  set trayPage(page:number){const v=this.trayLayout(),group=v.groups[Math.max(0,Math.floor(page))*v.pageSize];this.trayAnchor=page>0&&group?this.trayKeyOf(group):null;}
- private turnTrayPage(delta:number){const v=this.trayLayout(),start=Math.max(0,Math.min(v.start+delta*v.pageSize,v.groups.length-1)),group=v.groups[start];this.trayAnchor=start>0&&group?this.trayKeyOf(group):null;}
+ private turnTrayPage(delta:number){
+  const v=this.trayLayout();
+  if(delta>0&&v.page>=v.pages-1||delta<0&&v.start<=0)return;
+  const start=Math.max(0,Math.min(v.start+delta*v.pageSize,v.groups.length-1)),group=v.groups[start];
+  this.trayAnchor=start>0&&group?this.trayKeyOf(group):null;
+ }
+ private toggleTrayHand(){
+  const next=flipTrayHand(this.trayHand);
+  this.trayHand=next;
+  this.onTrayHandChange?.(next);
+ }
  /** The open tray's screen rect as drawn now (the strip during a drag-out), or null while it is closed. */
  get trayFrame():Rect|null{return this.tray?this.trayLayout().r:null;}
  /** The open tray's full-height screen rect (even while a drag-out shrinks it to a strip), or null while closed. */
@@ -1262,16 +1285,38 @@ export class PuzzleBoard implements RoomTable {
    if(input.type==='down'&&(input.changed.some(q=>q.id===touch.id)||input.points.length>0&&!input.points.some(q=>q.id===touch.id))){
     this.endTrayTouch();
    }else{
-    const p=input.changed.find(p=>p.id===touch.id)||input.points.find(p=>p.id===touch.id),moved=p?Math.hypot(p.x-touch.x,p.y-touch.y):0;
+    const p=input.changed.find(p=>p.id===touch.id)||input.points.find(p=>p.id===touch.id),dx=p?p.x-touch.x:0,dy=p?p.y-touch.y:0,moved=Math.hypot(dx,dy);
     if(input.type==='cancel'){this.endTrayTouch();return true;}
-    // Another finger means a pinch or a grip, never a long press.
+    // Another finger means a pinch or a grip, never a long press or swipe.
     if(input.type==='down'&&input.changed.some(q=>q.id!==touch.id))this.stopTrayLift(touch);
-    // A finger that slides off a cell, or moves at all once a long press lifted it, pulls that group out onto the table.
-    if(input.type==='move'&&p&&touch.group!==undefined&&(moved>=DRAG_SLOP||touch.lifted&&moved>0)){this.endTrayTouch();this.beginTrayDrag(touch.group,p,this.isTouchPointer(input));this.changed();return true;}
+    if(input.type==='move'&&p){
+     // Once a long press lifted the piece, any movement pulls it out onto the table.
+     if(touch.lifted&&touch.group!==undefined&&moved>0){this.endTrayTouch();this.beginTrayDrag(touch.group,p,this.isTouchPointer(input));this.changed();return true;}
+     if(touch.swiping){
+      if(!touch.turned&&Math.abs(dx)>=TRAY_SWIPE_PX){touch.turned=true;this.turnTrayPage(dx<0?1:-1);this.changed();}
+      return true;
+     }
+     const v=this.trayLayout();
+     const horizontal=Math.abs(dx)>=DRAG_SLOP&&Math.abs(dx)>Math.abs(dy)*(touch.group!==undefined?1.6:1.3)&&(touch.group===undefined||p.y>=v.r.y+v.top-4);
+     if(horizontal){
+      touch.swiping=true;touch.action=null;this.stopTrayLift(touch);
+      if(!touch.turned&&Math.abs(dx)>=TRAY_SWIPE_PX){touch.turned=true;this.turnTrayPage(dx<0?1:-1);this.changed();}
+      return true;
+     }
+     // Diagonal/upward slide off a cell pulls that group out onto the table.
+     if(touch.group!==undefined&&moved>=DRAG_SLOP){this.endTrayTouch();this.beginTrayDrag(touch.group,p,this.isTouchPointer(input));this.changed();return true;}
+    }
     if(moved>9){touch.action=null;this.stopTrayLift(touch);}
     if(input.type==='up'){
-     const lifted=input.changed.some(p=>p.id===touch.id);
-     if(lifted||!input.points.some(p=>p.id===touch.id)){this.endTrayTouch();if(lifted)touch.action?.();this.changed();}
+     const lifted=input.changed.some(q=>q.id===touch.id);
+     if(lifted||!input.points.some(q=>q.id===touch.id)){
+      const swipeFlip=lifted&&touch.swiping&&!touch.turned&&Math.abs(dx)>=20?dx:0;
+      const action=!lifted||touch.swiping?null:touch.action;
+      this.endTrayTouch();
+      if(swipeFlip)this.turnTrayPage(swipeFlip<0?1:-1);
+      else action?.();
+      this.changed();
+     }
     }
     return true;
    }
@@ -1279,7 +1324,7 @@ export class PuzzleBoard implements RoomTable {
   if(!this.tray||this.trayDrag||input.type!=='down')return false;
   const v=this.trayLayout();
   const reach=(pt:Point,b:Rect)=>inside(pt,{x:v.r.x+b.x,y:v.r.y+b.y-v.reach,w:b.w,h:b.h+v.reach});
-  const hitTray=(pt:Point)=>inside(pt,v.r)||reach(pt,v.prev)||reach(pt,v.next);
+  const hitTray=(pt:Point)=>inside(pt,v.r)||reach(pt,v.prev)||reach(pt,v.next)||reach(pt,v.hand);
   const p=input.changed.find(hitTray);if(!p)return false;
   if(this.pointers.size){
    const now=Date.now();
@@ -1292,8 +1337,9 @@ export class PuzzleBoard implements RoomTable {
     return true;
    }
   }
-  let action:(()=>void)|null=null,drag:number|undefined;const lx=p.x-v.r.x,ly=p.y-v.r.y,on=(b:Rect)=>lx>=b.x&&lx<=b.x+b.w&&ly>=b.y-(b===v.close?0:v.reach)&&ly<=b.y+b.h;
+  let action:(()=>void)|null=null,drag:number|undefined;const lx=p.x-v.r.x,ly=p.y-v.r.y,on=(b:Rect)=>lx>=b.x&&lx<=b.x+b.w&&ly>=Math.min(0,b.y)-(b===v.close?0:v.reach)&&ly<=v.top;
   if(on(v.close))action=()=>{this.trayOpen=false;};
+  else if(on(v.hand))action=()=>{this.toggleTrayHand();};
   else if(on(v.next)){if(v.page<v.pages-1)action=()=>{this.turnTrayPage(1);};}
   else if(on(v.prev)){if(v.start>0)action=()=>{this.turnTrayPage(-1);};}
   else if(ly>=v.top&&ly<=v.r.h){const col=Math.floor((lx-8)/v.cellW),row=Math.max(0,Math.min(v.rows-1,Math.floor((ly-v.top-(v.compact?2.5:0))/v.cellH)));if(col>=0&&col<v.columns&&row>=0&&row<v.rows){const group=v.groups[v.start+row*v.columns+col];
@@ -1307,10 +1353,15 @@ export class PuzzleBoard implements RoomTable {
  }
  private stopTrayLift(touch:NonNullable<PuzzleBoard['trayTouch']>){if(touch.lift)clearTimeout(touch.lift);touch.lift=null;}
  private endTrayTouch(){const touch=this.trayTouch;if(touch)this.stopTrayLift(touch);this.trayTouch=null;}
+ private drawTrayPill(ctx:CanvasRenderingContext2D,rect:Rect,fill:string|null,border:string,label:string,ink:string,font:string,fontSize:number){
+  roomRoundPath(ctx,rect,7);if(fill){ctx.fillStyle=fill;ctx.fill();}ctx.strokeStyle=border;ctx.lineWidth=1;ctx.stroke();
+  ctx.font=font;ctx.fillStyle=ink;ctx.fillText(label,rect.x+(rect.w-ctx.measureText(label).width)/2,rect.y+(rect.h-fontSize)/2-(fontSize>13?1:0));
+ }
  private drawTray(ctx:CanvasRenderingContext2D){this.trayDraws++;const transform=typeof ctx.getTransform==='function'?ctx.getTransform():null,density=Math.max(1,Math.min(4,transform?Math.abs(transform.a):1));this.trayDensity=density;const v=this.trayLayout(),r=v.r,zoom=this.trayZoom(),colors=boardThemeColors(this.currentTheme),now=Date.now(),ox=transform&&Number.isFinite(transform.e)?transform.e:0,oy=transform&&Number.isFinite(transform.f)?transform.f:0;ctx.save();ctx.beginPath();ctx.rect(r.x,r.y,r.w,r.h);ctx.clip();
   const tray=this.trayDrag,held=tray&&this.pointers.get(tray.pointer);ctx.fillStyle=held&&inside(held,r)?colors.traySelected:colors.tray;ctx.fillRect(r.x,r.y,r.w,r.h);ctx.strokeStyle=colors.trayLine;ctx.lineWidth=1;ctx.strokeRect(r.x+.5,r.y+.5,r.w-1,r.h-1);ctx.textBaseline='top';
   if(tray){const text='放回这里 = 回到原位';ctx.font='bold 12px sans-serif';ctx.fillStyle=colors.trayInk;ctx.fillText(text,r.x+(r.w-ctx.measureText(text).width)/2,r.y+(r.h-12)/2);ctx.restore();return;}
-  ctx.font='11px sans-serif';ctx.fillStyle=colors.trayMuted;const hint='点选定位 · 拖出放置';ctx.fillText(hint,r.x+v.close.x-4-ctx.measureText(hint).width,r.y+v.top/2-6);ctx.font='18px sans-serif';ctx.fillText('×',r.x+r.w-25,r.y+v.top/2-10);
+  ctx.fillStyle=colors.trayHeader;ctx.fillRect(r.x+1,r.y+1,r.w-2,v.top-1);
+  ctx.beginPath();ctx.moveTo(r.x+1,r.y+v.top+.5);ctx.lineTo(r.x+r.w-1,r.y+v.top+.5);ctx.strokeStyle=colors.trayLine;ctx.lineWidth=1;ctx.stroke();
   const visible=v.groups.slice(v.start,v.start+v.pageSize);for(let index=0;index<visible.length;index++){const group=visible[index],id=group.pieces[0],x=r.x+8+index%v.columns*v.cellW,y=r.y+v.top+Math.floor(index/v.columns)*v.cellH+(v.compact?2.5:0),cw=v.cellW-5,ch=v.cellH-5;const lifted=!!this.trayTouch?.lifted&&this.trayTouch.group===group.id;
    // Pieces lie straight on the tray. A soft spot behind one marks it lifted by a long press or just located.
    if(lifted||group.pieces.includes(this.focusedPiece??-1)){ctx.fillStyle=colors.traySelected;ctx.beginPath();ctx.arc(x+cw/2,y+ch/2,Math.min(cw,ch)*.52,0,Math.PI*2);ctx.fill();}
@@ -1322,7 +1373,19 @@ export class PuzzleBoard implements RoomTable {
    else if(tile){const tw=tile.width/density,th=tile.height/density,px=(Math.round((x+(cw-tw)/2)*density+ox)-ox)/density,py=(Math.round((y+(ch-th)/2)*density+oy)-oy)/density;ctx.drawImage(tile,0,0,tile.width,tile.height,px,py,tw,th);}
    else ctx.drawImage(source,s.x,s.y,s.w,s.h,x+(cw-dw)/2,y+(ch-dh)/2,dw,dh);}ctx.globalAlpha=1;if(group.pieces.length>1){ctx.fillStyle=colors.trayCountInk;ctx.font='10px sans-serif';ctx.fillText('×'+group.pieces.length,x+2,y+ch-11);}}
   if(!v.groups.length){ctx.font='12px sans-serif';ctx.fillStyle=colors.trayMuted;const done='所有拼块都已归位';ctx.fillText(done,r.x+(r.w-ctx.measureText(done).width)/2,r.y+v.top+(v.rows*v.cellH)/2-6);}
-  const py=r.y+v.prev.y;ctx.font='16px sans-serif';ctx.fillStyle=v.start>0?colors.trayInk:colors.trayDisabled;ctx.fillText('‹',r.x+v.prev.x+19,py+v.prev.h/2-8);ctx.font='11px sans-serif';ctx.fillStyle=colors.trayInk;const label=`${v.page+1}/${v.pages}`;ctx.fillText(label,r.x+(v.prev.x+v.prev.w+v.next.x-ctx.measureText(label).width)/2,py+v.prev.h/2-6);ctx.font='16px sans-serif';ctx.fillStyle=v.page<v.pages-1?colors.trayInk:colors.trayDisabled;ctx.fillText('›',r.x+v.next.x+19,py+v.next.h/2-8);ctx.restore();
+  const at=(b:Rect):Rect=>({x:r.x+b.x,y:r.y+b.y,w:b.w,h:b.h});
+  const canPrev=v.start>0,canNext=v.page<v.pages-1,handLabel=v.compact||r.w>=350?(this.trayHand==='left'?'⇄ 右手':'⇄ 左手'):(this.trayHand==='left'?'⇄右':'⇄左');
+  this.drawTrayPill(ctx,at(v.close),colors.trayCell,colors.trayLine,'×',colors.trayInk,'bold 16px sans-serif',16);
+  this.drawTrayPill(ctx,at(v.hand),colors.trayCell,colors.trayLine,handLabel,colors.trayInk,'bold 11px sans-serif',11);
+  this.drawTrayPill(ctx,at(v.prev),canPrev?colors.trayCell:null,canPrev?colors.trayLine:colors.trayDisabled,v.compact?'‹ 上页':'‹',canPrev?colors.trayInk:colors.trayDisabled,v.compact?'bold 11px sans-serif':'bold 16px sans-serif',v.compact?11:16);
+  ctx.font='bold 11px sans-serif';ctx.fillStyle=colors.trayInk;const label=`${v.page+1}/${v.pages}`;ctx.fillText(label,r.x+(v.prev.x+v.prev.w+v.next.x-ctx.measureText(label).width)/2,r.y+v.prev.y+(v.prev.h-11)/2);
+  this.drawTrayPill(ctx,at(v.next),canNext?colors.trayPrimary:null,canNext?colors.trayPrimaryLine:colors.trayDisabled,'下页 ›',canNext?colors.trayPrimaryInk:colors.trayDisabled,'bold 12px sans-serif',12);
+  const leftBound=(this.trayHand==='left'?v.next.x+v.next.w:v.hand.x+v.hand.w)+6,rightBound=(this.trayHand==='left'?v.hand.x:v.prev.x)-6,avail=rightBound-leftBound;
+  ctx.font='10.5px sans-serif';ctx.fillStyle=colors.trayMuted;
+  const hints=v.compact?['左右横划翻页 · 点选定位 · 拖出放置','左右横划 · 拖出放置','横划翻页']:['点选定位 · 拖出放置','横划翻页'];
+  const hint=hints.find(t=>ctx.measureText(t).width<=avail);
+  if(hint)ctx.fillText(hint,r.x+leftBound+(avail-ctx.measureText(hint).width)/2,r.y+(v.top-10.5)/2);
+  ctx.restore();
  }
  /** The atlas area of one piece with its tabs: the tile without the shadow margin around them. */
  private trayPieceSource(id:number){
