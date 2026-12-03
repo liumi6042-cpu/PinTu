@@ -312,3 +312,122 @@ test('equipped cursor decoration hides the default pointer arrow and aligns its 
  assert.ok(Math.abs(drawn[0].r.x-ownScreen.x)<1e-6&&Math.abs(drawn[0].r.y-ownScreen.y)<1e-6,'own decoration top-left tip aligns to touch/pointer point');
  board.destroy();
 });
+
+/** Place an unrelated loose board group directly underneath a screen point inside the tray. */
+function placePieceUnder(board,group,screenPoint){
+ const {w,h}=unit(board),piece=group.pieces[0],col=piece%board.state.cols,row=Math.floor(piece/board.state.cols);
+ const world=board.world(screenPoint);
+ group.dx=world.x-board.board.x-(col+.5)*w;group.dy=world.y-board.board.y-(row+.5)*h;
+ return {dx:group.dx,dy:group.dy};
+}
+function emptyTablePoint(board,id){
+ const r=board.rect,tray=board.trayFrame;
+ for(let y=r.y+40;y<(tray?tray.y-30:r.y+r.h-40);y+=14)for(let x=r.x+40;x<r.x+r.w-40;x+=14){
+  const pt={id,x,y};if(!board.groupAt(pt)&&!board.groupNear(pt))return pt;
+ }
+ throw Error('no empty point on table');
+}
+
+test('tapping or dragging inside the tray never pierces through to pieces underneath — even with grip finger, stale pointer, locked view, or active gesture',async()=>{
+ const {board,events,state}=await boardFixture();
+ board.viewLocked=true;
+ const c0=cell(board,0,2),c1=cell(board,1,3);
+ const under=[...state.groups].reverse().find(g=>!g.locked&&g.id!==c0.group.id&&g.id!==c1.group.id);
+ const underOrigin=placePieceUnder(board,under,c0.point);
+ assert.equal(board.groupAt(c0.point)?.id,under.id,'setup: an unrelated loose piece sits directly under tray cell 0');
+
+ // 1. Holding the tablet bezel with one hand (grip finger -> pointers.size === 1) while tapping and dragging in the tray.
+ const bezel={id:1,x:board.rect.x+4,y:board.rect.y+120};
+ down(board,[bezel],[bezel]);
+ down(board,[bezel,c0.point],[c0.point]);
+ up(board,[bezel],[c0.point]);
+ assert.deepEqual(events,[],'bezel grip + tray tap never claims the piece underneath the tray');
+ assert.deepEqual({dx:under.dx,dy:under.dy},underOrigin,'underlying piece stays untouched');
+ assert.equal(board.focusedPiece,c0.group.pieces[0],'tray tap still locates the tapped tray cell');
+
+ // Dragging another cell out while the bezel grip stays down pulls the tray cell, not the piece underneath.
+ placePieceUnder(board,under,c1.point);
+ const dragStart=cell(board,1,4);
+ down(board,[bezel,dragStart.point],[dragStart.point]);
+ const lifted={...dragStart.point,y:dragStart.point.y-DRAG_SLOP-12};
+ move(board,[bezel,lifted],[lifted]);
+ assert.deepEqual(events[0],['claim',dragStart.group.id],'claims the dragged tray cell, not the piece underneath');
+ assert.notEqual(events[0][1],under.id);
+ up(board,[bezel],[lifted]);await turn();
+ up(board,[],[bezel]);
+ events.length=0;
+
+ // 2. Stale non-drag pointer (lockedTouch) left in board.pointers after a lost up event: tapping the tray recovers cleanly without clicking through.
+ const underOrigin2=placePieceUnder(board,under,c0.point);
+ const stale=emptyTablePoint(board,9);
+ down(board,[stale],[stale]);
+ assert.equal(board.drag,null,'setup: stale touch is a non-drag lockedTouch');
+ assert.equal(board.pointers.size,1,'setup: stale pointer lingers in board.pointers');
+ // No up for id=9! Next touch lands in tray with points=[p] (different id) and then reused id=9.
+ down(board,[c0.point],[c0.point]);up(board,[],[c0.point]);
+ assert.deepEqual(events,[],'stale pointer does not cause tray tap to pierce to board piece');
+ assert.deepEqual({dx:under.dx,dy:under.dy},underOrigin2);
+ down(board,[stale],[stale]);
+ const reused={...c0.point,id:9};
+ down(board,[reused],[reused]);up(board,[],[reused]);
+ assert.deepEqual(events,[],'reused stale pointer id in tray never pierces underneath');
+
+ // 3. Active non-grip board touch (lockedTouch) + second finger inside the tray: tray swallows finger 2 without pinch or piercing.
+ const boardTouch=emptyTablePoint(board,11),camBefore={...board.camera};
+ down(board,[boardTouch],[boardTouch]);
+ const trayFinger={...c0.point,id:12};
+ down(board,[boardTouch,trayFinger],[trayFinger]);
+ move(board,[boardTouch,{...trayFinger,x:trayFinger.x+30}],[{...trayFinger,x:trayFinger.x+30}]);
+ assert.deepEqual(board.camera,camBefore,'second finger inside tray never starts a pinch or pans');
+ assert.deepEqual(events,[],'second finger inside tray never claims piece underneath');
+ up(board,[boardTouch],[trayFinger]);
+ // Moving finger 1 after lifting swallowed finger 2 keeps lockedTouch (still does not pan on locked table).
+ move(board,[{...boardTouch,x:boardTouch.x+35}],[{...boardTouch,x:boardTouch.x+35}]);
+ assert.deepEqual(board.camera,camBefore,'lifting swallowed tray finger does not break lockedTouch into pan');
+ up(board,[],[boardTouch]);
+
+ // 4. Stale trayTouch (lost up on tray) recovers cleanly on the next tray tap.
+ down(board,[c0.point],[c0.point]);
+ const nextTap={...c1.point,id:15};
+ down(board,[nextTap],[nextTap]);up(board,[],[nextTap]);
+ assert.equal(board.focusedPiece,c1.group.pieces[0],'stale trayTouch recovers so the next tray tap selects cell 1');
+ assert.deepEqual(events,[],'stale trayTouch recovery never leaks to the board');
+
+ board.destroy();
+});
+
+test('locked view groupNear never reaches underneath an open tray, and compact bottom-edge tray taps stay inside the tray',async()=>{
+ const p=platform(),state=createFittedPuzzle('test',8,6,123),board=new PuzzleBoard(p,state,()=>{}),events=[];
+ board.setRect({x:0,y:77,w:1024,h:691});await board.setImage('test.png');board.networkReady=true;
+ board.trayBottomInset=6;board.viewLocked=true;
+ board.network={canAcquire:()=>true,acquire:async id=>(events.push(['claim',id]),true),move(){},drop:async(id)=>events.push(['drop',id]),release(){}};
+ board.trayOpen=true;board.draw(p.ctx);
+ const v=board.trayLayout();assert.equal(v.compact,true,'tablet landscape uses compact 2-row tray');
+
+ // Park EVERY loose piece far away except one whose top edge sits ~8 px INSIDE the tray (hidden behind it, within 18 px probe).
+ for(const g of state.groups)if(!g.locked){g.dx=-5000;g.dy=-5000;}
+ const hidden=state.groups.find(g=>!g.locked),{w:pw,h:ph}=unit(board),pad=Math.min(pw,ph)*.27;
+ const halfScreenH=(ph/2+pad)*board.camera.z,probeX=v.r.x+v.r.w/2;
+ placePieceUnder(board,hidden,{id:1,x:probeX,y:v.r.y+halfScreenH+8});
+ const justAboveTray={id:1,x:probeX,y:v.r.y-4};
+ assert.equal(board.groupAt(justAboveTray),null,'piece is hidden behind the tray, not above it');
+ assert.equal(board.groupAt({id:1,x:probeX,y:v.r.y+12})?.id,hidden.id,'setup: piece sits within groupNear 18 px reach behind the tray');
+ down(board,[justAboveTray],[justAboveTray]);up(board,[],[justAboveTray]);
+ assert.deepEqual(events,[],'groupNear on locked table never grabs a hidden piece behind the tray');
+
+ // Tapping near the bottom edge of compact row 1 selects the bottom-row tray piece and never leaks underneath.
+ const bottomIndex=v.columns+2,bottomGroup=v.groups[bottomIndex];
+ const bottomEdge={id:2,x:v.r.x+8+(2+.5)*v.cellW,y:v.r.y+v.r.h-1};
+ placePieceUnder(board,hidden,bottomEdge);
+ down(board,[bottomEdge],[bottomEdge]);up(board,[],[bottomEdge]);
+ assert.deepEqual(events,[],'compact bottom-edge tray tap never claims underlying board piece');
+ assert.equal(board.focusedPiece,bottomGroup.pieces[0],'bottom-edge tap selects the bottom-row tray piece');
+
+ // Tray wins input priority over a rotate button whose hit circle reaches inside the tray.
+ board.rotateRect={x:bottomEdge.x,y:bottomEdge.y,r:22};
+ const rotateTap={id:3,x:bottomEdge.x,y:bottomEdge.y};
+ down(board,[rotateTap],[rotateTap]);
+ assert.equal(board.rotateTouch,null,'tray captures tap before a covered rotate button');
+ up(board,[],[rotateTap]);
+ board.destroy();
+});

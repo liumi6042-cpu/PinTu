@@ -185,6 +185,8 @@ export class PuzzleBoard implements RoomTable {
  minimapEnabled=false;
  /** Room kept under the corner map when an open tray limits its height (the landscape gift button sits there). */
  minimapBelowReserve=0;
+ /** Room kept above an open tray below the 原图 thumbnail (e.g. tablet landscape ⊞/锁定 sitting above the tray). */
+ previewBottomReserve=0;
  /** Points kept free below an open tray for bottom room controls (任务, 锁定, ⊞, 缩放); null falls back to compact vs portrait. */
  trayBottomInset:number|null=null;
  selfDecoration:RoomDecoration|null=null;drawDecoration:((value:RoomDecoration,rect:Rect)=>void)|null=null;
@@ -604,9 +606,11 @@ export class PuzzleBoard implements RoomTable {
     this.cancelInput(true);if(input.type!=='down')return true;
    }
   }
+  if(input.type==='down')this.pruneStalePointers(input);
+  if(input.type==='up')for(const p of input.changed){this.gripping.delete(p.id);if(!this.pointers.has(p.id))this.touchStarts.delete(p.id);}
   if(this.previewInput(input))return true;
-  if(this.minimapInput(input))return true;
-  if(this.rotateInput(input))return true;
+  if(this.minimapTouch!==null&&this.minimapInput(input))return true;
+  if(this.rotateTouch!==null&&this.rotateInput(input))return true;
   if(input.type==='wheel'){
    const p=input.changed[0],delta=input.deltaY??0;if(!p||!inside(p,this.rect)||!Number.isFinite(delta)||delta===0)return false;
    // A wheel gesture cannot move the camera underneath an acquired piece.
@@ -614,12 +618,15 @@ export class PuzzleBoard implements RoomTable {
    if(this.tray&&inside(p,this.trayLayout().r))return true;
    this.zoomAt(this.local(p),Math.min(5,Math.max(.08,this.camera.z*Math.exp(-Math.max(-1000,Math.min(1000,delta))*.0018))));this.publishCursor(p);this.changed();return true;
   }
-  if(input.pan&&input.type==='down'&&this.tray&&input.changed[0]&&inside(input.changed[0],this.trayLayout().r))return true;
+  if(input.pan&&input.type==='down'&&this.tray&&input.changed.some(p=>inside(p,this.trayLayout().r)))return true;
   if(this.trayInput(input)){this.publishCursor(null);return true;}
+  if(this.minimapInput(input))return true;
+  if(this.rotateInput(input))return true;
   if(input.type==='cancel'){const active=!!this.pointers.size;this.cancelInput(true);return active;}
-  if(input.type==='up')for(const p of input.changed){this.gripping.delete(p.id);if(!this.pointers.has(p.id))this.touchStarts.delete(p.id);}
   if(input.type==='down'){
-   const now=Date.now(),added=input.changed.filter(p=>inside(p,this.rect)&&!this.pointers.has(p.id)&&!this.gripping.has(p.id));
+   const trayShield=this.tray&&!this.trayDrag?this.trayLayout().r:null;
+   const now=Date.now(),added=input.changed.filter(p=>inside(p,this.rect)&&(!trayShield||!inside(p,trayShield))&&!this.pointers.has(p.id)&&!this.gripping.has(p.id));
+   if(!added.length&&trayShield&&input.changed.some(p=>inside(p,trayShield)))return true;
    for(const p of added){this.pointers.set(p.id,p);this.touchStarts.set(p.id,{x:p.x,y:p.y,at:now,moved:false});}
    if(!this.pointers.size)return false;
    if(this.drag&&this.pointers.has(this.drag.pointer)){
@@ -661,6 +668,7 @@ export class PuzzleBoard implements RoomTable {
    if(this.drag)this.publishCursor(this.dragCursorPoint(this.pointers.get(this.drag.pointer)??null));else if(this.pointers.size===1)this.publishCursor([...this.pointers.values()][0]);else this.publishCursor(null);this.changed();return true;
   }
   if(input.type==='up'){
+   if(!input.changed.some(p=>this.pointers.has(p.id))&&input.points.length>0)return true;
    let dropCursor:Point|null=null;
    if(this.drag&&input.changed.some(p=>p.id===this.drag!.pointer)){
     const drag=this.drag,group=this.state.groups.find(g=>g.id===drag.id),tray=this.trayDrag,lift=input.changed.find(p=>p.id===drag.pointer)!;
@@ -1053,6 +1061,8 @@ export class PuzzleBoard implements RoomTable {
  }
  /** The open tray's screen rect as drawn now (the strip during a drag-out), or null while it is closed. */
  get trayFrame():Rect|null{return this.tray?this.trayLayout().r:null;}
+ /** The open tray's full-height screen rect (even while a drag-out shrinks it to a strip), or null while closed. */
+ get trayFullFrame():Rect|null{return this.tray?this.trayLayout(true).r:null;}
  /** The largest a tray piece (tabs included, in pt) may be drawn on this screen under TRAY_SOURCE_ZOOM, or Infinity. */
  private trayCappedExtent(){
   if(!this.ready)return Infinity;const w=this.board.width/this.state.cols,h=this.board.height/this.state.rows,m=Math.min(w,h)*TRAY_TAB_MARGIN;
@@ -1067,9 +1077,26 @@ export class PuzzleBoard implements RoomTable {
  }
  /** Screen y where the table stops being visible: the top of an open tray (at full height), else the bottom of the board. */
  private viewBottom(){return this.tray?this.trayLayout(true).r.y:this.rect.y+this.rect.h;}
+ /** Remove non-drag pointers whose lift event was lost (missing from the next active point list or reused ID). */
+ private pruneStalePointers(input:Input){
+  if(!this.pointers.size&&!this.gripping.size)return;
+  const changedIds=new Set(input.changed.map(p=>p.id)),presentIds=input.points.length?new Set(input.points.map(p=>p.id)):null;
+  for(const id of [...this.pointers.keys()]){
+   if(changedIds.has(id)||(presentIds&&!presentIds.has(id))){
+    this.pointers.delete(id);this.touchStarts.delete(id);
+    if(this.pan?.pointer===id)this.pan=null;
+    if(this.lockedTouch?.id===id)this.lockedTouch=null;
+    if(this.pinch&&(this.pinch.a===id||this.pinch.b===id))this.pinch=null;
+   }
+  }
+  for(const id of [...this.gripping]){
+   if(changedIds.has(id)||(presentIds&&!presentIds.has(id))){this.gripping.delete(id);this.touchStarts.delete(id);}
+  }
+  if(!this.pointers.size)this.releaseGestureSurface();
+ }
  private gripFinger(id:number,now:number){const s=this.touchStarts.get(id),r=this.rect;if(!s||s.moved)return false;return now-s.at>=GRIP_MS||s.x-r.x<=GRIP_EDGE_PX||r.x+r.w-s.x<=GRIP_EDGE_PX||r.y+r.h-s.y<=GRIP_EDGE_PX;}
- /** A locked table forgives a near miss: the touch picks up a loose piece within a fingertip of it. */
- private groupNear(p:Point){for(const r of [6,12,18])for(let i=0;i<8;i++){const a=i*Math.PI/4,group=this.groupAt({id:p.id,x:p.x+Math.cos(a)*r,y:p.y+Math.sin(a)*r});if(group)return group;}return null;}
+ /** A locked table forgives a near miss: the touch picks up a loose piece within a fingertip of it (never underneath an open tray). */
+ private groupNear(p:Point){const trayShield=this.tray&&!this.trayDrag?this.trayLayout().r:null;for(const r of [6,12,18])for(let i=0;i<8;i++){const a=i*Math.PI/4,q={id:p.id,x:p.x+Math.cos(a)*r,y:p.y+Math.sin(a)*r};if(trayShield&&inside(q,trayShield))continue;const group=this.groupAt(q);if(group)return group;}return null;}
  private thumbBounds(boxW:number,boxH:number){
   const r=this.rect,pad=6,minX=r.x+pad,maxX=Math.max(minX,r.x+r.w-boxW-pad);
   const minY=r.y+Math.max(pad,this.previewTopInset),maxY=Math.max(minY,r.y+r.h-boxH-pad);
@@ -1097,7 +1124,7 @@ export class PuzzleBoard implements RoomTable {
   }
   let inset=this.previewThumbInset??this.previewTopInset,shift=0;
   if(this.tray){
-   const bottom=this.viewBottom()-r.y-8;if(this.previewThumbInset!==null&&Math.max(6,inset)+Math.min(h,48)+6>bottom){inset=this.previewTopInset;shift=THUMB_TOGGLE_PX;}
+   const bottom=this.viewBottom()-r.y-8-this.previewBottomReserve;if(this.previewThumbInset!==null&&Math.max(6,inset)+Math.min(h,48)+6>bottom){inset=this.previewTopInset;shift=THUMB_TOGGLE_PX;}
    const room=bottom-Math.max(6,inset)-6;if(h>room){h=Math.max(0,room);w=h/ratio;}if(h<30)return null;
   }
   return{w,h,top:r.y+Math.max(6,Math.min(inset,r.h-h-12)),right:r.x+r.w-6-Math.max(shift,this.previewThumbShift)};
@@ -1252,44 +1279,70 @@ export class PuzzleBoard implements RoomTable {
   ctx.restore();
  }
  private trayInput(input:Input){
-  if(this.trayTouch){const touch=this.trayTouch,p=input.changed.find(p=>p.id===touch.id)||input.points.find(p=>p.id===touch.id),dx=p?p.x-touch.x:0,dy=p?p.y-touch.y:0,moved=Math.hypot(dx,dy);if(input.type==='cancel'){this.endTrayTouch();return true;}
-   // Another finger means a pinch or a grip, never a long press or swipe.
-   if(input.type==='down'&&input.changed.some(q=>q.id!==touch.id))this.stopTrayLift(touch);
-   if(input.type==='move'&&p){
-    // Once a long press lifted the piece, any movement pulls it out onto the table.
-    if(touch.lifted&&touch.group!==undefined&&moved>0){this.endTrayTouch();this.beginTrayDrag(touch.group,p,this.isTouchPointer(input));this.changed();return true;}
-    if(touch.swiping){
-     if(!touch.turned&&Math.abs(dx)>=TRAY_SWIPE_PX){touch.turned=true;this.turnTrayPage(dx<0?1:-1);this.changed();}
-     return true;
-    }
-    const v=this.trayLayout();
-    const horizontal=Math.abs(dx)>=DRAG_SLOP&&Math.abs(dx)>Math.abs(dy)*(touch.group!==undefined?1.6:1.3)&&(touch.group===undefined||p.y>=v.r.y+v.top-4);
-    if(horizontal){
-     touch.swiping=true;touch.action=null;this.stopTrayLift(touch);
-     if(!touch.turned&&Math.abs(dx)>=TRAY_SWIPE_PX){touch.turned=true;this.turnTrayPage(dx<0?1:-1);this.changed();}
-     return true;
-    }
-    // Diagonal/upward slide off a cell pulls that group out onto the table.
-    if(touch.group!==undefined&&moved>=DRAG_SLOP){this.endTrayTouch();this.beginTrayDrag(touch.group,p,this.isTouchPointer(input));this.changed();return true;}
-   }
-   if(moved>9){touch.action=null;this.stopTrayLift(touch);}
-   if(input.type==='up'&&input.changed.some(q=>q.id===touch.id)){
-    const swipeFlip=touch.swiping&&!touch.turned&&Math.abs(dx)>=20?dx:0;
-    const action=touch.swiping?null:touch.action;
+  if(this.trayTouch){
+   const touch=this.trayTouch;
+   // Recover a lost lift on the tray so a stale trayTouch never swallows future taps.
+   if(input.type==='down'&&(input.changed.some(q=>q.id===touch.id)||input.points.length>0&&!input.points.some(q=>q.id===touch.id))){
     this.endTrayTouch();
-    if(swipeFlip)this.turnTrayPage(swipeFlip<0?1:-1);
-    else action?.();
-    this.changed();
+   }else{
+    const p=input.changed.find(p=>p.id===touch.id)||input.points.find(p=>p.id===touch.id),dx=p?p.x-touch.x:0,dy=p?p.y-touch.y:0,moved=Math.hypot(dx,dy);
+    if(input.type==='cancel'){this.endTrayTouch();return true;}
+    // Another finger means a pinch or a grip, never a long press or swipe.
+    if(input.type==='down'&&input.changed.some(q=>q.id!==touch.id))this.stopTrayLift(touch);
+    if(input.type==='move'&&p){
+     // Once a long press lifted the piece, any movement pulls it out onto the table.
+     if(touch.lifted&&touch.group!==undefined&&moved>0){this.endTrayTouch();this.beginTrayDrag(touch.group,p,this.isTouchPointer(input));this.changed();return true;}
+     if(touch.swiping){
+      if(!touch.turned&&Math.abs(dx)>=TRAY_SWIPE_PX){touch.turned=true;this.turnTrayPage(dx<0?1:-1);this.changed();}
+      return true;
+     }
+     const v=this.trayLayout();
+     const horizontal=Math.abs(dx)>=DRAG_SLOP&&Math.abs(dx)>Math.abs(dy)*(touch.group!==undefined?1.6:1.3)&&(touch.group===undefined||p.y>=v.r.y+v.top-4);
+     if(horizontal){
+      touch.swiping=true;touch.action=null;this.stopTrayLift(touch);
+      if(!touch.turned&&Math.abs(dx)>=TRAY_SWIPE_PX){touch.turned=true;this.turnTrayPage(dx<0?1:-1);this.changed();}
+      return true;
+     }
+     // Diagonal/upward slide off a cell pulls that group out onto the table.
+     if(touch.group!==undefined&&moved>=DRAG_SLOP){this.endTrayTouch();this.beginTrayDrag(touch.group,p,this.isTouchPointer(input));this.changed();return true;}
+    }
+    if(moved>9){touch.action=null;this.stopTrayLift(touch);}
+    if(input.type==='up'){
+     const lifted=input.changed.some(q=>q.id===touch.id);
+     if(lifted||!input.points.some(q=>q.id===touch.id)){
+      const swipeFlip=lifted&&touch.swiping&&!touch.turned&&Math.abs(dx)>=20?dx:0;
+      const action=!lifted||touch.swiping?null:touch.action;
+      this.endTrayTouch();
+      if(swipeFlip)this.turnTrayPage(swipeFlip<0?1:-1);
+      else action?.();
+      this.changed();
+     }
+    }
+    return true;
    }
-   return true;}
-  if(!this.tray||input.type!=='down'||this.pointers.size)return false;const p=input.changed[0],v=this.trayLayout();if(!p)return false;
-  const reach=(b:Rect)=>!this.trayDrag&&inside(p,{x:v.r.x+b.x,y:v.r.y+b.y-v.reach,w:b.w,h:b.h+v.reach});if(!inside(p,v.r)&&!reach(v.prev)&&!reach(v.next)&&!reach(v.hand))return false;
+  }
+  if(!this.tray||this.trayDrag||input.type!=='down')return false;
+  const v=this.trayLayout();
+  const reach=(pt:Point,b:Rect)=>inside(pt,{x:v.r.x+b.x,y:v.r.y+b.y-v.reach,w:b.w,h:b.h+v.reach});
+  const hitTray=(pt:Point)=>inside(pt,v.r)||reach(pt,v.prev)||reach(pt,v.next)||reach(pt,v.hand);
+  const p=input.changed.find(hitTray);if(!p)return false;
+  if(this.pointers.size){
+   const now=Date.now();
+   // A resting thumb/palm on the bezel must not block tray interaction or let the tap pass through to pieces underneath.
+   if(!this.drag&&!this.pinch&&[...this.pointers.keys()].every(id=>this.gripFinger(id,now))){
+    for(const id of [...this.pointers.keys()]){this.pointers.delete(id);this.gripping.add(id);}
+    this.pan=null;this.lockedTouch=null;
+   }else{
+    // Swallow stray touches on the tray while another board gesture is active so they never pierce underneath.
+    return true;
+   }
+  }
   let action:(()=>void)|null=null,drag:number|undefined;const lx=p.x-v.r.x,ly=p.y-v.r.y,on=(b:Rect)=>lx>=b.x&&lx<=b.x+b.w&&ly>=Math.min(0,b.y)-(b===v.close?0:v.reach)&&ly<=v.top;
   if(on(v.close))action=()=>{this.trayOpen=false;};
   else if(on(v.hand))action=()=>{this.toggleTrayHand();};
   else if(on(v.next)){if(v.page<v.pages-1)action=()=>{this.turnTrayPage(1);};}
   else if(on(v.prev)){if(v.start>0)action=()=>{this.turnTrayPage(-1);};}
-  else if(ly>=v.top&&ly<v.top+v.rows*v.cellH){const col=Math.floor((lx-8)/v.cellW),row=Math.floor((ly-v.top)/v.cellH);if(col>=0&&col<v.columns&&row>=0&&row<v.rows){const group=v.groups[v.start+row*v.columns+col];
+  else if(ly>=v.top&&ly<=v.r.h){const col=Math.floor((lx-8)/v.cellW),row=Math.max(0,Math.min(v.rows-1,Math.floor((ly-v.top-(v.compact?2.5:0))/v.cellH)));if(col>=0&&col<v.columns&&row>=0&&row<v.rows){const group=v.groups[v.start+row*v.columns+col];
    // A group another player holds can still be located, but not pulled out.
    if(group&&this.owners[group.id]){this.tell(`${this.owners[group.id].name} 正在移动这组拼块`);action=()=>{this.focusMobilePiece(group.pieces[0]);};}
    else if(group){drag=group.id;action=()=>{if(this.variant?.kind==='wind'&&group.pieces.length===1)this.selected=group.id;if(this.focusMobilePiece(group.pieces[0])){this.locatedMarks={ids:[group.pieces[0]],until:Date.now()+MINIMAP_MARK_MS};this.tell('已定位，直接拖动画布中的拼块');}else this.tell('这块刚被拼好，请选择其他碎片');};}}}

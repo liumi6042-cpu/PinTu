@@ -32,6 +32,8 @@ const NET_WINDOW_MS=15000;
 const RTT_PEAK_WINDOW_MS=60000;
 const ROOM_WARMUP_MS=2500;
 const RESUME_WARMUP_MS=1500;
+/** Extra post-resume grace for WS/HTTP reconnect after returning from background. */
+const RESUME_NETWORK_WARMUP_MS=6000;
 const ALERT_COOLDOWN_MS=300000;
 const ALERT_DURATION_MS=15000;
 const EVENT_THROTTLE_MS=5000;
@@ -55,6 +57,9 @@ export class LagMonitor{
  private lastAlertAt=0;
  private roomWarmupUntil=0;
  private resumeWarmupUntil=0;
+ private netResumeWarmupUntil=0;
+ private lastResumeAt=0;
+ private hidden=false;
  private disconnectedSince=0;
  private mutedForRoom=false;
  private lastPaintedAt=0;
@@ -65,6 +70,10 @@ export class LagMonitor{
   this.netSamples=[];
   this.activeAlert=null;
   this.roomWarmupUntil=now+ROOM_WARMUP_MS;
+  this.resumeWarmupUntil=0;
+  this.netResumeWarmupUntil=0;
+  this.lastResumeAt=0;
+  this.hidden=false;
   this.disconnectedSince=0;
   this.mutedForRoom=false;
   this.lastAlertAt=0;
@@ -79,15 +88,21 @@ export class LagMonitor{
  }
 
  markHidden(_now=Date.now()){
+  this.hidden=true;
   this.frameSamples=[];
+  this.netSamples=[];
   this.disconnectedSince=0;
   this.lastPaintedAt=0;
   this.paused=false;
  }
 
  markShown(now=Date.now()){
+  this.hidden=false;
+  this.lastResumeAt=now;
   this.frameSamples=[];
+  this.netSamples=[];
   this.resumeWarmupUntil=now+RESUME_WARMUP_MS;
+  this.netResumeWarmupUntil=now+RESUME_NETWORK_WARMUP_MS;
   this.disconnectedSince=0;
   this.lastPaintedAt=0;
   this.paused=false;
@@ -112,6 +127,10 @@ export class LagMonitor{
 
  private warmedUp(now:number){
   return now>=this.roomWarmupUntil&&now>=this.resumeWarmupUntil;
+ }
+
+ private networkWarmedUp(now:number){
+  return this.warmedUp(now)&&now>=this.netResumeWarmupUntil;
  }
 
  private pushEvent(kind:LagEventKind,title:string,detail:string,peakMs:number,now:number):boolean{
@@ -182,10 +201,14 @@ export class LagMonitor{
 
  recordNetwork(input:{now:number;action:string;ms:number;status:number;serverMs?:number;active:boolean;context?:string}):boolean{
   const {now,action,ms,status,serverMs,active,context}=input;
-  if(!Number.isFinite(ms)||ms<0)return false;
+  if(!Number.isFinite(ms)||ms<0||this.hidden)return false;
   // Synthetic drop breakdown events (drop-start / drop-queue / drop-total) belong to the same
   // request as 'drop' and must not double- or triple-count toward lag alerts.
   if(SYNTHETIC_TIMING_ACTIONS.has(action))return false;
+  // Requests initiated before or during backgrounding include WebView suspension / socket
+  // wakeup time in their wall-clock duration and must never raise false network lag alerts.
+  if(this.lastResumeAt>0&&(now-ms)<this.lastResumeAt)return false;
+  if(!this.networkWarmedUp(now))return false;
   const background=BACKGROUND_NET_ACTIONS.has(action);
   const hardFail=status===0||status>=500;
   const slow=background?(hardFail||ms>=4000):(hardFail||ms>=2500);
@@ -194,7 +217,7 @@ export class LagMonitor{
   while(this.netSamples.length&&this.netSamples[0].at<peakCutoff)this.netSamples.shift();
   if(this.netSamples.length>120)this.netSamples.shift();
 
-  if(!active||!this.warmedUp(now)||!slow)return false;
+  if(!active||!slow)return false;
   const netCutoff=now-NET_WINDOW_MS;
   let slowCount=0,peakMs=ms;
   for(const s of this.netSamples){
@@ -225,7 +248,7 @@ export class LagMonitor{
    return false;
   }
   const downMs=now-this.disconnectedSince;
-  if(this.warmedUp(now)&&downMs>=DISCONNECT_ALERT_MS){
+  if(this.networkWarmedUp(now)&&downMs>=DISCONNECT_ALERT_MS){
    const sec=(downMs/1000).toFixed(1);
    const title='检测到房间同步中断（'+sec+'秒）';
    const detail='连接已中断 '+sec+' 秒，正在尝试重连'+(context?' · '+context:'');
