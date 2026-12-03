@@ -933,7 +933,7 @@ export function playWithWand(prevState) {
   return { state, ok: true, bonusFish, dayCount: nextCount };
 }
 
-/** 根据现实北京时段自然轮换团子在家的丰富生活姿态（伸懒腰、打哈欠、舔爪洗脸、歪头好奇、揣手手、踩奶、打盹） */
+/** 根据现实北京时段自然轮换团子在家的丰富生活姿态（伸懒腰、写手账、玩毛线球、捧热茶、舔爪洗脸、揣手手、踩奶、打盹） */
 export function getHomeIdlePose(state, nowMs = state?.now) {
   const ts = Number(nowMs) || state?.now || DEFAULT_START_TS;
   const cal = getCalendarInfo(ts);
@@ -942,12 +942,12 @@ export function getHomeIdlePose(state, nowMs = state?.now) {
   // 每 10 分钟时段基准轮换（实机停留期间还会由自主生活循环更自然地切换）
   const slot = Math.floor(ts / (10 * 60 * 1000)) % 6;
   if (cal.hour >= 6 && cal.hour < 11) {
-    return ['stretch', 'yawn', 'groom', 'curious', 'knead', 'nap'][slot];
+    return ['stretch', 'groom', 'tea', 'diary', 'knead', 'nap'][slot];
   }
   if (cal.hour >= 11 && cal.hour < 18) {
-    return ['loaf', 'groom', 'knead', 'nap', 'curious', 'stretch'][slot];
+    return ['diary', 'yarn', 'loaf', 'groom', 'tea', 'nap'][slot];
   }
-  return ['knead', 'loaf', 'groom', 'yawn', 'nap', 'curious'][slot];
+  return ['tea', 'knead', 'yarn', 'diary', 'loaf', 'nap'][slot];
 }
 
 /** 区分摸团子的部位（尾巴/屁股傲娇彩蛋 vs 肚皮深撸 vs 摸头蹭手） */

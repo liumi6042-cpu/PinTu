@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>团子去旅行 2.0 · 绘本风可玩交互原型</title>
-  <link rel="stylesheet" href="./styles.css?v=20261201e" />
+  <link rel="stylesheet" href="./styles.css?v=20261203a" />
 </head>
 <body>
   <main class="stage-shell">
@@ -40,6 +40,7 @@
               <div class="tuanzi-ground-shadow" id="tuanzi-ground-shadow" aria-hidden="true"></div>
               <div class="tuanzi-anim-wrap" id="tuanzi-anim-wrap">
                 <img class="wand-teaser-fx" id="wand-teaser-fx" src="./assets/icons/feather-wand.webp" alt="" />
+                <div class="tuanzi-sheet-view" id="tuanzi-sheet" aria-hidden="true"></div>
                 <img id="tuanzi-sprite" src="./assets/cat/tuanzi-nap.webp" alt="团子" />
                 <div class="tuanzi-custom-note" id="tuanzi-custom-note" aria-hidden="true">
                   <svg class="tcn-paw" viewBox="0 0 32 32" aria-hidden="true">
@@ -63,6 +64,23 @@
             <div class="apang-hotspot" id="hotspot-apang" title="摸摸来蹭午睡的大橘阿胖"></div>
           </div>
           <div class="vignette-soft"></div>
+        </div>
+
+        <!-- 手动左右拖曳逗猫棒互动舞台层（点击「逗它玩」开启，手指/鼠标自由左右挥动陪团子扑抓！） -->
+        <div class="wand-arena" id="wand-arena" aria-hidden="true">
+          <div class="wand-hud" id="wand-hud">
+            <div class="wh-left">
+              <img src="./assets/icons/feather-wand.webp" alt="" />
+              <div class="wh-info">
+                <span class="wh-title" id="wand-hud-title">左右拖动逗猫棒陪团子玩</span>
+                <div class="wh-meter"><div class="wh-fill" id="wand-mood-fill" style="width:0%;"></div></div>
+              </div>
+            </div>
+            <button class="craft-btn wh-exit" id="btn-wand-exit">收起</button>
+          </div>
+          <div class="wand-cursor" id="interactive-wand">
+            <img src="./assets/icons/feather-wand.webp" alt="羽毛逗猫棒" />
+          </div>
         </div>
 
         <!-- 常规主场景 HUD（进入装扮模式时柔和隐藏） -->
@@ -554,6 +572,6 @@
     </aside>
   </main>
 
-  <script type="module" src="./app.js?v=20261201e"></script>
+  <script type="module" src="./app.js?v=20261203a"></script>
 </body>
 </html>

@@ -416,6 +416,9 @@ const CAT_POSE_SPRITES = {
   curious: './assets/cat/tuanzi-curious.webp',
   yawn: './assets/cat/tuanzi-yawn.webp',
   loaf: './assets/cat/tuanzi-loaf.webp',
+  diary: './assets/cat/sheet-diary.webp',
+  yarn: './assets/cat/sheet-yarn.webp',
+  tea: './assets/cat/sheet-tea.webp',
   wave: './assets/cat/tuanzi-wave.webp',
   'floor-sit': './assets/cat/tuanzi-floor-sit.webp',
   'floor-peek': './assets/cat/tuanzi-floor-peek.webp',
@@ -423,24 +426,31 @@ const CAT_POSE_SPRITES = {
   'floor-groom': './assets/cat/tuanzi-floor-groom.webp',
 };
 
-// 多帧手绘赛璐璐动画帧序列（告别单张静态贴纸僵硬感！）
+// 12 套统一鼠尾草绿领巾、无坐垫 6 帧流畅手绘序列图（零镜像翻转、零坐垫抖动、全坐垫/全屋通用！）
+const CAT_SHEET_SPECS = {
+  nap:           { src: './assets/cat/sheet-nap.webp',     frames: 6, intervalMs: 460, wide: true },
+  'floor-nap':   { src: './assets/cat/sheet-nap.webp',     frames: 6, intervalMs: 460, wide: true },
+  loaf:          { src: './assets/cat/sheet-loaf.webp',    frames: 6, intervalMs: 520, wide: false },
+  curious:       { src: './assets/cat/sheet-loaf.webp',    frames: 6, intervalMs: 450, wide: false },
+  'floor-sit':   { src: './assets/cat/sheet-loaf.webp',    frames: 6, intervalMs: 520, wide: false },
+  groom:         { src: './assets/cat/sheet-groom.webp',   frames: 6, intervalMs: 340, wide: false },
+  'floor-groom': { src: './assets/cat/sheet-groom.webp',   frames: 6, intervalMs: 340, wide: false },
+  knead:         { src: './assets/cat/sheet-knead.webp',   frames: 6, intervalMs: 280, wide: false },
+  purr:          { src: './assets/cat/sheet-knead.webp',   frames: 6, intervalMs: 300, wide: false },
+  eat:           { src: './assets/cat/sheet-eat.webp',     frames: 6, intervalMs: 270, wide: false },
+  stretch:       { src: './assets/cat/sheet-stretch.webp', frames: 6, intervalMs: 390, wide: true },
+  yawn:          { src: './assets/cat/sheet-stretch.webp', frames: 6, intervalMs: 390, wide: true },
+  play:          { src: './assets/cat/sheet-play.webp',    frames: 6, intervalMs: 250, wide: true },
+  diary:         { src: './assets/cat/sheet-diary.webp',   frames: 6, intervalMs: 430, wide: true },
+  yarn:          { src: './assets/cat/sheet-yarn.webp',    frames: 6, intervalMs: 260, wide: true },
+  tea:           { src: './assets/cat/sheet-tea.webp',     frames: 6, intervalMs: 450, wide: false },
+  belly:         { src: './assets/cat/sheet-belly.webp',   frames: 6, intervalMs: 300, wide: true },
+  'roam-right':  { src: './assets/cat/sheet-walk.webp',    frames: 6, intervalMs: 120, wide: true, flipX: false },
+  'roam-left':   { src: './assets/cat/sheet-walk.webp',    frames: 6, intervalMs: 120, wide: true, flipX: true },
+};
+
+// 室外背蓝布包出行 / 回家序列（保留蓝色旅途小布包造型）
 const CAT_POSE_CYCLES = {
-  knead: {
-    frames: ['./assets/cat/tuanzi-knead-1.webp', './assets/cat/tuanzi-knead-2.webp'],
-    intervalMs: 420,
-  },
-  eat: {
-    frames: ['./assets/cat/tuanzi-eat.webp', './assets/cat/tuanzi-eat-2.webp'],
-    intervalMs: 260,
-  },
-  play: {
-    frames: ['./assets/cat/tuanzi-play.webp', './assets/cat/tuanzi-play-2.webp'],
-    intervalMs: 270,
-  },
-  groom: {
-    frames: ['./assets/cat/tuanzi-groom.webp', './assets/cat/tuanzi-groom-2.webp'],
-    intervalMs: 480,
-  },
   departing: {
     frames: [
       './assets/cat/tuanzi-walk-out-1.webp',
@@ -450,19 +460,6 @@ const CAT_POSE_CYCLES = {
     ],
     intervalMs: 165,
   },
-  'roam-right': {
-    frames: [
-      './assets/cat/tuanzi-walk-out-1.webp',
-      './assets/cat/tuanzi-walk-out-2.webp',
-      './assets/cat/tuanzi-walk-out-3.webp',
-      './assets/cat/tuanzi-walk-out-2.webp',
-    ],
-    intervalMs: 175,
-  },
-  'roam-left': {
-    frames: ['./assets/cat/tuanzi-walk-in-1.webp', './assets/cat/tuanzi-walk-in-2.webp'],
-    intervalMs: 185,
-  },
   returning: {
     frames: ['./assets/cat/tuanzi-walk-in-1.webp', './assets/cat/tuanzi-walk-in-2.webp'],
     intervalMs: 180,
@@ -470,19 +467,63 @@ const CAT_POSE_CYCLES = {
 };
 
 const ALL_PRELOAD_CAT_SPRITES = [
-  ...Object.values(CAT_POSE_SPRITES),
-  './assets/cat/tuanzi-knead-2.webp',
-  './assets/cat/tuanzi-eat-2.webp',
-  './assets/cat/tuanzi-play-2.webp',
-  './assets/cat/tuanzi-groom-2.webp',
-  './assets/cat/tuanzi-walk-out-1.webp',
-  './assets/cat/tuanzi-walk-out-2.webp',
-  './assets/cat/tuanzi-walk-out-3.webp',
-  './assets/cat/tuanzi-walk-in-1.webp',
-  './assets/cat/tuanzi-walk-in-2.webp',
-  './assets/cat/tuanzi-note.webp',
-  './assets/icons/feather-wand.webp',
+  ...new Set([
+    ...Object.values(CAT_SHEET_SPECS).map(s => s.src),
+    './assets/cat/tuanzi-floor-peek.webp',
+    './assets/cat/tuanzi-grumpy.webp',
+    './assets/cat/tuanzi-wait.webp',
+    './assets/cat/tuanzi-wave.webp',
+    './assets/cat/tuanzi-walk-out-1.webp',
+    './assets/cat/tuanzi-walk-out-2.webp',
+    './assets/cat/tuanzi-walk-out-3.webp',
+    './assets/cat/tuanzi-walk-in-1.webp',
+    './assets/cat/tuanzi-walk-in-2.webp',
+    './assets/cat/tuanzi-note.webp',
+    './assets/decor/cushion-floral.webp',
+    './assets/icons/feather-wand.webp',
+  ]),
 ];
+
+const DIARY_WHISPERS = [
+  '嘘～我在小本本上圈下一站的路线呢，你猜我想去哪儿看风景？',
+  '沙沙沙……把上次看见的晚霞和好吃的都记进旅行手账里啦！',
+  '托着下巴想想……下次出门带什么口粮才能遇到新朋友呢？',
+];
+const YARN_WHISPERS = [
+  '毛线球咕噜咕噜滚走啦！看我一爪子把它按住！',
+  '咪呜！这团暖橘色的毛线球越拍越好玩，快别跑呀！',
+  '抱住啦～软乎乎的毛线球滚来滚去好解压呀！',
+];
+const TEA_WHISPERS = [
+  '呼——吹凉一点再喝，捧着热茶杯连肉垫都暖融融的～',
+  '咕嘟一小口花茶，整个小窝都飘着暖暖的茶香呢。',
+  '窗外起风的时候，还是缩在垫子上捧一杯热茶最幸福啦。',
+];
+const WAND_LIVE_WHISPERS = {
+  left:   ['左边左边！别跑呀小羽毛～', '眼睛锁住左上方啦！看我左爪一扑！'],
+  right:  ['嗖地飞到右边啦！接我一记闪电猫猫拳！', '右边晃得好快，我圆滚滚的身子都要跟过去啦！'],
+  center: ['哇晃得好高！我站起来抓羽毛啦！', '叮铃铃——就在头顶，看我原地起跳！'],
+  catch:  ['抓到啦抓到啦！今天陪我玩逗猫棒太开心啦！', '呼哧呼哧……小羽毛被我按住啦，再晃几下嘛！'],
+};
+let wandMode = false;
+let wandRaf = 0;
+let wandTargetX = 0;
+let wandTargetY = 0;
+let wandCurX = 0;
+let wandCurY = 0;
+let wandVx = 0;
+let wandVy = 0;
+let wandAngle = 0;
+let wandExcitement = 0;
+let wandLastSide = 'center';
+let wandLastBellAt = 0;
+let wandLastSparkAt = 0;
+let wandLastWhisperAt = 0;
+let wandCatchUntil = 0;
+let wandPointerActive = false;
+let wandUserMoved = false;
+let wandFrameIdx = 2;
+let wandFlipped = false;
 
 const CURIOUS_WHISPERS = [
   '喵？歪着脑袋看你呢，今天要一起拼哪张画呀？',
@@ -549,13 +590,41 @@ function stopCatWalkMotion() {
   }
 }
 
-function syncCatSpriteAnimation(pose, baseSrc) {
+function setCatSheetFrame(frameIdx, flipX = false, totalFrames = 6) {
+  const sheetEl = $('tuanzi-sheet');
+  if (!sheetEl) return;
+  const clamped = Math.max(0, Math.min(totalFrames - 1, frameIdx));
+  const pct = totalFrames > 1 ? (clamped * 100) / (totalFrames - 1) : 0;
+  sheetEl.style.backgroundPosition = `${pct.toFixed(2)}% 0%`;
+  sheetEl.classList.toggle('flip-x', Boolean(flipX));
+}
+
+function syncCatSpriteAnimation(pose, baseSrc, usesSheet = false) {
   const sprite = $('tuanzi-sprite');
+  const sheetEl = $('tuanzi-sheet');
   if (!sprite) return;
-  const key = `${pose}:${baseSrc}`;
+  const spec = usesSheet ? CAT_SHEET_SPECS[pose] : null;
+  const key = `${usesSheet ? 'sheet' : 'img'}:${pose}:${spec ? spec.src : baseSrc}:${wandMode ? 'wand' : 'auto'}`;
   if (catFrameKey === key) return;
   stopCatSpriteCycle();
   catFrameKey = key;
+
+  if (spec && sheetEl) {
+    sheetEl.style.backgroundImage = `url("${spec.src}")`;
+    sheetEl.style.backgroundSize = `${spec.frames * 100}% 100%`;
+    if (wandMode && pose === 'play') {
+      setCatSheetFrame(wandFrameIdx, false, spec.frames);
+      return;
+    }
+    let frameIdx = 0;
+    setCatSheetFrame(0, spec.flipX, spec.frames);
+    catFrameTimer = setInterval(() => {
+      if (catFrameKey !== key) return;
+      frameIdx = (frameIdx + 1) % spec.frames;
+      setCatSheetFrame(frameIdx, spec.flipX, spec.frames);
+    }, spec.intervalMs);
+    return;
+  }
 
   const cycle = CAT_POSE_CYCLES[pose];
   if (cycle && cycle.frames.length > 1) {
@@ -570,8 +639,8 @@ function syncCatSpriteAnimation(pose, baseSrc) {
   }
 
   sprite.src = baseSrc;
-  // 睁眼待机姿态自然眨眼（歪头好奇 / 乖坐期待每 3~4.6 秒轻眨一下眼睛）
-  if (pose === 'curious' || (pose === 'wait' && baseSrc.includes('tuanzi-wait.webp'))) {
+  // 睁眼待机姿态自然眨眼
+  if (pose === 'wait' && baseSrc.includes('tuanzi-wait.webp')) {
     const queueBlink = () => {
       catBlinkTimer = setTimeout(() => {
         if (catFrameKey !== key) return;
@@ -621,15 +690,15 @@ function startCatLifeLoop() {
     const delayMs = 9500 + Math.round(Math.random() * 5000);
     catLifeTimer = setTimeout(() => {
       scheduleNext();
-      if (activeScreen !== 'nook' || decorMode || animOverride || state.status !== 'home' || state.pack?.food) return;
+      if (activeScreen !== 'nook' || decorMode || wandMode || animOverride || state.status !== 'home' || state.pack?.food) return;
       const view = getDerivedView(state);
       if (view.hasPendingReunion) return;
       const eq = state.equippedDecor || {};
       const outfitId = eq.outfit || 'outfit-default';
       const isWide = view.activeScene.layout === 'wide';
 
-      // 在 2 屏全景宽屋且默认穿搭时，约 38% 概率悠闲漫步到窗边看景 / 展示墙赏明信片 / 走回主坐垫
-      if (isWide && outfitId === 'outfit-default' && Math.random() < 0.38) {
+      // 在 2 屏全景宽屋且默认穿搭时，约 35% 概率迈着 6 帧小碎步悠闲漫步到窗边 / 展示墙 / 走回主坐垫
+      if (isWide && outfitId === 'outfit-default' && Math.random() < 0.35) {
         const spots = ['cushion', 'window', 'wall'].filter(s => s !== catRoamSpot);
         const target = spots[Math.floor(Math.random() * spots.length)] || 'cushion';
         roamCatToSpot(target);
@@ -638,20 +707,20 @@ function startCatLifeLoop() {
 
       if (catRoamSpot !== 'cushion' && isWide) {
         const spotPool = catRoamSpot === 'window'
-          ? ['floor-peek', 'floor-sit', 'floor-nap']
-          : ['floor-peek', 'floor-sit', 'floor-groom'];
+          ? ['diary', 'tea', 'loaf', 'nap', 'floor-peek']
+          : ['yarn', 'diary', 'groom', 'loaf', 'floor-peek'];
         const cands = spotPool.filter(p => p !== currentCatPose);
-        autoIdlePose = cands[Math.floor(Math.random() * cands.length)] || 'floor-sit';
+        autoIdlePose = cands[Math.floor(Math.random() * cands.length)] || 'loaf';
       } else if (outfitId !== 'outfit-default') {
         autoIdlePose = autoIdlePose === 'wait' ? 'nap' : 'wait';
       } else {
         const hour = new Date(getLiveNow() + 8 * 3600000).getUTCHours();
         const isLateNight = hour >= 23 || hour < 6;
         const pool = isLateNight
-          ? ['nap', 'loaf', 'nap', 'yawn', 'groom', 'knead']
-          : ['loaf', 'curious', 'groom', 'knead', 'yawn', 'stretch', 'nap'];
+          ? ['nap', 'loaf', 'nap', 'tea', 'groom', 'knead']
+          : ['diary', 'yarn', 'tea', 'loaf', 'groom', 'knead', 'stretch', 'nap'];
         const candidates = pool.filter(p => p !== currentCatPose);
-        autoIdlePose = candidates[Math.floor(Math.random() * candidates.length)] || 'loaf';
+        autoIdlePose = candidates[Math.floor(Math.random() * candidates.length)] || 'diary';
       }
       renderNook();
       triggerPosePop();
@@ -721,11 +790,14 @@ function roamCatToSpot(targetSpot, arrivalPose = null, { followCamera = false } 
     if (arrivalPose) {
       autoIdlePose = arrivalPose;
     } else if (targetSpot === 'window') {
-      autoIdlePose = Math.random() < 0.58 ? 'floor-peek' : 'floor-nap';
+      const wPool = ['diary', 'tea', 'floor-peek', 'nap'];
+      autoIdlePose = wPool[Math.floor(Math.random() * wPool.length)];
     } else if (targetSpot === 'wall') {
-      autoIdlePose = Math.random() < 0.58 ? 'floor-peek' : 'floor-sit';
+      const mPool = ['yarn', 'floor-peek', 'loaf', 'groom'];
+      autoIdlePose = mPool[Math.floor(Math.random() * mPool.length)];
     } else {
-      autoIdlePose = 'loaf';
+      const cPool = ['diary', 'yarn', 'tea', 'loaf'];
+      autoIdlePose = cPool[Math.floor(Math.random() * cPool.length)];
     }
     renderNook();
     triggerPosePop();
@@ -903,6 +975,7 @@ function destroyWorkbench() {
 
 function setScreen(next) {
   if (next !== 'puzzle') destroyWorkbench();
+  if (next !== 'nook' && wandMode) exitInteractiveWandMode(false);
   activeScreen = next;
   if (next !== 'nook') {
     decorMode = false;
@@ -1731,14 +1804,22 @@ function renderNook() {
   $('night-preview-veil').classList.toggle('active', decorMode && canNightPreview && decorNightPreview);
   $('decor-night-label').textContent = decorNightPreview ? '切回日间光线' : '试看雪夜灯效';
 
-  // 先判定团子是否在经典绿花坐垫上使用一体坐垫姿态，或在自定义南瓜/云朵垫上使用纯猫姿态/爪印纸条
+  // 先判定团子当前的姿态类别（6帧无坐垫绿领巾序列图让全屋 3 款坐垫稳如磐石、绝不抖动！）
   const outfit = DECOR_ITEMS[eq.outfit] || DECOR_ITEMS['outfit-default'];
   const inWalkCutscene = animOverride === 'departing' || animOverride === 'wave' || animOverride === 'returning' || animOverride === 'roam-right' || animOverride === 'roam-left';
   const usesCustomCushion = isWide && Boolean(eq.cushion && eq.cushion !== 'cushion-floral');
-  const isRoamingAwayFromCushion = isWide && !decorMode && !inWalkCutscene && state.status === 'home' && !state.pack?.food && !view.hasPendingReunion && catRoamSpot !== 'cushion';
-  const usesFloorPoseOnCustomCushion = usesCustomCushion && !decorMode && !inWalkCutscene && state.status === 'home' && !state.pack?.food && !view.hasPendingReunion && outfit.id === 'outfit-default' && (!animOverride || animOverride.startsWith('floor-'));
+  const isRoamingAwayFromCushion = isWide && !decorMode && !wandMode && !inWalkCutscene && state.status === 'home' && !state.pack?.food && !view.hasPendingReunion && catRoamSpot !== 'cushion';
   const usesCustomNoteOnCushion = usesCustomCushion && !decorMode && !inWalkCutscene && state.status === 'away' && !view.hasPendingReunion;
-  const hideCenterCushionPatch = isWide && !inWalkCutscene && !isRoamingAwayFromCushion && !usesFloorPoseOnCustomCushion && !usesCustomNoteOnCushion && (state.status === 'home' || state.status === 'away');
+
+  // 提前判断团子当前是否需要把内置绿花坐垫的旧单帧叠在客厅中央（仅 away/note、装扮等待、重逢或红围巾/邮差帽静坐打盹才隐藏真实坐垫层）
+  const willUseSheetPose = !decorMode && !view.hasPendingReunion && state.status === 'home' && !state.pack?.food && (
+    wandMode
+    || animOverride === 'roam-right'
+    || animOverride === 'roam-left'
+    || (animOverride && Boolean(CAT_SHEET_SPECS[animOverride]))
+    || (!animOverride && outfit.id === 'outfit-default' && (!isRoamingAwayFromCushion || autoIdlePose !== 'floor-peek'))
+  );
+  const hideCenterCushionPatch = isWide && !willUseSheetPose && !inWalkCutscene && !isRoamingAwayFromCushion && !usesCustomNoteOnCushion && (state.status === 'home' || state.status === 'away');
 
   renderInSituDecorLayers(activeScene, hideCenterCushionPatch);
   positionDynamicHotspots(activeScene, eq);
@@ -1831,7 +1912,7 @@ function renderNook() {
   $('btn-bundle-seal').style.display = showBundle ? 'flex' : 'none';
   $('bundle-count').textContent = String(Math.max(view.unreadTotal, view.hasPendingReunion ? 5 : 0));
 
-  // 6. 团子多帧活态姿态 + 全屋自由漫步定位 + 自定义坐垫无痕融合
+  // 6. 团子统一 6 帧序列图活态姿态 + 全屋自由漫步 + 互动逗猫棒实时追踪
   const actor = $('tuanzi-actor');
   const cushionUnderlay = $('tuanzi-cushion-underlay');
   const cushionUnderlayImg = $('tuanzi-cushion-underlay-img');
@@ -1841,7 +1922,7 @@ function renderNook() {
   actor.className = 'tuanzi-actor';
   if (activeScene.actorClass) actor.classList.add(activeScene.actorClass);
   if (state.winterScarfUnlocked) actor.classList.add('has-scarf');
-  if (wandFx) wandFx.classList.toggle('active', !decorMode && animOverride === 'play');
+  if (wandFx) wandFx.classList.toggle('active', !decorMode && !wandMode && animOverride === 'play');
 
   if (cushionUnderlay) {
     cushionUnderlay.className = 'tuanzi-cushion-underlay';
@@ -1850,7 +1931,7 @@ function renderNook() {
       const cushionItem = eq.cushion ? DECOR_ITEMS[eq.cushion] : null;
       const targetCushionSrc = isWide
         ? (cushionItem?.patch || './assets/decor/cushion-floral.webp')
-        : './assets/cat/tuanzi-note.webp';
+        : (willUseSheetPose ? './assets/decor/cushion-floral.webp' : './assets/cat/tuanzi-note.webp');
       if (cushionUnderlayImg.getAttribute('src') !== targetCushionSrc) {
         cushionUnderlayImg.setAttribute('src', targetCushionSrc);
       }
@@ -1859,22 +1940,51 @@ function renderNook() {
 
   let resolvedPose = 'nap';
   let resolvedSrc = outfit.napSprite || './assets/cat/tuanzi-nap.webp';
+  let resolvedUsesSheet = false;
   let showCushionUnderlay = false;
   let isWalkingPose = false;
   let customLeftPct = null;
   let customBottomPx = null;
+
+  const applySheetClasses = (poseId, onCushion) => {
+    const spec = CAT_SHEET_SPECS[poseId];
+    if (!spec) return;
+    resolvedUsesSheet = true;
+    actor.classList.add('uses-sheet');
+    if (spec.wide) actor.classList.add('sheet-wide-pose');
+    if (onCushion) {
+      actor.classList.add('on-cushion-seat');
+      if (eq.cushion === 'cushion-cloud') actor.classList.add('on-cloud-cushion');
+      if (!isWide) showCushionUnderlay = true;
+    } else {
+      actor.classList.add('is-roam-spot');
+    }
+  };
 
   if (decorMode) {
     resolvedSrc = outfit.waitSprite || './assets/cat/tuanzi-wait.webp';
     actor.classList.add('pose-wait');
     zzz.classList.remove('show');
     resolvedPose = 'wait';
-  } else if (animOverride === 'departing' || animOverride === 'roam-right') {
+  } else if (wandMode) {
+    resolvedPose = 'play';
+    resolvedSrc = CAT_SHEET_SPECS.play.src;
+    actor.classList.add('pose-play', 'wand-controlled');
+    applySheetClasses('play', true);
+    zzz.classList.remove('show');
+  } else if (animOverride === 'departing') {
     resolvedSrc = './assets/cat/tuanzi-walk-out-1.webp';
     actor.classList.add('pose-departing', 'is-walking');
     zzz.classList.remove('show');
-    resolvedPose = animOverride;
+    resolvedPose = 'departing';
     showCushionUnderlay = !isWide;
+    isWalkingPose = true;
+  } else if (animOverride === 'roam-right' || animOverride === 'roam-left') {
+    resolvedPose = animOverride;
+    resolvedSrc = CAT_SHEET_SPECS[animOverride].src;
+    actor.classList.add('pose-departing', 'is-walking', 'uses-sheet');
+    resolvedUsesSheet = true;
+    zzz.classList.remove('show');
     isWalkingPose = true;
   } else if (animOverride === 'wave') {
     resolvedSrc = './assets/cat/tuanzi-wave.webp';
@@ -1882,26 +1992,32 @@ function renderNook() {
     zzz.classList.remove('show');
     resolvedPose = 'wave';
     showCushionUnderlay = !isWide;
-  } else if (animOverride === 'returning' || animOverride === 'roam-left') {
+  } else if (animOverride === 'returning') {
     resolvedSrc = './assets/cat/tuanzi-walk-in-1.webp';
     actor.classList.add('pose-returning', 'is-walking');
     zzz.classList.remove('show');
-    resolvedPose = animOverride;
+    resolvedPose = 'returning';
     showCushionUnderlay = !isWide;
     isWalkingPose = true;
-  } else if (animOverride && CAT_POSE_SPRITES[animOverride]) {
-    resolvedSrc = CAT_POSE_SPRITES[animOverride];
+  } else if (animOverride && (CAT_SHEET_SPECS[animOverride] || CAT_POSE_SPRITES[animOverride])) {
+    resolvedPose = animOverride;
     actor.classList.add(`pose-${animOverride}`);
     zzz.classList.remove('show');
-    resolvedPose = animOverride;
-    if (animOverride.startsWith('floor-') && isWide) {
-      const sp = getWideRoamSpot(catRoamSpot, eq);
-      customLeftPct = sp.left;
-      if (catRoamSpot === 'cushion' && usesCustomCushion) {
-        actor.classList.add('on-custom-cushion');
-        customBottomPx = eq.cushion === 'cushion-cloud' ? 148 : 150;
-      } else {
-        customBottomPx = catRoamSpot === 'cushion' ? 154 : sp.bottom;
+    if (CAT_SHEET_SPECS[animOverride]) {
+      resolvedSrc = CAT_SHEET_SPECS[animOverride].src;
+      const onCushion = !isWide || catRoamSpot === 'cushion';
+      applySheetClasses(animOverride, onCushion);
+      if (!onCushion) {
+        const sp = getWideRoamSpot(catRoamSpot, eq);
+        customLeftPct = sp.left;
+        customBottomPx = sp.bottom;
+      }
+    } else {
+      resolvedSrc = CAT_POSE_SPRITES[animOverride];
+      if (animOverride.startsWith('floor-') && isWide) {
+        const sp = getWideRoamSpot(catRoamSpot, eq);
+        customLeftPct = sp.left;
+        customBottomPx = catRoamSpot === 'cushion' ? 150 : sp.bottom;
       }
     }
   } else if (usesCustomNoteOnCushion) {
@@ -1929,50 +2045,40 @@ function renderNook() {
     resolvedPose = 'wait';
   } else if (isRoamingAwayFromCushion) {
     const sp = getWideRoamSpot(catRoamSpot, eq);
-    const fp = (autoIdlePose && autoIdlePose.startsWith('floor-')) ? autoIdlePose : 'floor-peek';
-    resolvedPose = fp;
-    resolvedSrc = CAT_POSE_SPRITES[fp] || CAT_POSE_SPRITES['floor-sit'];
-    actor.classList.add(`pose-${fp}`);
+    const rp = autoIdlePose || 'diary';
+    resolvedPose = rp;
+    actor.classList.add(`pose-${rp}`);
     customLeftPct = sp.left;
     customBottomPx = sp.bottom;
-    zzz.classList.toggle('show', fp === 'floor-nap');
-  } else if (usesFloorPoseOnCustomCushion) {
-    // 玩家换了焦糖南瓜垫或绵绵云朵窝时，团子用无坐垫纯猫姿态稳稳窝在自定义新坐垫正中央！
-    const baseIdle = autoIdlePose || getHomeIdlePose(state, getLiveNow());
-    const mapFloor = {
-      nap: 'floor-nap',
-      loaf: 'floor-nap',
-      yawn: 'floor-nap',
-      groom: 'floor-groom',
-      curious: 'floor-sit',
-      stretch: 'floor-peek',
-      knead: 'floor-sit',
-    };
-    const fp = baseIdle.startsWith('floor-') ? baseIdle : (mapFloor[baseIdle] || 'floor-nap');
-    resolvedPose = fp;
-    resolvedSrc = CAT_POSE_SPRITES[fp];
-    actor.classList.add(`pose-${fp}`, 'on-custom-cushion');
-    customLeftPct = WIDE_ROAM_SPOTS.cushion.left;
-    customBottomPx = eq.cushion === 'cushion-cloud' ? 148 : 150;
-    zzz.classList.toggle('show', fp === 'floor-nap');
-  } else {
-    const idlePose = outfit.id !== 'outfit-default'
-      ? (autoIdlePose === 'wait' ? 'wait' : 'nap')
-      : ((autoIdlePose && !autoIdlePose.startsWith('floor-')) ? autoIdlePose : getHomeIdlePose(state, getLiveNow()));
+    if (CAT_SHEET_SPECS[rp]) {
+      resolvedSrc = CAT_SHEET_SPECS[rp].src;
+      applySheetClasses(rp, false);
+    } else {
+      resolvedSrc = CAT_POSE_SPRITES[rp] || CAT_POSE_SPRITES['floor-peek'];
+    }
+    zzz.classList.toggle('show', rp === 'nap' || rp === 'floor-nap');
+  } else if (outfit.id !== 'outfit-default') {
+    const idlePose = autoIdlePose === 'wait' ? 'wait' : 'nap';
     resolvedPose = idlePose;
     if (idlePose === 'wait') {
       resolvedSrc = outfit.waitSprite || './assets/cat/tuanzi-wait.webp';
       actor.classList.add('pose-wait');
-      zzz.classList.remove('show');
-    } else if (CAT_POSE_SPRITES[idlePose]) {
-      resolvedSrc = CAT_POSE_SPRITES[idlePose];
-      actor.classList.add(`pose-${idlePose}`);
       zzz.classList.remove('show');
     } else {
       resolvedSrc = outfit.napSprite || './assets/cat/tuanzi-nap.webp';
       actor.classList.add('pose-nap');
       zzz.classList.add('show');
     }
+  } else {
+    const rawIdle = (autoIdlePose && !autoIdlePose.startsWith('floor-'))
+      ? autoIdlePose
+      : getHomeIdlePose(state, getLiveNow());
+    const idlePose = CAT_SHEET_SPECS[rawIdle] ? rawIdle : 'nap';
+    resolvedPose = idlePose;
+    resolvedSrc = CAT_SHEET_SPECS[idlePose].src;
+    actor.classList.add(`pose-${idlePose}`);
+    applySheetClasses(idlePose, true);
+    zzz.classList.toggle('show', idlePose === 'nap');
   }
 
   if (!isWalkingPose && resolvedPose !== 'wave') {
@@ -1988,6 +2094,10 @@ function renderNook() {
       actor.style.opacity = '';
     }
   }
+  if (!wandMode) {
+    const wrapEl = $('tuanzi-anim-wrap');
+    if (wrapEl && wrapEl.style.transform) wrapEl.style.transform = '';
+  }
   if (zzz) {
     const isVeranda = activeScene.id === 'sunset-veranda';
     const zLeft = customLeftPct !== null ? customLeftPct - 1.5 : (isVeranda ? 52 : isWide ? 45.2 : 56);
@@ -1998,7 +2108,7 @@ function renderNook() {
   if (cushionUnderlay) {
     cushionUnderlay.classList.toggle('show', showCushionUnderlay);
   }
-  syncCatSpriteAnimation(resolvedPose, resolvedSrc);
+  syncCatSpriteAnimation(resolvedPose, resolvedSrc, resolvedUsesSheet);
   currentCatPose = resolvedPose;
 
   // 7. 底部导航 vs 重逢手账入口
@@ -2048,8 +2158,16 @@ function renderNook() {
       $('rug-whisper').textContent = '团子歪着小脑袋瞪大绿眼睛看你，悄悄眨了眨眼。';
     } else if (resolvedPose === 'yawn') {
       $('rug-whisper').textContent = '团子张大嘴巴打了个圆滚滚的哈欠，粉红小舌头卷了起来。';
+    } else if (wandMode) {
+      $('rug-whisper').textContent = '左右晃动羽毛逗猫棒，团子会跟着小羽毛转头、左右出爪扑抓！';
+    } else if (resolvedPose === 'diary') {
+      $('rug-whisper').textContent = '团子正趴着握小木笔写旅行手账，时不时托腮畅想下一站风景。';
+    } else if (resolvedPose === 'yarn') {
+      $('rug-whisper').textContent = '团子抱起暖橘色毛线球滚来滚去，小爪子拍得停不下来！';
+    } else if (resolvedPose === 'tea') {
+      $('rug-whisper').textContent = '团子双手捧着冒热气的小茶杯吹凉暖爪，整间屋子都暖融融的。';
     } else if (resolvedPose === 'loaf') {
-      $('rug-whisper').textContent = '团子把两只白爪爪揣进胸口，团成了一只暖乎乎的猫猫面包。';
+      $('rug-whisper').textContent = '团子把两只白爪爪揣进胸口，慢悠悠地对你眨着绿眼睛。';
     } else if (resolvedPose === 'purr') {
       $('rug-whisper').textContent = '团子眯起眼睛使劲蹭着你的手心，喉咙里咕噜咕噜响。';
     } else if (resolvedPose === 'eat') {
@@ -3809,8 +3927,14 @@ function triggerPetCat(ev) {
     const prevPose = currentCatPose;
     petComboCount = (nowTs - lastPetAt <= 7500) ? (petComboCount + 1) : 1;
     lastPetAt = nowTs;
-    // 丰富的阶梯式摸猫反馈：打盹轻点歪头看你 -> 眯眼蹭手 -> 双爪踩奶 -> 翻肚皮卖萌！
-    if (petComboCount === 1 && (prevPose === 'nap' || prevPose === 'loaf' || prevPose === 'yawn' || prevPose === 'floor-nap')) {
+    // 丰富的阶梯式摸猫反馈：写日记/玩毛线/喝茶有专属俏皮回应 -> 歪头 -> 蹭手 -> 踩奶 -> 翻肚皮！
+    if (petComboCount === 1 && (prevPose === 'diary' || prevPose === 'yarn' || prevPose === 'tea')) {
+      sound.petCat();
+      sound.haptic(10);
+      atmosphere.spawnBurst(burstX, burstY, 'pet');
+      const stateWhispers = prevPose === 'diary' ? DIARY_WHISPERS : prevPose === 'yarn' ? YARN_WHISPERS : TEA_WHISPERS;
+      showCatRibbon(stateWhispers[petIndex++ % stateWhispers.length], 3600);
+    } else if (petComboCount === 1 && (prevPose === 'nap' || prevPose === 'loaf' || prevPose === 'yawn' || prevPose === 'floor-nap')) {
       setCatReaction('curious', 3600);
       sound.petCat();
       sound.haptic(10);
@@ -4229,24 +4353,257 @@ $('btn-trip-rush').addEventListener('click', async () => {
   showToast(`咕咕加急送到！团子带着《${title}》提前到家啦`);
 });
 
-$('btn-play-wand')?.addEventListener('click', () => {
-  const res = playWithWand(state);
-  if (!res.ok) return showToast(res.reason);
-  const actor = $('tuanzi-actor');
+// ===== 手动左右拖曳逗猫棒 60fps 物理互动引擎 =====
+function updateWandHudText() {
+  const fill = $('wand-mood-fill');
+  if (fill) fill.style.width = `${Math.round(Math.max(0, Math.min(100, wandExcitement)))}%`;
+  const titleEl = $('wand-hud-title');
+  if (titleEl) {
+    const todayKey = new Date((state.now || Date.now()) + 8 * HOUR).toISOString().slice(0, 10);
+    const playedToday = state.playStats?.dayKey === todayKey ? (state.playStats.count || 0) : 0;
+    if (wandCatchUntil > performance.now()) {
+      titleEl.textContent = '抓到啦！团子开心得跳起来啦～';
+    } else if (playedToday < 3) {
+      titleEl.textContent = `左右拖动逗猫棒 · 今日玩耍 ${playedToday}/3`;
+    } else {
+      titleEl.textContent = '左右拖动逗猫棒陪团子疯玩吧';
+    }
+  }
+}
+
+function positionWandTargetFromClient(clientX, clientY) {
+  const pr = phoneEl.getBoundingClientRect();
+  wandTargetX = Math.max(24, Math.min(pr.width - 24, clientX - pr.left));
+  wandTargetY = Math.max(138, Math.min(pr.height - 135, clientY - pr.top));
+  wandUserMoved = true;
+}
+
+function startInteractiveWandMode() {
+  if (state.status !== 'home') {
+    showToast('团子出门旅行中，回来再挥逗猫棒陪它玩吧');
+    return;
+  }
+  if (wandMode) return;
+  clearTimeout(animTimer);
+  stopCatWalkMotion();
   catRoamSpot = 'cushion';
   panToZone('center', false);
-  setCatReaction('play', 4000);
-  sound.bellPlay();
-  sound.haptic([10, 30, 10]);
-  const rect = actor.getBoundingClientRect();
-  const wr = ($('nook-world') || phoneEl).getBoundingClientRect();
-  atmosphere.spawnBurst(rect.left - wr.left + rect.width * 0.45, rect.top - wr.top + rect.height * 0.22, 'reunion');
-  showCatRibbon(WAND_WHISPERS[wandIndex++ % WAND_WHISPERS.length], 3600);
-  commit(res.state);
-  if (res.bonusFish > 0) {
-    sound.fishChime();
-    showToast('团子玩嗨啦！从坐垫边扑出 +1 条藏着的小鱼干零食！', 3600);
+  wandMode = true;
+  wandExcitement = 0;
+  wandLastSide = 'center';
+  wandCatchUntil = 0;
+  wandUserMoved = false;
+  wandPointerActive = false;
+  wandFrameIdx = 2;
+
+  const pr = phoneEl.getBoundingClientRect();
+  wandTargetX = pr.width * 0.56;
+  wandTargetY = pr.height - 335;
+  wandCurX = wandTargetX;
+  wandCurY = wandTargetY;
+  wandVx = 0;
+  wandVy = 0;
+  wandAngle = 0;
+
+  $('screen-nook')?.classList.add('wand-mode-active');
+  const arena = $('wand-arena');
+  if (arena) {
+    arena.classList.add('active');
+    arena.setAttribute('aria-hidden', 'false');
   }
+  sound.bellPlay();
+  renderNook();
+  updateWandHudText();
+  showCatRibbon('眼睛亮起来啦！快左右晃一晃逗猫棒给我抓～', 3200);
+  if (wandRaf) cancelAnimationFrame(wandRaf);
+  wandRaf = requestAnimationFrame(tickInteractiveWand);
+}
+
+function exitInteractiveWandMode(rerender = true) {
+  if (!wandMode) return;
+  wandMode = false;
+  wandPointerActive = false;
+  if (wandRaf) {
+    cancelAnimationFrame(wandRaf);
+    wandRaf = 0;
+  }
+  $('screen-nook')?.classList.remove('wand-mode-active');
+  const arena = $('wand-arena');
+  if (arena) {
+    arena.classList.remove('active');
+    arena.setAttribute('aria-hidden', 'true');
+  }
+  const wrapEl = $('tuanzi-anim-wrap');
+  if (wrapEl) wrapEl.style.transform = '';
+  if (rerender) {
+    animOverride = null;
+    autoIdlePose = 'loaf';
+    renderNook();
+    triggerPosePop();
+  }
+}
+
+function tickInteractiveWand(nowTs) {
+  if (!wandMode) return;
+  const pr = phoneEl.getBoundingClientRect();
+  // 玩家还没伸手拖动前，羽毛在团子头顶上方轻柔画小 8 字吸引注意力
+  if (!wandUserMoved) {
+    wandTargetX = pr.width * 0.5 + Math.sin(nowTs * 0.0026) * 58;
+    wandTargetY = pr.height - 335 + Math.sin(nowTs * 0.0052) * 16;
+  }
+
+  const prevX = wandCurX;
+  const prevY = wandCurY;
+  wandCurX += (wandTargetX - wandCurX) * 0.28;
+  wandCurY += (wandTargetY - wandCurY) * 0.28;
+  wandVx = wandCurX - prevX;
+  wandVy = wandCurY - prevY;
+  const speed = Math.hypot(wandVx, wandVy);
+  const targetAngle = Math.max(-34, Math.min(34, -wandVx * 1.45));
+  wandAngle += (targetAngle - wandAngle) * 0.22;
+
+  const wandEl = $('interactive-wand');
+  if (wandEl) {
+    if (wandCurX > pr.width * 0.56) wandFlipped = true;
+    else if (wandCurX < pr.width * 0.44) wandFlipped = false;
+    const wandImg = wandEl.firstElementChild;
+    if (wandImg) wandImg.style.transform = wandFlipped ? 'scaleX(-1)' : '';
+    wandEl.style.transformOrigin = wandFlipped ? '76% 78%' : '24% 78%';
+    const featherOffX = wandFlipped ? 26 : 96;
+    wandEl.style.transform = `translate3d(${(wandCurX - featherOffX).toFixed(1)}px, ${(wandCurY - 70).toFixed(1)}px, 0) rotate(${wandAngle.toFixed(1)}deg)`;
+  }
+
+  // 计算羽毛尖端相对团子中心的实时方位（左右追踪 / 出爪扑抓 / 跃起抓住！）
+  const actor = $('tuanzi-actor');
+  const wrapEl = $('tuanzi-anim-wrap');
+  if (actor) {
+    const ar = actor.getBoundingClientRect();
+    const catCx = ar.left - pr.left + ar.width * 0.5;
+    const catHeadY = ar.top - pr.top + ar.height * 0.36;
+    const dx = wandCurX - catCx;
+    const dy = wandCurY - catHeadY;
+    const dist = Math.hypot(dx, dy);
+
+    const side = dx < -24 ? 'left' : dx > 24 ? 'right' : 'center';
+    let nextFrame = 2;
+    let leanX = 0;
+    let leanY = 0;
+    let leanRot = 0;
+
+    if (nowTs < wandCatchUntil) {
+      nextFrame = 5;
+      leanY = -12 + Math.sin(nowTs * 0.018) * 3;
+      leanRot = Math.sin(nowTs * 0.02) * 2.5;
+    } else if (side === 'left') {
+      const swiping = wandUserMoved && (speed > 3.6 || dist < 122);
+      nextFrame = swiping ? 1 : 0;
+      leanX = swiping ? -8 : -4;
+      leanY = swiping ? -5 : 0;
+      leanRot = swiping ? -3.2 : -1.4;
+    } else if (side === 'right') {
+      const swiping = wandUserMoved && (speed > 3.6 || dist < 122);
+      nextFrame = swiping ? 4 : 3;
+      leanX = swiping ? 8 : 4;
+      leanY = swiping ? -5 : 0;
+      leanRot = swiping ? 3.2 : 1.4;
+    } else {
+      const highPounce = wandUserMoved && dy < -18 && (speed > 3.0 || dist < 140);
+      nextFrame = highPounce ? 5 : 2;
+      leanY = highPounce ? -10 : -2;
+    }
+
+    if (nextFrame !== wandFrameIdx) {
+      wandFrameIdx = nextFrame;
+      setCatSheetFrame(wandFrameIdx, false, 6);
+    }
+    if (wrapEl) {
+      wrapEl.style.transform = `translate3d(${leanX.toFixed(1)}px, ${leanY.toFixed(1)}px, 0) rotate(${leanRot.toFixed(1)}deg)`;
+    }
+
+    // 玩家主动左右挥动逗猫棒：累积开心值、触发清脆小铃铛、金色星光和俏皮互动语！
+    if (wandUserMoved && nowTs >= wandCatchUntil && speed > 1.4) {
+      const switchedSide = side !== wandLastSide && side !== 'center' && wandLastSide !== 'center';
+      const nearBoost = dist < 170 ? 1.25 : 0.80;
+      const gain = Math.min(3.6, speed * 0.12 * nearBoost) + (switchedSide ? 12 : 0);
+      wandExcitement = Math.min(100, wandExcitement + gain);
+
+      if ((switchedSide || speed > 8.5) && nowTs - wandLastBellAt > 460) {
+        wandLastBellAt = nowTs;
+        sound.bellPlay();
+        sound.haptic(8);
+      }
+      if (nowTs - wandLastSparkAt > 220 && speed > 3.2) {
+        wandLastSparkAt = nowTs;
+        const wr = ($('nook-world') || phoneEl).getBoundingClientRect();
+        atmosphere.spawnBurst(pr.left + wandCurX - wr.left, pr.top + wandCurY - wr.top, 'pet');
+      }
+      if (switchedSide && nowTs - wandLastWhisperAt > 2400) {
+        wandLastWhisperAt = nowTs;
+        const pool = WAND_LIVE_WHISPERS[side] || WAND_LIVE_WHISPERS.center;
+        showCatRibbon(pool[wandIndex++ % pool.length], 2200);
+      }
+
+      if (wandExcitement >= 100) {
+        wandCatchUntil = nowTs + 1350;
+        wandExcitement = 100;
+        wandFrameIdx = 5;
+        setCatSheetFrame(5, false, 6);
+        const res = playWithWand(state);
+        if (res.ok) {
+          sound.celebrate();
+          sound.haptic([12, 32, 14]);
+          const wr = ($('nook-world') || phoneEl).getBoundingClientRect();
+          atmosphere.spawnBurst(ar.left - wr.left + ar.width * 0.5, ar.top - wr.top + ar.height * 0.2, 'reunion');
+          showCatRibbon(WAND_LIVE_WHISPERS.catch[wandIndex++ % WAND_LIVE_WHISPERS.catch.length], 2600);
+          commit(res.state);
+          if (res.bonusFish > 0) {
+            sound.fishChime();
+            showToast('团子玩嗨啦！从坐垫边扑出 +1 条藏着的小鱼干零食！', 3800);
+          } else {
+            showToast(`团子开心扑到羽毛啦！（今日玩耍 ${Math.min(3, res.dayCount)}/3）`, 2200);
+          }
+        }
+        setTimeout(() => {
+          if (wandMode) {
+            wandExcitement = 0;
+            updateWandHudText();
+          }
+        }, 1360);
+      }
+      updateWandHudText();
+    }
+    if (side !== 'center') wandLastSide = side;
+  }
+
+  wandRaf = requestAnimationFrame(tickInteractiveWand);
+}
+
+const wandArenaEl = $('wand-arena');
+if (wandArenaEl) {
+  wandArenaEl.addEventListener('pointerdown', (ev) => {
+    if (!wandMode || ev.target.closest('#wand-hud')) return;
+    ev.preventDefault();
+    wandPointerActive = true;
+    positionWandTargetFromClient(ev.clientX, ev.clientY);
+  });
+  wandArenaEl.addEventListener('pointermove', (ev) => {
+    if (!wandMode || ev.target.closest('#wand-hud')) return;
+    if (ev.pointerType === 'mouse' || wandPointerActive) {
+      positionWandTargetFromClient(ev.clientX, ev.clientY);
+    }
+  });
+  wandArenaEl.addEventListener('pointerup', () => { wandPointerActive = false; });
+  wandArenaEl.addEventListener('pointercancel', () => { wandPointerActive = false; });
+}
+
+$('btn-wand-exit')?.addEventListener('click', (ev) => {
+  ev.stopPropagation();
+  sound.paperTurn();
+  exitInteractiveWandMode(true);
+});
+
+$('btn-play-wand')?.addEventListener('click', () => {
+  startInteractiveWandMode();
 });
 
 $('btn-feed-snack').addEventListener('click', () => {
@@ -4296,6 +4653,7 @@ $('hotspot-musicbox').addEventListener('click', (e) => {
 // 实景装扮入口与抽屉事件
 $('btn-open-decor').addEventListener('click', () => {
   const cur = getDerivedView(state).activeScene;
+  if (wandMode) exitInteractiveWandMode(false);
   if (!cur.supportsDecor) {
     activeScreen = 'nook';
     decorMode = true;

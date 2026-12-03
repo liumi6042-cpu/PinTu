@@ -676,6 +676,35 @@ body.embed-mode .wood-back {
 .tuanzi-actor.pose-custom-note .tuanzi-anim-wrap {
   animation: noteGentle 5s ease-in-out infinite;
 }
+.tuanzi-actor .tuanzi-sheet-view {
+  display: none;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  background-repeat: no-repeat;
+  background-size: 600% 100%;
+  background-position: 0% 0%;
+  pointer-events: none;
+  transform-origin: center bottom;
+  filter: drop-shadow(0 5px 10px rgba(34, 18, 9, 0.28));
+}
+.tuanzi-actor .tuanzi-sheet-view.flip-x {
+  transform: scaleX(-1);
+}
+.tuanzi-actor.uses-sheet .tuanzi-sheet-view {
+  display: block;
+}
+.tuanzi-actor.uses-sheet img#tuanzi-sprite {
+  display: none;
+}
+.tuanzi-actor.uses-sheet.pose-pop .tuanzi-sheet-view {
+  animation: catPoseSettle 0.34s cubic-bezier(0.22, 1.35, 0.48, 1);
+}
+.tuanzi-actor.uses-sheet.petting .tuanzi-sheet-view {
+  animation: catPetSquash 0.48s cubic-bezier(0.22, 1.38, 0.44, 1) !important;
+}
+.tuanzi-actor.uses-sheet.is-walking .tuanzi-sheet-view {
+  filter: drop-shadow(0 3px 6px rgba(34, 18, 9, 0.22));
+}
 .tuanzi-actor img#tuanzi-sprite {
   width: 100%;
   height: auto;
@@ -1030,11 +1059,197 @@ body.embed-mode .wood-back {
 .tuanzi-actor.pose-floor-sit .tuanzi-ground-shadow,
 .tuanzi-actor.pose-floor-peek .tuanzi-ground-shadow,
 .tuanzi-actor.pose-floor-nap .tuanzi-ground-shadow,
-.tuanzi-actor.pose-floor-groom .tuanzi-ground-shadow {
+.tuanzi-actor.pose-floor-groom .tuanzi-ground-shadow,
+.tuanzi-actor.uses-sheet.is-roam-spot .tuanzi-ground-shadow {
   opacity: 0.72;
 }
-.tuanzi-actor.on-custom-cushion .tuanzi-ground-shadow {
+.tuanzi-actor.on-custom-cushion .tuanzi-ground-shadow,
+.tuanzi-actor.uses-sheet.on-cushion-seat .tuanzi-ground-shadow {
   opacity: 0 !important;
+}
+
+/* ===== 统一 6 帧无坐垫绿领巾序列图：全坐垫（绿花/南瓜/云朵）& 全屋木地板精准落座 ===== */
+.tuanzi-actor.uses-sheet.scene-wide.on-cushion-seat {
+  left: 46.8%;
+  bottom: 148px;
+  width: 152px;
+}
+.tuanzi-actor.uses-sheet.scene-wide.on-cushion-seat.sheet-wide-pose {
+  bottom: 144px;
+  width: 170px;
+}
+.tuanzi-actor.uses-sheet.scene-wide.on-cushion-seat.on-cloud-cushion {
+  bottom: 145px;
+  width: 144px;
+}
+.tuanzi-actor.uses-sheet.scene-wide.on-cushion-seat.on-cloud-cushion.sheet-wide-pose {
+  bottom: 142px;
+  width: 160px;
+}
+.tuanzi-actor.uses-sheet.scene-wide.is-roam-spot {
+  width: 140px;
+}
+.tuanzi-actor.uses-sheet.scene-wide.is-roam-spot.sheet-wide-pose {
+  width: 156px;
+}
+.tuanzi-actor.uses-sheet.scene-wide.is-walking {
+  width: 152px;
+}
+.tuanzi-actor.uses-sheet.in-evolved.on-cushion-seat {
+  left: 50.5%;
+  bottom: 194px;
+  width: 154px;
+}
+.tuanzi-actor.uses-sheet.in-evolved.on-cushion-seat.sheet-wide-pose {
+  bottom: 190px;
+  width: 170px;
+}
+.tuanzi-actor.uses-sheet.scene-veranda.on-cushion-seat {
+  left: 54.5%;
+  bottom: 196px;
+  width: 162px;
+}
+.tuanzi-actor.uses-sheet.scene-veranda.on-cushion-seat.sheet-wide-pose {
+  bottom: 192px;
+  width: 178px;
+}
+.tuanzi-actor.uses-sheet.pose-diary .tuanzi-anim-wrap {
+  animation: catDiaryBob 3.4s ease-in-out infinite;
+}
+.tuanzi-actor.uses-sheet.pose-yarn .tuanzi-anim-wrap {
+  animation: catYarnBounce 1.5s ease-in-out infinite;
+}
+.tuanzi-actor.uses-sheet.pose-tea .tuanzi-anim-wrap {
+  animation: catBreathe 3.8s ease-in-out infinite;
+}
+.tuanzi-actor.uses-sheet.wand-controlled .tuanzi-anim-wrap {
+  animation: none !important;
+  transition: transform 0.08s ease-out;
+}
+@keyframes catDiaryBob {
+  0%, 100% { transform: scale(1, 1) translateY(0); }
+  50% { transform: scale(1.015, 0.988) translateY(1px); }
+}
+@keyframes catYarnBounce {
+  0%, 100% { transform: translateY(0) scale(1, 1); }
+  45% { transform: translateY(-3px) scale(0.99, 1.015); }
+}
+
+/* ===== 手动左右拖曳逗猫棒互动舞台（不抢横滑镜头，60fps 随手指/鼠标轻甩！） ===== */
+#screen-nook.wand-mode-active .nook-hud-layer > *:not(#tuanzi-ribbon):not(#rug-whisper) {
+  opacity: 0.16;
+  pointer-events: none !important;
+  transition: opacity 0.22s ease;
+}
+.wand-arena {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: none;
+  pointer-events: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.wand-arena.active {
+  display: block;
+  pointer-events: auto;
+  cursor: none;
+}
+.wand-hud {
+  position: absolute;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 326px;
+  max-width: calc(100% - 24px);
+  padding: 8px 10px 8px 11px;
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgba(60, 35, 20, 0.84) 0%, rgba(42, 23, 13, 0.90) 100%);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(236, 198, 136, 0.54);
+  box-shadow: 0 10px 24px rgba(18, 8, 3, 0.38), inset 0 1px 0 rgba(255, 242, 212, 0.20);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: default;
+  pointer-events: auto;
+}
+.wand-hud .wh-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.wand-hud .wh-left img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  flex-shrink: 0;
+  filter: drop-shadow(0 2px 4px rgba(18, 8, 2, 0.45));
+}
+.wand-hud .wh-info {
+  flex: 1;
+  min-width: 0;
+}
+.wand-hud .wh-title {
+  display: block;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff4df;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wand-hud .wh-meter {
+  margin-top: 5px;
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(255, 236, 202, 0.20);
+  overflow: hidden;
+}
+.wand-hud .wh-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #df9c46 0%, #ffe09a 100%);
+  box-shadow: 0 0 8px rgba(255, 212, 120, 0.55);
+  transition: width 0.14s ease-out;
+}
+.wand-hud .wh-exit {
+  flex-shrink: 0;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #d87447 0%, #b34d2e 100%);
+  border: 1px solid rgba(255, 228, 174, 0.75);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 800;
+  color: #fff9ee;
+  cursor: pointer;
+}
+.wand-hud .wh-exit:active {
+  transform: scale(0.95);
+}
+.wand-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 122px;
+  height: 122px;
+  pointer-events: none;
+  transform-origin: 24% 78%;
+  will-change: transform;
+  filter: drop-shadow(0 8px 14px rgba(32, 16, 6, 0.36));
+}
+.wand-cursor img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
 }
 
 /* Outdoor sunset veranda alignment for all interactive & idle poses */
