@@ -362,6 +362,7 @@ function emptyTablePoint(board,id){
 
 test('tapping or dragging inside the tray never pierces through to pieces underneath — even with grip finger, stale pointer, locked view, or active gesture',async()=>{
  const {board,events,state}=await boardFixture();
+ board.trayHidesLoose=false;
  board.viewLocked=true;
  const c0=cell(board,0,2),c1=cell(board,1,3);
  const under=[...state.groups].reverse().find(g=>!g.locked&&g.id!==c0.group.id&&g.id!==c1.group.id);
@@ -431,7 +432,7 @@ test('tapping or dragging inside the tray never pierces through to pieces undern
 test('locked view groupNear never reaches underneath an open tray, and compact bottom-edge tray taps stay inside the tray',async()=>{
  const p=platform(),state=createFittedPuzzle('test',8,6,123),board=new PuzzleBoard(p,state,()=>{}),events=[];
  board.setRect({x:0,y:77,w:1024,h:691});await board.setImage('test.png');board.networkReady=true;
- board.trayBottomInset=6;board.viewLocked=true;
+ board.trayBottomInset=6;board.trayHidesLoose=false;board.viewLocked=true;
  board.network={canAcquire:()=>true,acquire:async id=>(events.push(['claim',id]),true),move(){},drop:async(id)=>events.push(['drop',id]),release(){}};
  board.trayOpen=true;board.draw(p.ctx);
  const v=board.trayLayout();assert.equal(v.compact,true,'tablet landscape uses compact 2-row tray');

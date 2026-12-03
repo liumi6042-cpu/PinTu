@@ -15,6 +15,7 @@ export class PuzzleTable {
   board:ReturnType<typeof boardFor>;
   image:HTMLImageElement; picture:HTMLCanvasElement; pieces; paths:Path2D[]; camera={x:0,y:0,z:1}; width=0; height=0;
   edges=false; paused=false; selected:number|null=null;
+  private trayOpen=false; private focusedPiece:number|null=null;
   private feedback:ConnectionGlowRenderer|null=null;private snapAudio=new SnapSound();private mobileFeedback=false;
   private hintIds:number[]=[]; private hintUntil=0; private underlayUntil=0;
   private underlayTimer:ReturnType<typeof setTimeout>|null=null;
@@ -57,9 +58,15 @@ export class PuzzleTable {
   private resizeCanvas(){const r=this.canvas.getBoundingClientRect(),oldW=this.width,oldH=this.height;this.canvasRect={left:r.left,top:r.top};this.width=r.width;this.height=r.height;const dpr=Math.min(devicePixelRatio||1,2);this.canvas.width=Math.round(r.width*dpr);this.canvas.height=Math.round(r.height*dpr);this.finishGesture();if(!oldW)this.fit();else{this.camera.x+=(this.width-oldW)/2;this.camera.y+=(this.height-oldH)/2;}this.draw();}
   private point(e:{clientX:number;clientY:number}){return {x:e.clientX-this.canvasRect.left,y:e.clientY-this.canvasRect.top};}
   private world(p:{x:number;y:number}){return {x:(p.x-this.camera.x)/this.camera.z,y:(p.y-this.camera.y)/this.camera.z};}
+  private groupVisible(g:Group){
+    if(this.trayOpen&&!g.locked){
+      if(this.drag?.id!==g.id&&!this.remoteOwners[g.id]&&!(this.focusedPiece!==null&&g.pieces.includes(this.focusedPiece))&&!g.pieces.some(id=>this.hintNumber(id)))return false;
+    }
+    return visibleGroup(g,this.pieces,this.edges)||g.pieces.some(id=>this.hintNumber(id));
+  }
   private groupAt(x:number,y:number):Group|undefined {
     const w=this.board.width/this.state.cols,h=this.board.height/this.state.rows;
-    for(let i=this.state.groups.length-1;i>=0;i--){const g=this.state.groups[i];if(g.locked||(!visibleGroup(g,this.pieces,this.edges)&&!g.pieces.some(id=>this.hintNumber(id))))continue;
+    for(let i=this.state.groups.length-1;i>=0;i--){const g=this.state.groups[i];if(g.locked||!this.groupVisible(g))continue;
       for(const id of g.pieces){const p=this.pieces[id],lx=x-this.board.x-p.col*w-g.dx,ly=y-this.board.y-p.row*h-g.dy,pad=Math.min(w,h)*.24;
         if(lx>=-pad&&lx<=w+pad&&ly>=-pad&&ly<=h+pad){
           // Pattern cursors use a centered hotspot, unlike the native arrow tip.
@@ -100,9 +107,10 @@ export class PuzzleTable {
   private cancel=(e:PointerEvent)=>{this.pointers.delete(e.pointerId);this.release();this.pinch=null;};
   private release(){
     this.claimSerial++;
-    if(this.drag&&this.network){const id=this.drag.id;this.keepOnTable(id);const group=this.state.groups.find(g=>g.id===id);this.drag=null;if(group)void this.network.drop(id,group.dx,group.dy);}
-    if(this.drag){this.keepOnTable(this.drag.id);const before=this.state.groups.map(g=>({...g,pieces:[...g.pieces]})),result=dropGroup(this.state,this.drag.id,snapTolerance(this.state));
-      if(result.snapped){this.feedback?.show(this.mobileFeedback?newMobileConnections(before,this.state,new Set([this.drag.id])):newConnections(before,this.state));this.playConnectionSound();this.notice(placedCount(this.state)===this.pieces.length?'每一片，都找到了自己的位置。':result.placed?`拼对了！已归位 ${placedCount(this.state)} / ${this.pieces.length} 片`:'拼块连在一起了，可以整组拖动');}
+    if(this.drag&&this.network){const id=this.drag.id;this.keepOnTable(id);const group=this.state.groups.find(g=>g.id===id);if(group&&this.focusedPiece!==null&&group.pieces.includes(this.focusedPiece))this.focusedPiece=null;this.drag=null;if(group)void this.network.drop(id,group.dx,group.dy);}
+    if(this.drag){const id=this.drag.id;this.keepOnTable(id);const before=this.state.groups.map(g=>({...g,pieces:[...g.pieces]})),result=dropGroup(this.state,id,snapTolerance(this.state));
+      const dropped=this.state.groups.find(g=>g.pieces.includes(this.focusedPiece??-1));if(this.focusedPiece!==null&&(!dropped||dropped.id===id||dropped.locked))this.focusedPiece=null;
+      if(result.snapped){this.feedback?.show(this.mobileFeedback?newMobileConnections(before,this.state,new Set([id])):newConnections(before,this.state));this.playConnectionSound();this.notice(placedCount(this.state)===this.pieces.length?'每一片，都找到了自己的位置。':result.placed?`拼对了！已归位 ${placedCount(this.state)} / ${this.pieces.length} 片`:'拼块连在一起了，可以整组拖动');}
       this.drag=null;this.update();}
     this.pan=null;this.finishGesture();this.canvas.style.cursor='grab';this.draw();
   }
@@ -169,9 +177,10 @@ export class PuzzleTable {
     if(!group||!piece)return false;
     const w=this.board.width/this.state.cols,h=this.board.height/this.state.rows,z=this.clamp(Math.max(this.camera.z,54/Math.min(w,h)));
     const x=this.board.x+(piece.col+.5)*w+group.dx,y=this.board.y+(piece.row+.5)*h+group.dy;
-    this.selected=group.id;this.camera={x:this.width/2-x*z,y:Math.max(48,this.height-bottomInset)/2-y*z,z};
+    this.focusedPiece=pieceId;this.selected=group.id;this.camera={x:this.width/2-x*z,y:Math.max(48,this.height-bottomInset)/2-y*z,z};
     this.draw();this.update();return true;
   }
+  setTrayOpen(v:boolean){if(this.trayOpen===v)return;this.trayOpen=v;if(!v)this.focusedPiece=null;this.draw();}
   setEdges(v:boolean){this.release();this.edges=v;this.draw();}
   setPaused(v:boolean){this.release();this.paused=v;}
   shuffle(){if(this.network){this.notice('多人模式保留大家正在整理的桌面，请直接拖动散片');return;}this.release();const n=shuffleLoose(this.state);this.fit();this.draw();this.update();this.notice(n?`已整理 ${n} 块散片，组合保持完整`:'没有需要整理的散片');}
@@ -305,7 +314,7 @@ export class PuzzleTable {
     c.restore();
   }
   private renderGroup(c:CanvasRenderingContext2D,g:Group,view?:RenderView){
-    if(!visibleGroup(g,this.pieces,this.edges)&&!g.pieces.some(id=>this.hintNumber(id)))return;
+    if(!this.groupVisible(g))return;
     const {x,y,z}=view?.camera??this.camera,width=view?.width??this.width,height=view?.height??this.height,dpr=view?.dpr??Math.min(devicePixelRatio||1,2),w=this.board.width/this.state.cols,h=this.board.height/this.state.rows;
     const mobilePaper=this.mobileFeedback&&!!this.sprites,pad=Math.max(Math.min(w,h)*.26+10/z,mobilePaper?this.sprites!.padding:0);
     // During gestures, reuse pre-clipped pieces even at high zoom. Re-clipping
