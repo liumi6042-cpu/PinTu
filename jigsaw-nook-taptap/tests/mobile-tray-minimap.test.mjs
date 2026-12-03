@@ -40,9 +40,9 @@ for(const layout of ['portrait','landscape'])test(`${layout}: the corner map sta
 });
 
 test('the map keeps its place through a tray drag-out, a map tap pans the view above the tray, and a tray tap rings the piece on the map',async()=>{
- const {board,events}=await setup('landscape'),map={...board.minimapFrame},{point}=cell(board,0);
+ const {board,events}=await setup('landscape'),map={...board.minimapFrame},full={...board.trayLayout().r},{point}=cell(board,0);
  board.input({type:'down',points:[point],changed:[point]});const lifted={...point,y:point.y-DRAG_SLOP-30};board.input({type:'move',points:[lifted],changed:[lifted]});board.draw(board.platform.ctx??undefined);
- assert.equal(board.trayLayout().r.h,TRAY_STRIP_PX);assert.deepEqual(board.minimapFrame,map,'the map does not jump while the tray is a strip');
+ assert.ok(board.trayDrag,'drag-out active');assert.deepEqual(board.trayLayout().r,full,'return zone keeps full tray size');assert.deepEqual(board.minimapFrame,map,'the map does not jump during drag-out');
  board.input({type:'up',points:[],changed:[lifted]});await Promise.resolve();assert.ok(events.some(([kind])=>kind==='drop'));
  board.draw(board.platform.ctx??undefined);const camera={...board.camera},m=board.minimapFrame,spot={id:3,x:m.x+m.w*.8,y:m.y+m.h*.8};
  assert.equal(board.input({type:'down',points:[spot],changed:[spot]}),true);board.input({type:'up',points:[],changed:[spot]});
@@ -79,9 +79,9 @@ test('a 500-piece room pages through the tray with the arrows in both layouts an
   const next={id:4,x:v.r.x+v.next.x+v.next.w/2,y:v.r.y+v.next.y+v.next.h/2},prev={id:5,x:v.r.x+v.prev.x+v.prev.w/2,y:v.r.y+v.prev.y+v.prev.h/2};
   tap(board,next);tap(board,next);assert.equal(board.trayPage,2);tap(board,prev);assert.equal(board.trayPage,1);
   const {group,point}=cell(board,4);board.input({type:'down',points:[point],changed:[point]});const out={...point,y:point.y-60};board.input({type:'move',points:[out],changed:[out]});
-  assert.deepEqual(events[0],['claim',group.id]);assert.equal(board.trayLayout().r.h,TRAY_STRIP_PX);
+  assert.deepEqual(events[0],['claim',group.id]);assert.ok(board.trayDrag);assert.deepEqual(board.trayLayout().r,v.r,'return zone keeps full tray size');
   board.input({type:'up',points:[],changed:[out]});await Promise.resolve();
-  assert.equal(board.trayPage,1,'same page after the drop');assert.equal(board.trayLayout().r.h,v.r.h);
+  assert.equal(board.trayPage,1,'same page after the drop');assert.deepEqual(board.trayLayout().r,v.r);
   board.destroy();
  }
 });
