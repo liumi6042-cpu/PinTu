@@ -49,9 +49,9 @@ for(const [w,h]of [[844,390],[915,412]])for(const toolsOpen of [false,true])test
  assert.ok(Math.abs(f.lock.y-(f.toggle.y+f.toggle.h+8))<.01&&Math.abs(f.lock.x+f.lock.w/2-(f.toggle.x+f.toggle.w/2))<.01,'锁定 sits under the tool toggle');
  assert.ok(f.chat&&f.chat.y+f.chat.h<=f.tray.y,'the chat bubble sits above the open tray');
  clear(f,'tray open');
- // Drag-out: the tray is a strip on the same bottom edge.
- const v=board.trayLayout(),cell={id:1,x:f.tray.x+8+v.cellW/2,y:f.tray.y+v.top+v.cellH/2};board.input({type:'down',points:[cell],changed:[cell]});const out={...cell,y:cell.y-60};board.input({type:'move',points:[out],changed:[out]});
- f=frame();assert.equal(f.tray.h,28);assert.ok(Math.abs(f.tray.y+f.tray.h-(area.y+area.h-TRAY_LANDSCAPE_BOTTOM))<.01);clear(f,'drag-out strip');
+ // Drag-out: the return zone keeps the full tray size on the same bottom edge.
+ const openTray={...f.tray},v=board.trayLayout(),cell={id:1,x:f.tray.x+8+v.cellW/2,y:f.tray.y+v.top+v.cellH/2};board.input({type:'down',points:[cell],changed:[cell]});const out={...cell,y:cell.y-60};board.input({type:'move',points:[out],changed:[out]});
+ f=frame();assert.ok(board.trayDrag,'drag-out active');assert.deepEqual(f.tray,openTray,'return zone keeps full tray size');clear(f,'drag-out return zone');
  board.input({type:'up',points:[],changed:[out]});
  board.trayOpen=false;f=frame();clear(f,'tray closed');
  board.destroy();
@@ -100,11 +100,11 @@ for(const [w,h]of [[1024,768],[1180,820],[900,600],[800,500]])test(`tablet lands
  if(open.thumb){assert.equal(overlap(open.thumb,open.tools),false,'原图 thumbnail clear of ⊞');assert.equal(overlap(open.thumb,open.lock),false,'原图 thumbnail clear of 锁定');}
  assert.equal(overlap(open.header,open.tools),false,'⊞ clear of top header');
 
- // 2. Drag-out strip: keeps bottom edge, gift stays covered, and 锁定 / ⊞ stay put without jumping.
+ // 2. Drag-out return zone: keeps full tray size on the bottom edge, gift stays covered, and 锁定 / ⊞ stay put without jumping.
  const cell={id:1,x:open.tray.x+8+v.cellW/2,y:open.tray.y+v.top+v.cellH/2};board.input({type:'down',points:[cell],changed:[cell]});const out={...cell,y:cell.y-60};board.input({type:'move',points:[out],changed:[out]});
  const during=render();
- assert.equal(during.tray.h,28);
- assert.ok(Math.abs(during.tray.y+during.tray.h-(h-TRAY_LANDSCAPE_BOTTOM))<.01,'strip keeps the bottom edge');
+ assert.ok(board.trayDrag,'drag-out active');
+ assert.deepEqual(during.tray,open.tray,'return zone keeps full tray size on the bottom edge');
  assert.equal(during.gift,null,'gift stays covered during drag-out');
  assert.deepEqual(during.lock,open.lock,'锁定 stays put during drag-out');
  assert.deepEqual(during.tools,open.tools,'⊞ stays put during drag-out');
