@@ -35,6 +35,7 @@ export const TEST_GROUPS = {
     {file: 'tests/mobile-tray-lock.test.mjs', ts: true},
     {file: 'tests/mobile-tray-landscape-bottom.test.mjs', ts: true},
     {file: 'tests/mobile-tray-500-size.test.mjs', ts: true},
+    {file: 'tests/mobile-tray-render-perf.test.mjs', ts: true},
     {file: 'tests/mobile-room-minimap.test.mjs', ts: true},
     {file: 'tests/team-merge.test.mjs', ts: true},
     {file: 'tests/mobile-solo-local.test.mjs', ts: true},
