@@ -570,6 +570,117 @@ test('open tray auto-hides unplaced loose table pieces while keeping placed piec
  board.destroy();
 });
 
+test('pulled-out pieces stay visible on the board after release and only vanish back into the tray when dragged into the fixed return zone',async()=>{
+ for(const mode of ['dock','float']){
+  const p=makePlatform({w:844,h:390}),state=createFittedPuzzle('t',4,3,123);
+  state.groups[0].locked=true;
+  const board=new PuzzleBoard(p,state,()=>{});
+  board.setRect({x:0,y:0,w:844,h:390});
+  board.previewTopInset=58;
+  board.trayLandscapeMode=mode;
+  await board.setImage('t.png');
+  board.fit();
+  board.networkReady=true;
+  const events=[];
+  board.network={canAcquire:()=>true,acquire:async id=>(events.push(['claim',id]),true),move(){},drop:async(id,dx,dy)=>events.push(['drop',id,dx,dy]),release:id=>events.push(['release',id])};
+
+  const tableAtlasDraws=()=>p.commands.filter(c=>c[0]==='drawImage'&&c[3]===board.atlas).length;
+  const texts=()=>p.commands.filter(c=>c[0]==='fillText').map(c=>c[3]);
+  const screenOf=group=>{
+   const id=group.pieces[0],piece=board.pieces[id],pw=board.board.width/state.cols,ph=board.board.height/state.rows;
+   return board.worldToScreen({x:board.board.x+(piece.col+.5)*pw+group.dx,y:board.board.y+(piece.row+.5)*ph+group.dy});
+  };
+  const pt=(x,y,id=1)=>({id,x,y});
+
+  board.trayOpen=true;
+  p.commands.length=0;board.draw(p.ctx);
+  assert.equal(tableAtlasDraws(),0,mode+': opening tray hides all loose pieces initially');
+
+  // 1. Pull piece A out of the tray and release on the table (outside the return zone).
+  let v=board.trayLayout();
+  const groupA=v.groups[0],startA=pt(v.r.x+8+v.cellW*0.5,v.r.y+v.top+v.cellH*0.5);
+  const dropSpotA=pt(260,150);
+  board.input({type:'down',points:[startA],changed:[startA]});
+  board.input({type:'move',points:[dropSpotA],changed:[dropSpotA]});
+  board.input({type:'up',points:[],changed:[dropSpotA]});
+  await new Promise(r=>setTimeout(r,10));
+
+  p.commands.length=0;board.draw(p.ctx);
+  assert.equal(tableAtlasDraws(),1,mode+': piece A stays visible on the table after releasing outside the return zone');
+  assert.equal(board.groupAt(screenOf(groupA))?.id,groupA.id,mode+': piece A remains grabbable on the table');
+  assert.equal(board.trayLayout().groups.some(g=>g.id===groupA.id),false,mode+': piece A leaves the tray grid while on the table');
+
+  // 2. Pull a second piece B out onto the table: BOTH stay visible on the table.
+  v=board.trayLayout();
+  const groupB=v.groups[0],startB=pt(v.r.x+8+v.cellW*0.5,v.r.y+v.top+v.cellH*0.5);
+  const dropSpotB=pt(380,150);
+  board.input({type:'down',points:[startB],changed:[startB]});
+  board.input({type:'move',points:[dropSpotB],changed:[dropSpotB]});
+  board.input({type:'up',points:[],changed:[dropSpotB]});
+  await new Promise(r=>setTimeout(r,10));
+
+  p.commands.length=0;board.draw(p.ctx);
+  assert.equal(tableAtlasDraws(),2,mode+': both pulled pieces stay visible on the table');
+
+  // 3. Pick piece A up directly from the table and move it elsewhere on the table: tray displays return box, releasing outside keeps it on the table.
+  const pickA=screenOf(groupA),nudgeA=pt(200,140);
+  board.input({type:'down',points:[pt(pickA.x,pickA.y)],changed:[pt(pickA.x,pickA.y)]});
+  board.input({type:'move',points:[nudgeA],changed:[nudgeA]});
+  p.commands.length=0;board.draw(p.ctx);
+  assert.ok(texts().includes('↓ 拖回此处 · 放回托盘'),mode+': dragging a tabletop piece shows the return drop zone');
+  board.input({type:'up',points:[],changed:[nudgeA]});
+  await new Promise(r=>setTimeout(r,10));
+  p.commands.length=0;board.draw(p.ctx);
+  assert.equal(tableAtlasDraws(),2,mode+': moving piece A on the table and releasing outside still keeps it visible');
+
+  // 4. Pick piece A up from the table, drag it INTO the fixed return zone, and release: NOW it vanishes from the table and returns to the tray!
+  const pickA2=screenOf(groupA),trayRect=board.trayLayout().r,returnSpot=pt(trayRect.x+trayRect.w/2,trayRect.y+trayRect.h/2);
+  board.input({type:'down',points:[pt(pickA2.x,pickA2.y)],changed:[pt(pickA2.x,pickA2.y)]});
+  board.input({type:'move',points:[returnSpot],changed:[returnSpot]});
+  p.commands.length=0;board.draw(p.ctx);
+  assert.ok(texts().includes('↓ 松手放回托盘'),mode+': return box highlights when tabletop piece is dragged inside');
+  board.input({type:'up',points:[],changed:[returnSpot]});
+  await new Promise(r=>setTimeout(r,10));
+
+  p.commands.length=0;board.draw(p.ctx);
+  assert.equal(tableAtlasDraws(),1,mode+': releasing inside the fixed return box hides piece A from the table while piece B stays');
+  assert.equal(board.groupAt(screenOf(groupA)),null,mode+': stowed piece A is no longer hittable on the table');
+  assert.equal(board.trayLayout().groups.some(g=>g.id===groupA.id),true,mode+': stowed piece A reappears in the tray');
+  assert.equal(board.groupAt(screenOf(groupB))?.id,groupB.id,mode+': piece B still stays interactive on the table');
+
+  // 5. Merging piece B with another pulled piece C keeps the merged group on the table until dragged into the return zone.
+  const groupC=board.trayLayout().groups.find(g=>g.id!==groupA.id&&g.id!==groupB.id);
+  assert.ok(groupC);
+  const idxC=board.trayLayout().groups.indexOf(groupC),vC=board.trayLayout();
+  const startC=pt(vC.r.x+(vC.floating?7:8)+(idxC%vC.columns+0.5)*vC.cellW,vC.r.y+vC.top+(Math.floor(idxC/vC.columns)+0.5)*vC.cellH);
+  board.input({type:'down',points:[startC],changed:[startC]});
+  board.input({type:'move',points:[pt(320,145)],changed:[pt(320,145)]});
+  board.input({type:'up',points:[],changed:[pt(320,145)]});
+  await new Promise(r=>setTimeout(r,10));
+  const mergedState=structuredClone(board.state);
+  const mTarget=mergedState.groups.find(g=>g.id===groupB.id);
+  const mOther=mergedState.groups.find(g=>g.id===groupC.id);
+  mTarget.pieces.push(...mOther.pieces);
+  mergedState.groups=mergedState.groups.filter(g=>g.id!==groupC.id);
+  board.syncRemote(mergedState,{},new Set(),false);
+  p.commands.length=0;board.draw(p.ctx);
+  assert.equal(tableAtlasDraws(),2,mode+': merged 2-piece group stays visible on the table');
+  assert.equal(board.trayLayout().groups.some(g=>g.id===groupB.id),false,mode+': merged tabletop group is not duplicated in tray');
+
+  // Dragging the merged group into the fixed return box stows both pieces back into the tray.
+  const mergedGroup=board.state.groups.find(g=>g.id===groupB.id);
+  const pickMerged=screenOf(mergedGroup),retBox=board.trayLayout().r,retPt=pt(retBox.x+retBox.w/2,retBox.y+retBox.h/2);
+  board.input({type:'down',points:[pt(pickMerged.x,pickMerged.y)],changed:[pt(pickMerged.x,pickMerged.y)]});
+  board.input({type:'move',points:[retPt],changed:[retPt]});
+  board.input({type:'up',points:[],changed:[retPt]});
+  await new Promise(r=>setTimeout(r,10));
+  p.commands.length=0;board.draw(p.ctx);
+  assert.equal(tableAtlasDraws(),0,mode+': merged group disappears from table only after dragging into return zone');
+  assert.equal(board.trayLayout().groups.some(g=>g.id===groupB.id),true,mode+': merged group reappears in tray');
+  board.destroy();
+ }
+});
+
 test('GameApp persists trayLandscapeMode and trayFloatSize across rooms and shows mode toast',async()=>{
  const storage=new Map([['jigsaw:room-guide:v1','done']]);
  const p=makePlatform({w:844,h:390});

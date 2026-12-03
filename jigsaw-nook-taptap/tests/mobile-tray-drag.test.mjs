@@ -109,14 +109,14 @@ test('letting go anywhere in the full-size return zone (upper edge or swiped bel
   const first=pullOut(board,0),above={...first.lifted,y:rect.y+120};
   move(board,[above]);
   p.commands.length=0;board.draw(p.ctx);
-  assert.ok(p.commands.some(([name,text])=>name==='fillText'&&text==='↓ 拖回此处 · 回到原位'),'shows calm return prompt while dragging above the zone');
+  assert.ok(p.commands.some(([name,text])=>name==='fillText'&&text==='↓ 拖回此处 · 放回托盘'),'shows calm return prompt while dragging above the zone');
   const topEdge={...first.lifted,x:full.x+full.w/2,y:full.y+10};
   assert.ok(topEdge.y<full.y+full.h-TRAY_STRIP_PX-20,'release spot is high inside the full tray zone, far above the old strip');
   move(board,[topEdge]);
   p.commands.length=0;board.draw(p.ctx);
-  assert.ok(p.commands.some(([name,text])=>name==='fillText'&&text==='↓ 松手回到原位'),'highlights return zone immediately when finger enters its top edge');
+  assert.ok(p.commands.some(([name,text])=>name==='fillText'&&text==='↓ 松手放回托盘'),'highlights return zone immediately when finger enters its top edge');
   // Verify the dragged piece is drawn AFTER the return zone text so it stays vivid on top.
-  const returnTextIdx=p.commands.findIndex(([name,text])=>name==='fillText'&&text==='↓ 松手回到原位');
+  const returnTextIdx=p.commands.findIndex(([name,text])=>name==='fillText'&&text==='↓ 松手放回托盘');
   const pieceDrawAfter=p.commands.slice(returnTextIdx+1).some(([name])=>name==='drawImage');
   assert.equal(pieceDrawAfter,true,'dragged piece renders on top of the translucent return zone');
   up(board,[],[topEdge]);await turn();

@@ -15,7 +15,7 @@ export class PuzzleTable {
   board:ReturnType<typeof boardFor>;
   image:HTMLImageElement; picture:HTMLCanvasElement; pieces; paths:Path2D[]; camera={x:0,y:0,z:1}; width=0; height=0;
   edges=false; paused=false; selected:number|null=null;
-  private trayOpen=false; private focusedPiece:number|null=null;
+  private trayOpen=false; private focusedPiece:number|null=null; private trayPulled=new Set<number>();
   private feedback:ConnectionGlowRenderer|null=null;private snapAudio=new SnapSound();private mobileFeedback=false;
   private hintIds:number[]=[]; private hintUntil=0; private underlayUntil=0;
   private underlayTimer:ReturnType<typeof setTimeout>|null=null;
@@ -60,7 +60,7 @@ export class PuzzleTable {
   private world(p:{x:number;y:number}){return {x:(p.x-this.camera.x)/this.camera.z,y:(p.y-this.camera.y)/this.camera.z};}
   private groupVisible(g:Group){
     if(this.trayOpen&&!g.locked){
-      if(this.drag?.id!==g.id&&!this.remoteOwners[g.id]&&!(this.focusedPiece!==null&&g.pieces.includes(this.focusedPiece))&&!g.pieces.some(id=>this.hintNumber(id)))return false;
+      if(this.drag?.id!==g.id&&!this.remoteOwners[g.id]&&!(this.trayPulled.size&&g.pieces.some(id=>this.trayPulled.has(id)))&&!(this.focusedPiece!==null&&g.pieces.includes(this.focusedPiece))&&!g.pieces.some(id=>this.hintNumber(id)))return false;
     }
     return visibleGroup(g,this.pieces,this.edges)||g.pieces.some(id=>this.hintNumber(id));
   }
@@ -107,9 +107,10 @@ export class PuzzleTable {
   private cancel=(e:PointerEvent)=>{this.pointers.delete(e.pointerId);this.release();this.pinch=null;};
   private release(){
     this.claimSerial++;
-    if(this.drag&&this.network){const id=this.drag.id;this.keepOnTable(id);const group=this.state.groups.find(g=>g.id===id);if(group&&this.focusedPiece!==null&&group.pieces.includes(this.focusedPiece))this.focusedPiece=null;this.drag=null;if(group)void this.network.drop(id,group.dx,group.dy);}
+    if(this.drag&&this.network){const id=this.drag.id;this.keepOnTable(id);const group=this.state.groups.find(g=>g.id===id);if(group&&this.trayOpen&&!group.locked)for(const pid of group.pieces)this.trayPulled.add(pid);if(group&&this.focusedPiece!==null&&group.pieces.includes(this.focusedPiece))this.focusedPiece=null;this.drag=null;if(group)void this.network.drop(id,group.dx,group.dy);}
     if(this.drag){const id=this.drag.id;this.keepOnTable(id);const before=this.state.groups.map(g=>({...g,pieces:[...g.pieces]})),result=dropGroup(this.state,id,snapTolerance(this.state));
       const dropped=this.state.groups.find(g=>g.pieces.includes(this.focusedPiece??-1));if(this.focusedPiece!==null&&(!dropped||dropped.id===id||dropped.locked))this.focusedPiece=null;
+      const moved=this.state.groups.find(g=>g.id===id||g.pieces.includes(id));if(this.trayOpen&&moved&&!moved.locked)for(const pid of moved.pieces)this.trayPulled.add(pid);
       if(result.snapped){this.feedback?.show(this.mobileFeedback?newMobileConnections(before,this.state,new Set([id])):newConnections(before,this.state));this.playConnectionSound();this.notice(placedCount(this.state)===this.pieces.length?'每一片，都找到了自己的位置。':result.placed?`拼对了！已归位 ${placedCount(this.state)} / ${this.pieces.length} 片`:'拼块连在一起了，可以整组拖动');}
       this.drag=null;this.update();}
     this.pan=null;this.finishGesture();this.canvas.style.cursor='grab';this.draw();
@@ -180,7 +181,7 @@ export class PuzzleTable {
     this.focusedPiece=pieceId;this.selected=group.id;this.camera={x:this.width/2-x*z,y:Math.max(48,this.height-bottomInset)/2-y*z,z};
     this.draw();this.update();return true;
   }
-  setTrayOpen(v:boolean){if(this.trayOpen===v)return;this.trayOpen=v;if(!v)this.focusedPiece=null;this.draw();}
+  setTrayOpen(v:boolean){if(this.trayOpen===v)return;this.trayOpen=v;this.trayPulled.clear();if(!v)this.focusedPiece=null;this.draw();}
   setEdges(v:boolean){this.release();this.edges=v;this.draw();}
   setPaused(v:boolean){this.release();this.paused=v;}
   shuffle(){if(this.network){this.notice('多人模式保留大家正在整理的桌面，请直接拖动散片');return;}this.release();const n=shuffleLoose(this.state);this.fit();this.draw();this.update();this.notice(n?`已整理 ${n} 块散片，组合保持完整`:'没有需要整理的散片');}
@@ -200,6 +201,7 @@ export class PuzzleTable {
     if(this.state.groups.some((g,i)=>g.id!==order[i]))changed=true;
     if(JSON.stringify(this.remoteOwners)!==JSON.stringify(owners))changed=true;
     this.state.elapsed=next.elapsed;this.remoteOwners=owners;const after=placedCount(this.state);
+    if(this.trayPulled.size)for(const g of this.state.groups)if(g.locked)for(const pid of g.pieces)this.trayPulled.delete(pid);
     if(elapsedChanged||before!==after)this.update();
     if(after>before)this.notice(`一起拼对了！已归位 ${after} / ${this.pieces.length} 片`);
     if(showFeedback){if(this.mobileFeedback)this.feedback?.show(newMobileConnections(beforeGroups,this.state,protectIds));else if(beforeGroups.length>this.state.groups.length)this.feedback?.show(newConnections(beforeGroups,this.state));}

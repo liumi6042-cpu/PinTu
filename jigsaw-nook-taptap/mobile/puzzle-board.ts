@@ -216,10 +216,12 @@ export class PuzzleBoard implements RoomTable {
  private owners:Record<string,Owner>={};private pointers=new Map<number,Point>();
  private cursors=new Map<string,{value:SharedCursor;x:number;y:number}>();private remoteOffsets=new Map<number,{x:number;y:number}>();private ownPoint:CursorPoint|null=null;private frameAt:number|null=null;
  private tray=false;private focusedPiece:number|null=null;
+ /** Piece IDs pulled out onto the table while trayHidesLoose is active; they stay on the table until placed or dragged back into the tray return zone. */
+ private trayPulled=new Set<number>();private trayPulledVersion=0;
  /** The tray lists groups in a shuffled order that is fixed per room (players placed them one by one in solved order).
   * A group's place comes from its smallest piece, so a merge only moves the merged group. trayKey is the room id. */
  trayKey='';
- private trayOrder:{groups:Group[];length:number;edges:boolean;key:string;list:Group[];rank:Map<Group,number>}|null=null;
+ private trayOrder:{groups:Group[];length:number;edges:boolean;key:string;pulled:number;hides:boolean;list:Group[];rank:Map<Group,number>}|null=null;
  /** The group the current tray page starts with (rank, smallest piece); placing groups before it keeps the page in place. */
  private trayAnchor:{rank:number;min:number}|null=null;
  private trayTiles=new Map<string,HTMLCanvasElement>();
@@ -308,7 +310,7 @@ export class PuzzleBoard implements RoomTable {
  setTheme(theme:ThemeId){if(this.currentTheme===theme)return;this.currentTheme=theme;this.releasePaperSurface();this.changed();}
  get edgeOnly(){return this.edges;}set edgeOnly(value:boolean){this.cancelInput(true);this.edges=value;this.changed();}
  get trayOpen(){return this.tray;}
- set trayOpen(value:boolean){if(this.tray===value)return;this.cancelInput(true);this.tray=value;if(!value)this.focusedPiece=null;this.releaseSurfaceBuffer();this.minimapCache=null;this.changed();}
+ set trayOpen(value:boolean){if(this.tray===value)return;this.cancelInput(true);this.tray=value;if(!value)this.focusedPiece=null;if(this.trayPulled.size){this.trayPulled.clear();this.trayPulledVersion++;}this.releaseSurfaceBuffer();this.minimapCache=null;this.changed();}
  get underlay(){return this.backing||this.underlayUntil>Date.now();}set underlay(value:boolean){this.backing=value;if(!value)this.underlayUntil=0;this.changed();}
  get showPreview(){return this.preview;}set showPreview(value:boolean){this.preview=value;if(!value)this.previewLarge=false;this.changed();}
  get previewZoomed(){return this.previewLarge;}
@@ -656,7 +658,7 @@ export class PuzzleBoard implements RoomTable {
   if(this.rotateInput(input))return true;
   if(input.type==='cancel'){const active=!!this.pointers.size;this.cancelInput(true);return active;}
   if(input.type==='down'){
-   const trayShield=this.tray&&!this.trayDrag?this.trayLayout().r:null;
+   const trayShield=this.tray&&!this.activeTrayReturn()?this.trayLayout().r:null;
    const now=Date.now(),added=input.changed.filter(p=>inside(p,this.rect)&&(!trayShield||!inside(p,trayShield))&&!this.pointers.has(p.id)&&!this.gripping.has(p.id));
    if(!added.length&&trayShield&&input.changed.some(p=>inside(p,trayShield)))return true;
    for(const p of added){this.pointers.set(p.id,p);this.touchStarts.set(p.id,{x:p.x,y:p.y,at:now,moved:false});}
@@ -703,14 +705,15 @@ export class PuzzleBoard implements RoomTable {
    if(!input.changed.some(p=>this.pointers.has(p.id))&&input.points.length>0)return true;
    let dropCursor:Point|null=null;
    if(this.drag&&input.changed.some(p=>p.id===this.drag!.pointer)){
-    const drag=this.drag,group=this.state.groups.find(g=>g.id===drag.id),tray=this.trayDrag,lift=input.changed.find(p=>p.id===drag.pointer)!;
+    const drag=this.drag,group=this.state.groups.find(g=>g.id===drag.id),ret=this.activeTrayReturn(),lift=input.changed.find(p=>p.id===drag.pointer)!;
     dropCursor=this.dragCursorPoint(lift);
-    // Let go inside (or swiped below) the full-size tray return zone: the group goes back to the spot it was pulled from, without drop assist.
-    const back=!!tray&&tray.id===drag.id&&this.inTrayReturnZone(lift);
+    // Let go inside (or swiped below for docked tray) the return zone: stow back into the tray without drop assist.
+    const back=!!ret&&ret.id===drag.id&&this.inTrayReturnZone(lift);
     if(!group||group.locked)this.endDrag();
     else{
      this.trayDrag=null;this.clearDrag();
-     if(back){dropCursor=lift;moveGroup(this.state,group.id,tray!.ox,tray!.oy);this.commitDrop(group,{serial:drag.serial,live:false,local:drag.local});}else this.commitDrop(group,drag);
+     if(back){this.stowToTray(group);dropCursor=lift;moveGroup(this.state,group.id,ret!.ox,ret!.oy);this.commitDrop(group,{serial:drag.serial,live:false,local:drag.local});}
+     else{if(drag.live)this.stageOnTable(group);this.commitDrop(group,drag);}
     }
     this.releaseDragSurface();
    }
@@ -803,7 +806,7 @@ export class PuzzleBoard implements RoomTable {
  /** Ends the held group. A moved group is dropped where it lies: when the WebView cancels the touch
   * instead of reporting the lift (or a modal, resize or pinch ends it), the piece must not stay drawn
   * on its spot while the room never hears of it. An unmoved group is only released. */
- private endDrag(){const drag=this.drag;if(!drag)return;this.clearDrag();this.trayDrag=null;++this.serial;this.mergeLog.release(drag.id,Date.now());const group=this.state.groups.find(g=>g.id===drag.id);if(drag.live&&group&&!group.locked&&!this.destroyed)this.commitDrop(group,drag);else if(!drag.local){this.network?.release(drag.id);this.queueStrandedCheck();}}
+ private endDrag(){const drag=this.drag;if(!drag)return;this.clearDrag();this.trayDrag=null;++this.serial;this.mergeLog.release(drag.id,Date.now());const group=this.state.groups.find(g=>g.id===drag.id);if(drag.live&&group&&!group.locked&&!this.destroyed){this.stageOnTable(group);this.commitDrop(group,drag);}else if(!drag.local){this.network?.release(drag.id);this.queueStrandedCheck();}}
  private commitDrop(group:Group,drag:{serial:number;live:boolean;local?:boolean}){
   if(drag.live&&this.focusedPiece!==null&&group.pieces.includes(this.focusedPiece))this.focusedPiece=null;
   // A tilted piece stays where it was put, on this device only.
@@ -893,10 +896,11 @@ export class PuzzleBoard implements RoomTable {
    this.state.elapsed=next.elapsed;this.owners=owners;this.remoteOffsets=nextRemote;
    if(keptChanged)this.saveWind();
    const focusCleared=this.pruneFocus();
+   const pulledCleared=this.pruneTrayPulled();
    this.pruneHints();
    this.mergeLog.syncRemote(owners,Date.now(),SELF_HOLDER);
    const ownersChanged=this.ownersDiffer(prevOwners,owners);
-   if(moved||ownersChanged||keptChanged||focusCleared||nextRemote.size>0||prevRemoteSize>0||this.flashes.length>0||this.teamBursts.length>0){this.changed();this.animateFeedback();}
+   if(moved||ownersChanged||keptChanged||focusCleared||pulledCleared||nextRemote.size>0||prevRemoteSize>0||this.flashes.length>0||this.teamBursts.length>0){this.changed();this.animateFeedback();}
    if(!this.strandedTimer){const reach=snapTolerance(this.state);if(this.state.groups.some(g=>!g.locked&&!owners[g.id]&&Math.hypot(g.dx,g.dy)<=reach))this.queueStrandedCheck();}
    return;
   }
@@ -920,6 +924,7 @@ export class PuzzleBoard implements RoomTable {
   this.remoteOffsets=nextRemote;
   this.syncVariant(before,showFeedback&&!this.feedbackHidden,keptChanged);
   this.pruneFocus(before);
+  this.pruneTrayPulled();
   this.pruneHints();
   if(this.drag&&!this.drag.local){const held=this.state.groups.find(g=>g.id===this.drag!.id);if(!held||held.locked)this.cancelNetworkDrag(this.drag.id);}
   if(showFeedback&&!this.feedbackHidden){
@@ -996,9 +1001,39 @@ export class PuzzleBoard implements RoomTable {
   return false;
  }
  private pruneHints(){if(this.hintIds.length)this.hintIds=this.hintUntil>Date.now()?selectHintPieceIds(this.state,this.hintIds,this.owners,{topUp:false}):[];}
+ private stageOnTable(group:Group){
+  if(!this.tray||!this.trayHidesLoose||group.locked)return;
+  let added=false;
+  for(const id of group.pieces)if(!this.trayPulled.has(id)){this.trayPulled.add(id);added=true;}
+  if(added){this.trayPulledVersion++;this.minimapCache=null;}
+ }
+ private stowToTray(group:Group){
+  let removed=false;
+  for(const id of group.pieces)if(this.trayPulled.delete(id))removed=true;
+  if(this.focusedPiece!==null&&group.pieces.includes(this.focusedPiece))this.focusedPiece=null;
+  if(this.selected===group.id)this.selected=null;
+  if(removed){this.trayPulledVersion++;this.minimapCache=null;}
+ }
+ private pruneTrayPulled(){
+  if(!this.trayPulled.size)return false;
+  let removed=false;
+  for(const group of this.state.groups)if(group.locked)for(const id of group.pieces)if(this.trayPulled.delete(id))removed=true;
+  if(removed){this.trayPulledVersion++;this.minimapCache=null;}
+  return removed;
+ }
+ private trayPulledKey(){return this.trayPulled.size?[...this.trayPulled].sort((a,b)=>a-b).join(','):'';}
+ private groupStagedOnTable(group:Group){return this.trayPulled.size>0&&group.pieces.some(id=>this.trayPulled.has(id));}
+ /** Active return-to-tray drop zone: true while pulling a piece out of the tray OR dragging a tabletop piece while the tray hides loose pieces. */
+ private activeTrayReturn():{id:number;pointer:number;ox:number;oy:number}|null{
+  if(!this.tray||!this.drag)return null;
+  if(this.trayDrag&&this.trayDrag.id===this.drag.id)return this.trayDrag;
+  if(this.trayHidesLoose&&this.drag.live)return {id:this.drag.id,pointer:this.drag.pointer,ox:this.drag.dx,oy:this.drag.dy};
+  return null;
+ }
  private looseHiddenInTray(group:Group,now=Date.now()){
   if(!this.tray||!this.trayHidesLoose||group.locked)return false;
   if(this.drag?.id===group.id||this.owners[group.id])return false;
+  if(this.groupStagedOnTable(group))return false;
   if(this.selected===group.id&&this.rotatable(group))return false;
   if(this.focusedPiece!==null&&group.pieces.includes(this.focusedPiece))return false;
   if(this.hintUntil>now&&group.pieces.some(id=>this.hintIds.includes(id)))return false;
@@ -1111,16 +1146,16 @@ export class PuzzleBoard implements RoomTable {
   const r=this.rect,topClear=Math.max(6,this.previewTopInset),minX=r.x+8,maxX=Math.max(minX,r.x+r.w-w-8),minY=r.y+topClear,maxY=Math.max(minY,r.y+r.h-h-TRAY_LANDSCAPE_BOTTOM);
   return{x:Math.max(minX,Math.min(maxX,x)),y:Math.max(minY,Math.min(maxY,y))};
  }
- /** Loose visible groups in this room's tray order. Cached until the room state or the edge filter changes. */
+ /** Loose visible groups in this room's tray order (excluding pieces currently staged on the table while trayHidesLoose is on). */
  private trayGroups(){
-  const key=this.trayKey||'seed:'+this.state.seed,order=this.trayOrder,all=this.state.groups;
-  if(order&&order.groups===all&&order.length===all.length&&order.edges===this.edges&&order.key===key&&order.list.every(g=>!g.locked))return order.list;
+  const key=this.trayKey||'seed:'+this.state.seed,order=this.trayOrder,all=this.state.groups,hides=this.trayHidesLoose;
+  if(order&&order.groups===all&&order.length===all.length&&order.edges===this.edges&&order.key===key&&order.pulled===this.trayPulledVersion&&order.hides===hides&&order.list.every(g=>!g.locked))return order.list;
   const rank=new Map<Group,number>(),list:Group[]=[];
-  for(const group of all){if(group.locked||!visibleGroup(group,this.pieces,this.edges))continue;let min=Infinity;for(const id of group.pieces)if(id<min)min=id;rank.set(group,min);list.push(group);}
+  for(const group of all){if(group.locked||!visibleGroup(group,this.pieces,this.edges)||(hides&&this.groupStagedOnTable(group)))continue;let min=Infinity;for(const id of group.pieces)if(id<min)min=id;rank.set(group,min);list.push(group);}
   const keys=new Map<Group,{rank:number;min:number}>();for(const [group,min]of rank)keys.set(group,{rank:trayHash(key+'|'+min),min});
   list.sort((a,b)=>{const x=keys.get(a)!,y=keys.get(b)!;return x.rank-y.rank||x.min-y.min;});
   for(const [group,k]of keys)rank.set(group,k.rank);
-  this.trayOrder={groups:all,length:all.length,edges:this.edges,key,list,rank};return list;
+  this.trayOrder={groups:all,length:all.length,edges:this.edges,key,pulled:this.trayPulledVersion,hides,list,rank};return list;
  }
  private trayKeyOf(group:Group){let min=Infinity;for(const id of group.pieces)if(id<min)min=id;return{rank:this.trayOrder?.rank.get(group)??trayHash((this.trayKey||'seed:'+this.state.seed)+'|'+min),min};}
  /** Index of the first group on the current page: the anchor group, or the one that now follows it. */
@@ -1435,7 +1470,7 @@ export class PuzzleBoard implements RoomTable {
     return true;
    }
   }
-  if(!this.tray||this.trayDrag||input.type!=='down')return false;
+  if(!this.tray||this.activeTrayReturn()||input.type!=='down')return false;
   const v=this.trayLayout();
   const reach=(pt:Point,b:Rect)=>v.reach>0&&inside(pt,{x:v.r.x+b.x,y:v.r.y+b.y-v.reach,w:b.w,h:b.h+v.reach});
   const hitTray=(pt:Point)=>inside(pt,v.r)||reach(pt,v.prev)||reach(pt,v.next)||reach(pt,v.hand)||(!!v.mode&&reach(pt,v.mode));
@@ -1490,7 +1525,7 @@ export class PuzzleBoard implements RoomTable {
   ctx.font=font;ctx.fillStyle=ink;ctx.fillText(label,rect.x+(rect.w-ctx.measureText(label).width)/2,rect.y+(rect.h-fontSize)/2-(fontSize>13?1:0));
  }
  private drawTray(ctx:CanvasRenderingContext2D){this.trayDraws++;const transform=typeof ctx.getTransform==='function'?ctx.getTransform():null,density=Math.max(1,Math.min(4,transform?Math.abs(transform.a):1));this.trayDensity=density;const v=this.trayLayout(),r=v.r,zoom=this.trayZoom(),colors=boardThemeColors(this.currentTheme),now=Date.now(),ox=transform&&Number.isFinite(transform.e)?transform.e:0,oy=transform&&Number.isFinite(transform.f)?transform.f:0;ctx.save();if(v.floating){roomRoundPath(ctx,r,10);ctx.clip();}else{ctx.beginPath();ctx.rect(r.x,r.y,r.w,r.h);ctx.clip();}
-  const tray=this.trayDrag,held=tray&&this.pointers.get(tray.pointer);
+  const tray=this.activeTrayReturn(),held=tray&&this.pointers.get(tray.pointer);
   if(tray){
    const active=!!(held&&this.inTrayReturnZone(held,r)),radius=Math.min(10,r.h/4),inner={x:r.x+1.5,y:r.y+1.5,w:Math.max(1,r.w-3),h:Math.max(1,r.h-3)};
    ctx.globalAlpha=active?.84:.68;
@@ -1500,8 +1535,9 @@ export class PuzzleBoard implements RoomTable {
    ctx.strokeStyle=active?colors.trayPrimary:colors.trayLine;ctx.lineWidth=active?2:1.5;ctx.stroke();
    try{ctx.setLineDash?.([]);}catch{}
    ctx.textBaseline='top';
-   const title=active?'↓ 松手回到原位':'↓ 拖回此处 · 回到原位',titleSize=r.h>=80&&r.w>=260?16:13;
-   const sub=r.h>=68?(active?'松开手指，碎片立即返回原来位置':v.floating?'拖入此区域松手即可放回':'往下滑入此区域松手即可放回'):'';
+   const stow=this.trayHidesLoose;
+   const title=active?(stow?'↓ 松手放回托盘':'↓ 松手回到原位'):(stow?'↓ 拖回此处 · 放回托盘':'↓ 拖回此处 · 回到原位'),titleSize=r.h>=80&&r.w>=260?16:13;
+   const sub=r.h>=68?(active?(stow?'松开手指，碎片将收回到托盘':'松开手指，碎片立即返回原来位置'):stow?(v.floating?'拖入此处松手收回托盘':'下滑进区松手收回托盘'):(v.floating?'拖入此区域松手即可放回':'往下滑入此区域松手即可放回')):'';
    ctx.font=`bold ${titleSize}px sans-serif`;ctx.fillStyle=colors.trayInk;
    const blockH=sub?titleSize+18:titleSize,ty=r.y+(r.h-blockH)/2;
    ctx.fillText(title,r.x+(r.w-ctx.measureText(title).width)/2,ty);
@@ -1524,7 +1560,7 @@ export class PuzzleBoard implements RoomTable {
    // A sharp picture goes on at its own pixel size on whole screen pixels: a second, fractional resample softened every piece.
    else if(tile){const tw=tile.width/density,th=tile.height/density,px=(Math.round((x+(cw-tw)/2)*density+ox)-ox)/density,py=(Math.round((y+(ch-th)/2)*density+oy)-oy)/density;ctx.drawImage(tile,0,0,tile.width,tile.height,px,py,tw,th);}
    else ctx.drawImage(source,s.x,s.y,s.w,s.h,x+(cw-dw)/2,y+(ch-dh)/2,dw,dh);}ctx.globalAlpha=1;if(group.pieces.length>1){ctx.fillStyle=colors.trayCountInk;ctx.font='10px sans-serif';ctx.fillText('×'+group.pieces.length,x+2,y+ch-11);}}
-  if(!v.groups.length){ctx.font='12px sans-serif';ctx.fillStyle=colors.trayMuted;const done='所有拼块都已归位';ctx.fillText(done,r.x+(r.w-ctx.measureText(done).width)/2,r.y+v.top+(v.rows*v.cellH)/2-6);}
+  if(!v.groups.length){ctx.font='12px sans-serif';ctx.fillStyle=colors.trayMuted;const hasLoose=this.state.groups.some(g=>!g.locked&&visibleGroup(g,this.pieces,this.edges));const done=hasLoose?'碎片都在桌面 · 拖回此处可收纳':'所有拼块都已归位';ctx.fillText(done,r.x+(r.w-ctx.measureText(done).width)/2,r.y+v.top+(v.rows*v.cellH)/2-6);}
   const at=(b:Rect):Rect=>({x:r.x+b.x,y:r.y+b.y,w:b.w,h:b.h});
   const canPrev=v.start>0,canNext=v.page<v.pages-1,handLabel=v.floating?(r.w>=355?(this.trayHand==='left'?'⇄ 右手':'⇄ 左手'):r.w>=290?(this.trayHand==='left'?'⇄右':'⇄左'):'⇄'):v.compact||r.w>=350?(this.trayHand==='left'?'⇄ 右手':'⇄ 左手'):(this.trayHand==='left'?'⇄右':'⇄左');
   const prevLabel=v.floating?(r.w>=310?'‹ 上页':'‹'):v.compact?'‹ 上页':'‹',nextLabel=v.floating&&r.w<300?'下页':'下页 ›';
@@ -1979,7 +2015,7 @@ export class PuzzleBoard implements RoomTable {
  private surfaceBaseKey(ctx:CanvasRenderingContext2D,now:number,transform:DOMMatrix,width:number,height:number){
   const {rect:r,camera:cam}=this,dash=ctx.getLineDash?.()??[];
   const hints=this.hintUntil>now&&this.hintIds.length?this.hintIds.join(','):'';
-  const trayHidden=this.tray&&this.trayHidesLoose?1:0,trayReveal=trayHidden?`${this.drag?.id??''}:${this.focusedPiece??''}:${this.selected??''}`:'';
+  const trayHidden=this.tray&&this.trayHidesLoose?1:0,trayReveal=trayHidden?`${this.drag?.id??''}:${this.focusedPiece??''}:${this.selected??''}:${this.trayPulledKey()}`:'';
   return `${this.imageSerial}|${r.x},${r.y},${r.w},${r.h}|${cam.x},${cam.y},${cam.z}|${width}x${height}|${transform.a},${transform.d},${transform.e},${transform.f}|${this.currentTheme}|${this.phoneLandscapeRoom?1:0}|${this.edges?1:0}|${this.underlay?1:0}|${trayHidden}|${trayReveal}|${this.focusedPiece??''}|${this.selected??''}|${hints}|${ctx.imageSmoothingEnabled?1:0},${ctx.imageSmoothingQuality??''},${ctx.lineCap},${ctx.lineJoin},${ctx.miterLimit},${ctx.lineDashOffset},${ctx.textAlign},${ctx.textBaseline},${ctx.direction??''},${(ctx as any).fontKerning??''},${(ctx as any).fontStretch??''},${(ctx as any).fontVariantCaps??''},${(ctx as any).letterSpacing??''},${(ctx as any).wordSpacing??''},${(ctx as any).textRendering??''}|${dash.join(',')}|${this.variantKey()}`;
  }
  private surfaceStaticOwnersKey(excluded:ReadonlySet<number>){
@@ -2033,7 +2069,7 @@ export class PuzzleBoard implements RoomTable {
   const mx=Math.ceil(margin*sx),my=Math.ceil(margin*sy),width=Math.ceil(r.w*sx)+mx*2,height=Math.ceil(r.h*sy)+my*2;
   if(width*height*4>DRAG_SURFACE_BYTES||width>8192||height>8192){this.releaseSurfaceBuffer();return null;}
   const remoteIds=this.remoteOwnedIds();
-  const trayHidden=this.tray&&this.trayHidesLoose?1:0,trayReveal=trayHidden?[this.focusedPiece??'',this.selected??'',this.hintUntil>now?this.hintIds.join(','):''].join(':'):'';
+  const trayHidden=this.tray&&this.trayHidesLoose?1:0,trayReveal=trayHidden?[this.focusedPiece??'',this.selected??'',this.trayPulledKey(),this.hintUntil>now?this.hintIds.join(','):''].join(':'):'';
   const key=JSON.stringify([this.imageSerial,this.currentTheme,this.edges,this.edges?this.hintIds:[],trayHidden,trayReveal,r,sx,sy,width,height,ctx.imageSmoothingEnabled,ctx.imageSmoothingQuality,this.groupsKey(remoteIds.size?remoteIds:undefined),this.variantKey()]);
   let surface=this.gestureSurface;
   if(surface?.key===key&&cam.z/surface.camera.z>=.8&&cam.z/surface.camera.z<=1.25&&gestureFrameSample(surface,cam,r.w,r.h))return surface;
@@ -2087,6 +2123,7 @@ export class PuzzleBoard implements RoomTable {
  }
  draw(ctx:CanvasRenderingContext2D){
   this.pruneFocus();
+  this.pruneTrayPulled();
   this.pruneHints();
   if(this.destroyed||!this.rect.w)return;const {rect:r,camera:cam}=this,w=this.board.width/this.state.cols,h=this.board.height/this.state.rows,now=Date.now(),colors=boardThemeColors(this.currentTheme),density=this.canvasDensity(ctx);
   const decorations:{value:RoomDecoration;rect:Rect}[]=[];let surface:DragSurface|null=null,idle:DragSurface|null=null;
@@ -2095,7 +2132,7 @@ export class PuzzleBoard implements RoomTable {
   try{surface=this.cachedDragSurface(ctx,now);}catch{this.releaseDragSurface();}
   if(!surface&&!gesture)try{idle=this.cachedIdleSurface(ctx,now);}catch{this.releaseIdleSurface();}
   else this.releaseIdleSurface();
-  const baked=surface??idle,liftAboveTray=this.tray&&this.trayDrag&&this.drag?this.drag.id:undefined;
+  const baked=surface??idle,liftAboveTray=this.activeTrayReturn()?.id;
   if(baked){ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(baked.canvas,0,0);ctx.restore();}
   ctx.save();
   if(baked){ctx.beginPath();ctx.rect(r.x,r.y,r.w,r.h);ctx.clip();ctx.translate(r.x+cam.x,r.y+cam.y);ctx.scale(cam.z,cam.z);const dragId=surface?this.drag!.id:undefined,remoteIds=this.remoteOwnedIds(dragId);let stationary:Set<number>|undefined;for(const id of baked.excluded)if(id!==dragId&&!remoteIds.has(id)){(stationary??=new Set<number>()).add(id);}if(stationary)this.drawPieceGroups(ctx,now,undefined,stationary,'all',this,density);if(remoteIds.size)this.drawPieceGroups(ctx,now,undefined,remoteIds,'all',this,density);if(dragId!==undefined&&liftAboveTray===undefined)this.drawPieceGroups(ctx,now,undefined,dragId,'all',this,density);}
