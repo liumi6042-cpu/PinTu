@@ -408,8 +408,8 @@ test('landscape dock ↔ float toggle, header dragging, size slider, and pull-ou
  board.previewTopInset=58;
  await board.setImage('t.png');
  board.networkReady=true;
- let dropped=0;
- board.network={canAcquire:()=>true,acquire:async()=>true,move(){},drop:async()=>{dropped++;},release(){}};
+ let dropped=0,lastDrop=null;
+ board.network={canAcquire:()=>true,acquire:async()=>true,move(){},drop:async(id,dx,dy)=>{dropped++;lastDrop={id,dx,dy};},release(){}};
  board.trayOpen=true;
  board.draw(p.ctx);
 
@@ -467,15 +467,33 @@ test('landscape dock ↔ float toggle, header dragging, size slider, and pull-ou
  const tiny=board.trayLayout();
  assert.equal(tiny.r.w,TRAY_FLOAT_MIN_W,'min slider width matches compact minimum');
 
- // Pulling a piece out from the floating box still shrinks it to a strip at its spot and drops cleanly.
+ // Pulling a piece out from the floating box keeps its full-size translucent return zone;
+ // dropping outside/below the floating box places on table, while releasing inside returns to origin.
+ const firstGroup=tiny.groups[tiny.start],firstOrigin={dx:firstGroup.dx,dy:firstGroup.dy};
  const cellX=tiny.r.x+8+tiny.cellW/2,cellY=tiny.r.y+tiny.top+tiny.cellH/2;
  board.input({type:'down',points:[pt(cellX,cellY)],changed:[pt(cellX,cellY)]});
  board.input({type:'move',points:[pt(cellX,cellY-28)],changed:[pt(cellX,cellY-28)]});
  await new Promise(r=>setTimeout(r,20));
- assert.equal(board.trayLayout().r.h,TRAY_STRIP_PX,'pull-out shrinks floating tray to a strip');
- board.input({type:'up',points:[],changed:[pt(cellX,cellY-28)]});
+ assert.ok(board.trayDrag,'floating pull-out enters tray drag-out mode');
+ assert.deepEqual(board.trayLayout().r,tiny.r,'floating pull-out keeps full box size as return zone');
+ board.input({type:'move',points:[pt(500,300)],changed:[pt(500,300)]});
+ board.input({type:'up',points:[],changed:[pt(500,300)]});
  await new Promise(r=>setTimeout(r,20));
  assert.equal(dropped,1);
+ assert.ok(Math.hypot(lastDrop.dx-firstOrigin.dx,lastDrop.dy-firstOrigin.dy)>5,'dropping below top-left floating box places on board instead of returning');
+
+ // Pulling another piece out and releasing inside the floating return zone returns it cleanly to origin.
+ const secondGroup=board.trayLayout().groups[board.trayLayout().start],secondOrigin={dx:secondGroup.dx,dy:secondGroup.dy};
+ board.input({type:'down',points:[pt(cellX,cellY)],changed:[pt(cellX,cellY)]});
+ board.input({type:'move',points:[pt(cellX,cellY-28)],changed:[pt(cellX,cellY-28)]});
+ await new Promise(r=>setTimeout(r,20));
+ board.input({type:'move',points:[pt(500,300)],changed:[pt(500,300)]});
+ const insideBox=pt(tiny.r.x+tiny.r.w/2,tiny.r.y+tiny.r.h/2);
+ board.input({type:'move',points:[insideBox],changed:[insideBox]});
+ board.input({type:'up',points:[],changed:[insideBox]});
+ await new Promise(r=>setTimeout(r,20));
+ assert.equal(dropped,2);
+ assert.deepEqual({dx:lastDrop.dx,dy:lastDrop.dy},secondOrigin,'releasing inside floating box returns piece to origin');
 
  // Toggle back to bottom dock cleanly via ⊟ 固底.
  const back=board.trayLayout();

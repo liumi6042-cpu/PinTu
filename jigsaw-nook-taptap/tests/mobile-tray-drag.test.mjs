@@ -54,11 +54,11 @@ test('a tap on a tray cell still only locates the group, and the header names bo
 });
 
 test('a long press lifts the cell, and then any movement pulls the group out',async()=>{
- const {p,board,events}=await boardFixture(),{group,point}=cell(board,3);
+ const {p,board,events}=await boardFixture(),full=board.trayLayout().r,{group,point}=cell(board,3);
  down(board,[point]);await wait(TRAY_LIFT_MS+40);
  p.commands.length=0;board.draw(p.ctx);assert.equal(board.trayTouch.lifted,true,'the cell is lifted');
  move(board,[{...point,x:point.x+2}]);assert.deepEqual(events[0],['claim',group.id],'two pixels are enough once lifted');
- assert.equal(board.trayLayout().r.h,TRAY_STRIP_PX);up(board,[],[{...point,x:point.x+2}]);await turn();
+ assert.ok(board.trayDrag,'enters tray drag-out mode');assert.deepEqual(board.trayLayout().r,full,'return zone keeps full tray size');up(board,[],[{...point,x:point.x+2}]);await turn();
  assert.equal(events.at(-1)[0],'drop');board.destroy();
 });
 
@@ -80,12 +80,13 @@ test('a second finger or a cancelled touch stops the long press',async()=>{
  assert.equal(board.trayTouch,null);assert.deepEqual(events,[]);board.destroy();
 });
 
-test('sliding off a cell pulls the group out under the finger, shrinks the tray to a strip, and drops where it is let go',async()=>{
+test('sliding off a cell pulls the group out under the finger, keeps a full-size return zone, and drops where it is let go',async()=>{
  const {board,events}=await boardFixture();board.trayPage=1;const full=board.trayLayout().r,{group,lifted}=pullOut(board,1);
  assert.deepEqual(events[0],['claim',group.id]);
  const held=screenOf(board,group.pieces[0],groupOf(board,group.id).dx,groupOf(board,group.id).dy);
  assert.ok(Math.abs(held.x-lifted.x)<.01&&Math.abs(held.y-lifted.y)<.01,'the cell piece sits centred under the finger');
- const strip=board.trayLayout().r;assert.equal(strip.h,TRAY_STRIP_PX);assert.equal(strip.y+strip.h,full.y+full.h,'the strip keeps the tray bottom');
+ assert.ok(board.trayDrag,'tray drag active');
+ assert.deepEqual(board.trayLayout().r,full,'return zone keeps full tray height and bottom');
  const there={...lifted,x:board.rect.x+120,y:board.rect.y+150};move(board,[there]);
  const g=groupOf(board,group.id),at=screenOf(board,group.pieces[0],g.dx,g.dy);assert.ok(Math.abs(at.x-there.x)<.01&&Math.abs(at.y-there.y)<.01,'the group follows the finger');
  up(board,[],[there]);await turn();
@@ -94,13 +95,44 @@ test('sliding off a cell pulls the group out under the finger, shrinks the tray 
  board.destroy();
 });
 
-test('letting go on the strip puts the group back on its own spot without drop assist',async()=>{
- const {board,events}=await boardFixture(),{group,origin,lifted}=pullOut(board,0);
- move(board,[{...lifted,y:board.rect.y+200}]);const strip=board.trayLayout().r,onStrip={...lifted,x:strip.x+strip.w/2,y:strip.y+strip.h/2};
- move(board,[onStrip]);up(board,[],[onStrip]);await turn();
- assert.deepEqual({dx:groupOf(board,group.id).dx,dy:groupOf(board,group.id).dy},origin);
- assert.deepEqual(events.at(-1),['drop',group.id,origin.dx,origin.dy]);assert.ok(board.trayLayout().r.h>TRAY_STRIP_PX);
- board.destroy();
+test('letting go anywhere in the full-size return zone (upper edge or swiped below) puts the group back on its own spot without drop assist',async()=>{
+ for(const rect of [{x:10,y:80,w:390,h:700},{x:0,y:77,w:1024,h:691}]){
+  const p=platform(),state=createFittedPuzzle('test',8,6,123),board=new PuzzleBoard(p,state,()=>{}),events=[];
+  board.setRect(rect);await board.setImage('test.png');board.networkReady=true;
+  if(rect.w>rect.h)board.trayBottomInset=6;
+  board.network={canAcquire:()=>true,acquire:async id=>(events.push(['claim',id]),true),move:(id,dx,dy)=>events.push(['move',id,dx,dy]),drop:async(id,dx,dy)=>events.push(['drop',id,dx,dy]),release:id=>events.push(['release',id])};
+  board.trayOpen=true;board.draw(p.ctx);
+  const full=board.trayLayout().r;
+  assert.ok(full.h>TRAY_STRIP_PX*2,'full return zone is much larger than old 28px strip');
+
+  // 1. Pull up above the tray, then swipe slightly down into the TOP of the full return zone (well above old 28px strip).
+  const first=pullOut(board,0),above={...first.lifted,y:rect.y+120};
+  move(board,[above]);
+  p.commands.length=0;board.draw(p.ctx);
+  assert.ok(p.commands.some(([name,text])=>name==='fillText'&&text==='↓ 拖回此处 · 回到原位'),'shows calm return prompt while dragging above the zone');
+  const topEdge={...first.lifted,x:full.x+full.w/2,y:full.y+10};
+  assert.ok(topEdge.y<full.y+full.h-TRAY_STRIP_PX-20,'release spot is high inside the full tray zone, far above the old strip');
+  move(board,[topEdge]);
+  p.commands.length=0;board.draw(p.ctx);
+  assert.ok(p.commands.some(([name,text])=>name==='fillText'&&text==='↓ 松手回到原位'),'highlights return zone immediately when finger enters its top edge');
+  // Verify the dragged piece is drawn AFTER the return zone text so it stays vivid on top.
+  const returnTextIdx=p.commands.findIndex(([name,text])=>name==='fillText'&&text==='↓ 松手回到原位');
+  const pieceDrawAfter=p.commands.slice(returnTextIdx+1).some(([name])=>name==='drawImage');
+  assert.equal(pieceDrawAfter,true,'dragged piece renders on top of the translucent return zone');
+  up(board,[],[topEdge]);await turn();
+  assert.deepEqual({dx:groupOf(board,first.group.id).dx,dy:groupOf(board,first.group.id).dy},first.origin,'upper-edge drop returns to origin');
+  assert.deepEqual(events.at(-1),['drop',first.group.id,first.origin.dx,first.origin.dy]);
+  assert.equal(board.trayDrag,null);
+
+  // 2. Fast downward swipe that overshoots past the tray bottom into the bottom margin also returns cleanly to origin.
+  const second=pullOut(board,1);
+  move(board,[{...second.lifted,y:rect.y+120}]);
+  const overshoot={...second.lifted,x:full.x+full.w/2,y:full.y+full.h+24};
+  move(board,[overshoot]);up(board,[],[overshoot]);await turn();
+  assert.deepEqual({dx:groupOf(board,second.group.id).dx,dy:groupOf(board,second.group.id).dy},second.origin,'overshooting downward below the tray still returns to origin');
+  assert.deepEqual(events.at(-1),['drop',second.group.id,second.origin.dx,second.origin.dy]);
+  board.destroy();
+ }
 });
 
 test('a group held by another player is dimmed in the tray, can be located but not pulled out',async()=>{
