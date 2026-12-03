@@ -34,7 +34,19 @@ export function drawRoomPanelView(this:AppHost){
    c.fillStyle=this.colors.cream;c.fillRect(0,0,s.w,headerBottom);c.fillStyle=this.colors.line;c.fillRect(0,headerBottom,s.w,1);
    this.drawRoomTopBar({x:0,y:headerTop,w:s.w,h:76},'portrait');
    // The large reference covers the board like a dialog; its own close button and backdrop dismiss it.
-   if(!board.previewZoomed){const map=board.minimapFrame;this.drawChatBubble(map?Math.max(headerBottom+8,map.y+map.h+8):headerBottom+8);this.drawRoomGift(10,safeBottom-62,true);if(!this.toolsOpen){const slot=this.portraitQuickSlot(s.w,safeBottom);this.drawBoardQuickTools(slot.x,slot.bottom);}this.drawRoomTools({x:s.w-63,y:safeBottom-65,w:50,h:50},false);}
+   if(!board.previewZoomed){
+    const map=board.minimapFrame;this.drawChatBubble(map?Math.max(headerBottom+8,map.y+map.h+8):headerBottom+8);
+    if(this.tabletLandscapeRoom&&board.trayOpen){
+     // Tablet landscape docks the open tray at the bottom covering the gift; keep 锁定 and ⊞ clear above the tray.
+     const trayTop=board.trayFullFrame?.y??safeBottom,toolsY=Math.min(safeBottom-65,trayTop-58);
+     if(!this.toolsOpen)this.drawBoardQuickTools(s.w-119,toolsY+56);
+     this.drawRoomTools({x:s.w-63,y:toolsY,w:50,h:50},false);
+    }else{
+     this.drawRoomGift(10,safeBottom-62,true);
+     if(!this.toolsOpen){const slot=this.portraitQuickSlot(s.w,safeBottom);this.drawBoardQuickTools(slot.x,slot.bottom);}
+     this.drawRoomTools({x:s.w-63,y:safeBottom-65,w:50,h:50},false);
+    }
+   }
   }
   if(!this.imageReady){const preparation=board.imagePreparation??{phase:'loading',completed:0,total:0},label=preparation.phase==='preparing'?'正在准备碎片 '+preparation.completed+'/'+preparation.total+'…':preparation.phase==='loading'?'正在加载图片…':'正在铺开拼图…',r=this.roomArea,w=Math.min(r.w-36,420);s.panel({x:r.x+(r.w-w)/2,y:r.y+20,w,h:74});this.paragraph(this.imageError||label,r.x+(r.w-w)/2+12,r.y+37,w-24,14);if(this.imageError)this.button(r.x+(r.w-w)/2+7,r.y+104,w-14,'重新加载图片',()=>void this.run(()=>this.retryRoomImage(board)));}
   if(this.platform.config.previewTestRoom){
