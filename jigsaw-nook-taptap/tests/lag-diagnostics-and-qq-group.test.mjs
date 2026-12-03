@@ -310,6 +310,32 @@ test('LagMonitor avoids false positives from idle RAF gaps, 1s diagnostic repain
  assert.equal(m.recordNetwork({now,action:'poll',ms:2800,status:200,active:true}),false);
  assert.equal(m.recordNetwork({now,action:'heartbeat',ms:4500,status:200,active:true}),false,'single slow background heartbeat does not alert alone');
  assert.equal(m.snapshot(now).activeAlert,null);
+
+ // 6. Returning from background ignores hidden requests, requests spanning background suspension,
+ //    and transient reconnect spikes during the 6s post-resume network grace window,
+ //    while genuine post-grace slow requests still alert normally.
+ m.markHidden(now);
+ now+=2000;
+ assert.equal(m.recordNetwork({now,action:'drop',ms:4500,status:200,serverMs:18,active:true,context:'289片'}),false,'hidden request is ignored');
+ now+=2000;
+ m.markShown(now);
+ // 2.5s after resume: drop=4046ms started BEFORE resume (spans background) -> must not alert or inflate peakRttMs.
+ now+=2500;
+ assert.equal(m.recordNetwork({now,action:'drop',ms:4046,status:200,serverMs:21,active:true,context:'289片'}),false,'background-spanning drop must not trigger false alert');
+ assert.equal(m.snapshot(now).activeAlert,null);
+ assert.equal(m.snapshot(now).peakRttMs,0,'background-spanning drop does not inflate peakRttMs');
+ // 5s after resume (still inside 6s post-resume network grace): transient reconnect spike must not alert.
+ now+=2500;
+ assert.equal(m.recordNetwork({now,action:'drop',ms:4100,status:200,serverMs:19,active:true,context:'289片'}),false,'spike within 6s network resume grace must not alert');
+ assert.equal(m.snapshot(now).activeAlert,null);
+ // 8s after resume, a long request that STILL started before resume (ms=9000 -> started 1s before resume) is also ignored.
+ now+=3000;
+ assert.equal(m.recordNetwork({now,action:'drop',ms:9000,status:200,serverMs:20,active:true,context:'289片'}),false,'late-arriving pre-resume request is still ignored');
+ assert.equal(m.snapshot(now).activeAlert,null);
+ // 12s after resume, a genuine 4.2s drop started cleanly after resume DOES trigger a real network lag alert.
+ now+=4000;
+ assert.equal(m.recordNetwork({now,action:'drop',ms:4200,status:200,serverMs:22,active:true,context:'289片'}),true,'genuine post-resume network lag still alerts');
+ assert.equal(m.snapshot(now).activeAlert?.kind,'network');
 });
 
 test('lagFeedback modal keeps the top diagnostic pill enabled and reconnect banner avoids covering it in portrait',()=>{
