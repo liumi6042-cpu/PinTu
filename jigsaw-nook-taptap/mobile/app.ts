@@ -58,7 +58,7 @@ import {drawRoomPanelView,drawDesktopToolsPanel,drawToolColumnPanel,drawLandscap
 import {storyCompletionLinesPanel,drawCompletionTransitionPanel,drawSettleButtonPanel,drawCompletionSeatPanel,drawCompletionSeatsPanel,drawCompletionPicturePanel,drawCompletionBarPanel,drawCompletionContentPanel,drawLandscapeCompletionPanel,drawCompletionEffectsPanel} from './panels/completion-panel';
 
 /** Shown under 更多 so testers can tell which package they are running; bump it with every TapTap package. */
-const CLIENT_PACKAGE_VERSION='v53.55';
+const CLIENT_PACKAGE_VERSION='v53.56';
 /** Server /api/mobile/gifts/open validates 1..20 gifts per request; larger bulk opens are split into sequential batches. */
 const GIFT_OPEN_BATCH_LIMIT=20;
 
@@ -424,6 +424,7 @@ export class GameApp{
  private layoutFor(width:number,height:number):'desktop'|'phoneLandscape'|'phonePortrait'{const id=this.platform.config.id;if(width>=1000&&height>=600&&(id==='web'||id==='taptap'&&this.finePointer))return 'desktop';return width>height&&height<500?'phoneLandscape':'phonePortrait';}
  /** The single layout decision, from the scaled logical viewport; every screen reads it. */
  private get layout(){const v=this.currentViewport();return this.layoutFor(v.width,v.height);}
+ private get tabletLandscapeRoom(){const v=this.currentViewport();return this.layout==='phonePortrait'&&v.width>v.height;}
  private get desktop(){return this.layout==='desktop';}
  private get floatingTasks(){const v=this.currentViewport();return v.width>v.height&&v.width>=540;}
  // Primary navigation: five destinations plus settings. The puzzle room never shows it.
@@ -1860,12 +1861,15 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
  private roomZoomBase=1;
  private placeBoard(board:PuzzleBoard,topInset:number,fit:()=>void){
   board.phoneLandscapeRoom=this.platform.config.id!=='web'&&this.layout==='phoneLandscape';
-  // Only TapTap/WeChat phone landscape clears the bottom bar; tablet landscape, portrait, desktop and Web keep bottom controls below the tray.
-  board.trayBottomInset=board.phoneLandscapeRoom?TRAY_LANDSCAPE_BOTTOM:this.layout==='phoneLandscape'?58:75+(this.layout==='desktop'?this.currentViewport().bottom:0);
+  const tabletLandscape=this.tabletLandscapeRoom;
+  // Phone landscape and tablet landscape dock the open tray at the bottom (tablet landscape covers the bottom gift);
+  // phone portrait, desktop and Web phone landscape keep bottom controls below the tray.
+  board.trayBottomInset=board.phoneLandscapeRoom||tabletLandscape?TRAY_LANDSCAPE_BOTTOM:this.layout==='phoneLandscape'?58:75+(this.layout==='desktop'?this.currentViewport().bottom:0);
   board.selfDecoration=this.client.profile?.collection?.equipped??null;board.previewTopInset=topInset;
   // The closed landscape tool toggle sits in the top-right corner, so the thumbnail starts below it.
   // Landscape keeps 锁定 under the corner tool toggle; the 原图 thumbnail then moves up, left of that column.
   const lockColumn=board.phoneLandscapeRoom&&this.lockButtonEnabled;board.previewThumbShift=lockColumn?54:0;board.minimapBelowReserve=board.phoneLandscapeRoom?60:0;
+  board.previewBottomReserve=tabletLandscape&&board.trayOpen?62:0;
   board.previewThumbInset=board.phoneLandscapeRoom&&!this.landscapeToolsOpen&&!lockColumn?this.roomHeaderTop()+101:null;board.minimapEnabled=this.minimapEnabled&&this.layout!=='desktop';board.dragOffset=this.touchDragOffsetAvailable?(this.dragOffsetConfig??DEFAULT_DRAG_OFFSET):OFF_DRAG_OFFSET;board.setRect(this.roomArea);
   if(this.roomViewPending){fit();this.roomZoomBase=board.camera.z;this.roomViewPending=false;}board.draw(this.stage.ctx);
  }

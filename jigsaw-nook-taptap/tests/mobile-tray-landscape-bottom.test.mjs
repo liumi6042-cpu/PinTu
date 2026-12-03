@@ -10,7 +10,7 @@ const root=fileURLToPath(new URL('../',import.meta.url));
 const bundle=await build({absWorkingDir:root,stdin:{contents:'export {GameApp} from "./mobile/app"; export {Stage} from "./mobile/ui"; export {PuzzleBoard,TRAY_LANDSCAPE_BOTTOM} from "./mobile/puzzle-board";',resolveDir:root,loader:'ts'},bundle:true,write:false,format:'esm',platform:'node',target:'es2020'});
 const {GameApp,Stage,PuzzleBoard,TRAY_LANDSCAPE_BOTTOM}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 
-const proxy=()=>new Proxy({measureText:value=>({width:String(value).length*7}),isPointInPath:()=>true},{get:(target,key)=>target[key]??(()=>{}),set:(target,key,value)=>(target[key]=value,true)});
+const proxy=()=>new Proxy({measureText:value=>({width:String(value).length*7}),isPointInPath:()=>true,createLinearGradient:()=>({addColorStop(){}})},{get:(target,key)=>target[key]??(()=>{}),set:(target,key,value)=>(target[key]=value,true)});
 function boardPlatform(){const ctx=proxy(),canvas=()=>({width:1,height:1,getContext:()=>ctx});return {ctx,canvas:canvas(),createCanvas:canvas,createImage:()=>({naturalWidth:4000,naturalHeight:3000,set src(value){queueMicrotask(()=>this.onload());}}),onHide:()=>()=>{},onShow:()=>()=>{},frame:()=>1,cancelFrame(){},config:{id:'taptap'}};}
 const overlap=(a,b)=>a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h;
 async function room({w,h,toolsOpen,lock=true}){
@@ -70,32 +70,54 @@ test('portrait keeps its tray 75 pt above the bottom bar',async()=>{
  const r=board.trayFrame;assert.ok(Math.abs(r.y+r.h-(77+702-75))<.01);board.destroy();
 });
 
-for(const [w,h]of [[1024,768],[1180,820],[900,600]])test(`tablet landscape ${w}x${h}: tray sits 75 pt above bottom bar, completely clear of 任务, 锁定 and ⊞`,async()=>{
+for(const [w,h]of [[1024,768],[1180,820],[900,600],[800,500]])test(`tablet landscape ${w}x${h}: open tray sits at bottom covering 任务 gift, with 锁定 and ⊞ clear above it`,async()=>{
  const storage=new Map([['jigsaw:room-guide:v1','done']]),viewport={width:w,height:h,top:0,bottom:0,dpr:1},ctx=proxy();
  const platform={config:{id:'taptap',apiBase:'/api'},createImage:()=>({}),createCanvas:()=>({width:1,height:1,getContext:()=>ctx}),canvas:{style:{},getContext:()=>ctx},viewport:()=>viewport,storage:{get:key=>storage.get(key)??null,set:(key,value)=>storage.set(key,value)}};
  const stage=new Stage(platform,value=>value),game=new GameApp(platform,{config:{capabilities:{}},profile:{collection:{},giftProgress:0,giftCount:1},asset:value=>value},stage);
  globalThis.matchMedia=()=>({matches:false});
  assert.equal(game.layout,'phonePortrait','touch tablet in landscape uses the full-height layout');
- const headerBottom=game.roomHeaderTop()+76,area={x:0,y:headerBottom+1,w,h:h-headerBottom-1};
- const bp=boardPlatform(),board=new PuzzleBoard(bp,createFittedPuzzle('test',20,15,123),()=>{});
- Object.assign(game,{board,room:{snapshot:{completedAt:null,members:[]}},imageReady:true,lockButtonEnabled:true,roomArea:area,ready:true,route:'room',roomViewPending:false});
+ const bp=boardPlatform(),puzzle=createFittedPuzzle('test',20,15,123),board=new PuzzleBoard(bp,puzzle,()=>{});
+ Object.assign(game,{board,room:{state:puzzle,connected:true,networkDegraded:false,snapshot:{title:'测试房',visibility:'public',completedAt:null,members:[],puzzle}},imageReady:true,lockButtonEnabled:true,minimapEnabled:true,ready:true,privacyAccepted:true,route:'room',roomViewPending:false});
  board.networkReady=true;board.network={canAcquire:()=>true,acquire:async()=>true,move(){},drop:async()=>{},release(){}};
- board.setRect(area);await board.setImage('t.png');board.trayOpen=true;
+ const headerBottom=game.roomHeaderTop()+76;
+ board.setRect({x:0,y:headerBottom+1,w,h:h-headerBottom-1});await board.setImage('t.png');board.showPreview=true;
  const hits=[],hit=stage.hit.bind(stage);stage.hit=(r,f)=>{hits.push({...r});return hit(r,f);};
- stage.begin?.();game.placeBoard(board,6,()=>{});
- hits.length=0;game.drawRoomGift(10,h-62,true);const gift=hits[0];
- hits.length=0;const slot=game.portraitQuickSlot(w,h);game.drawBoardQuickTools(slot.x,slot.bottom);const lock=hits.find(r=>r.w===46&&r.h===46);
- const tools={x:w-63,y:h-65,w:50,h:50};
- const tray=board.trayFrame,v=board.trayLayout();
+ const render=()=>{hits.length=0;stage.begin?.();game.drawRoom();return {gift:hits.find(r=>r.w===144&&r.h===52)??null,lock:hits.find(r=>r.w===46&&r.h===46)??null,tools:hits.find(r=>r.w===50&&r.h===50)??null,tray:board.trayFrame,thumb:board.previewThumb,header:{x:0,y:0,w,h:headerBottom}};};
+
+ // 1. Tray open: docks flush at the bottom covering 任务, while 锁定 and ⊞ move cleanly above the tray.
+ board.trayOpen=true;
+ const open=render(),v=board.trayLayout();
  assert.equal(v.compact,true,'keeps the wide 2-row compact tray');
- assert.ok(Math.abs(tray.y+tray.h-(h-75))<.01,'sits 75 pt above the bottom bar');
- assert.equal(overlap(tray,gift),false,'tray clear of 任务 gift');
- assert.equal(overlap(tray,lock),false,'tray clear of 锁定');
- assert.equal(overlap(tray,tools),false,'tray clear of ⊞ tools toggle');
- // Drag-out strip keeps the same bottom clearance above the bar.
- const cell={id:1,x:tray.x+8+v.cellW/2,y:tray.y+v.top+v.cellH/2};board.input({type:'down',points:[cell],changed:[cell]});const out={...cell,y:cell.y-60};board.input({type:'move',points:[out],changed:[out]});
- const strip=board.trayFrame;assert.equal(strip.h,28);assert.equal(overlap(strip,gift),false);assert.equal(overlap(strip,tools),false);
- board.input({type:'up',points:[],changed:[out]});board.destroy();
+ assert.ok(Math.abs(open.tray.y+open.tray.h-(h-TRAY_LANDSCAPE_BOTTOM))<.01,'tray sits flush on the bottom edge');
+ assert.equal(open.gift,null,'bottom 任务 gift is covered/hidden while the tablet landscape tray is open');
+ assert.equal(stage.hasHit(24,h-30),false,'bottom-left tray taps never hit the covered 任务 gift');
+ assert.ok(open.lock&&open.tools,'锁定 and ⊞ remain available above the tray');
+ assert.ok(open.lock.y+open.lock.h<=open.tray.y+.01,'锁定 sits cleanly above the tray');
+ assert.ok(open.tools.y+open.tools.h<=open.tray.y+.01,'⊞ sits cleanly above the tray');
+ assert.equal(overlap(open.lock,open.tools),false,'锁定 clear of ⊞');
+ assert.equal(overlap(open.tray,open.lock),false,'tray clear of 锁定');
+ assert.equal(overlap(open.tray,open.tools),false,'tray clear of ⊞');
+ if(open.thumb){assert.equal(overlap(open.thumb,open.tools),false,'原图 thumbnail clear of ⊞');assert.equal(overlap(open.thumb,open.lock),false,'原图 thumbnail clear of 锁定');}
+ assert.equal(overlap(open.header,open.tools),false,'⊞ clear of top header');
+
+ // 2. Drag-out strip: keeps bottom edge, gift stays covered, and 锁定 / ⊞ stay put without jumping.
+ const cell={id:1,x:open.tray.x+8+v.cellW/2,y:open.tray.y+v.top+v.cellH/2};board.input({type:'down',points:[cell],changed:[cell]});const out={...cell,y:cell.y-60};board.input({type:'move',points:[out],changed:[out]});
+ const during=render();
+ assert.equal(during.tray.h,28);
+ assert.ok(Math.abs(during.tray.y+during.tray.h-(h-TRAY_LANDSCAPE_BOTTOM))<.01,'strip keeps the bottom edge');
+ assert.equal(during.gift,null,'gift stays covered during drag-out');
+ assert.deepEqual(during.lock,open.lock,'锁定 stays put during drag-out');
+ assert.deepEqual(during.tools,open.tools,'⊞ stays put during drag-out');
+ board.input({type:'up',points:[],changed:[out]});
+
+ // 3. Tray closed: 任务, 锁定, and ⊞ return to their normal bottom bar spots.
+ board.trayOpen=false;
+ const closed=render();
+ assert.equal(closed.tray,null);
+ assert.ok(closed.gift&&Math.abs(closed.gift.y-(h-62))<.01,'任务 returns to bottom-left when tray closes');
+ assert.ok(closed.tools&&Math.abs(closed.tools.y-(h-65))<.01,'⊞ returns to bottom-right when tray closes');
+ assert.ok(closed.lock&&closed.lock.y>=h-70,'锁定 returns to bottom bar when tray closes');
+ board.destroy();
 });
 
 test('desktop and Web landscape keep open tray clear of bottom 任务 gift and zoom controls',async()=>{
