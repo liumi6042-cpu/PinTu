@@ -6,7 +6,9 @@ export type TrayLandscapeMode='dock'|'float';
 export const TRAY_HAND_KEY='jigsaw:tray-hand:v1';
 export const TRAY_LANDSCAPE_MODE_KEY='jigsaw:tray-landscape-mode:v1';
 export const TRAY_FLOAT_SIZE_KEY='jigsaw:tray-float-size:v1';
+export const TRAY_SWIPE_KEY='jigsaw:tray-swipe:v1';
 export const DEFAULT_TRAY_FLOAT_SIZE=0.45;
+export const DEFAULT_TRAY_SWIPE=true;
 
 /** Normalize any persisted handedness setting to a valid tray side. */
 export function normalizeTrayHand(value:unknown):TrayHand{
@@ -72,5 +74,26 @@ export function readTrayFloatSizePreference(storage:Pick<Platform['storage'],'ge
 export function saveTrayFloatSizePreference(storage:Pick<Platform['storage'],'set'>|null|undefined,size:number):number{
  const next=normalizeTrayFloatSize(size);
  try{storage?.set(TRAY_FLOAT_SIZE_KEY,String(next));}catch{}
+ return next;
+}
+
+/** Normalize persisted horizontal swipe paging toggle; defaults to enabled (true). */
+export function normalizeTraySwipe(value:unknown):boolean{
+ if(value===false||value==='0'||value==='false'||value==='off')return false;
+ if(value===true||value==='1'||value==='true'||value==='on')return true;
+ return DEFAULT_TRAY_SWIPE;
+}
+
+export function readTraySwipePreference(storage:Pick<Platform['storage'],'get'>|null|undefined):boolean{
+ try{
+  return normalizeTraySwipe(storage?.get(TRAY_SWIPE_KEY));
+ }catch{
+  return DEFAULT_TRAY_SWIPE;
+ }
+}
+
+export function saveTraySwipePreference(storage:Pick<Platform['storage'],'set'>|null|undefined,enabled:boolean):boolean{
+ const next=normalizeTraySwipe(enabled);
+ try{storage?.set(TRAY_SWIPE_KEY,next?'1':'0');}catch{}
  return next;
 }

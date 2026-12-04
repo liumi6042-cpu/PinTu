@@ -5,20 +5,25 @@ import {fileURLToPath} from 'node:url';
 import {createFittedPuzzle} from '../lib/puzzle-engine.ts';
 import {
  DEFAULT_TRAY_FLOAT_SIZE,
+ DEFAULT_TRAY_SWIPE,
  flipTrayHand,
  flipTrayLandscapeMode,
  normalizeTrayFloatSize,
  normalizeTrayHand,
  normalizeTrayLandscapeMode,
+ normalizeTraySwipe,
  readTrayFloatSizePreference,
  readTrayHandPreference,
  readTrayLandscapeModePreference,
+ readTraySwipePreference,
  saveTrayFloatSizePreference,
  saveTrayHandPreference,
  saveTrayLandscapeModePreference,
+ saveTraySwipePreference,
  TRAY_FLOAT_SIZE_KEY,
  TRAY_HAND_KEY,
  TRAY_LANDSCAPE_MODE_KEY,
+ TRAY_SWIPE_KEY,
 } from '../mobile/tray-preferences.ts';
 import {
  PuzzleBoard,
@@ -247,7 +252,7 @@ test('horizontal swipe inside the tray or header pages cleanly without claiming 
  assert.equal(board.trayPage,1,'pager capsule swipe turns page');
  assert.equal(claims,0);
 
- const gapX=v.r.x+(v.hand.x+v.hand.w+v.prev.x)/2,gapY=v.r.y+v.top/2,camBeforeGap={...board.camera};
+ const gapX=v.r.x+(v.hand.x+v.hand.w+v.swipe.x)/2,gapY=v.r.y+v.top/2,camBeforeGap={...board.camera};
  board.input({type:'down',points:[pt(gapX,gapY)],changed:[pt(gapX,gapY)]});
  board.input({type:'move',points:[pt(gapX-40,gapY)],changed:[pt(gapX-40,gapY)]});
  board.input({type:'up',points:[],changed:[pt(gapX-40,gapY)]});
@@ -995,6 +1000,229 @@ test('piece tray renders on the topmost room layer above gift, diagnostics, lock
   app.showModal('settings');
   stage.begin();app.draw();
   assert.equal(app.trayClaimsPoint(closePt.x,closePt.y),false,'open modal blocks tray clicks cleanly');
+ }finally{
+  app?.leaveRoom();
+  globalThis.window=prevWindow;
+  globalThis.document=prevDoc;
+ }
+});
+
+test('tray-swipe preference defaults enabled, normalizes flags, persists 1/0, and survives broken storage',()=>{
+ assert.equal(DEFAULT_TRAY_SWIPE,true);
+ assert.equal(normalizeTraySwipe(undefined),true);
+ assert.equal(normalizeTraySwipe('unknown'),true);
+ assert.equal(normalizeTraySwipe(true),true);
+ assert.equal(normalizeTraySwipe('1'),true);
+ assert.equal(normalizeTraySwipe('true'),true);
+ assert.equal(normalizeTraySwipe('on'),true);
+ assert.equal(normalizeTraySwipe(false),false);
+ assert.equal(normalizeTraySwipe('0'),false);
+ assert.equal(normalizeTraySwipe('false'),false);
+ assert.equal(normalizeTraySwipe('off'),false);
+
+ const store=new Map();
+ const storage={get:k=>store.get(k)??null,set:(k,v)=>store.set(k,v)};
+ assert.equal(readTraySwipePreference(storage),true);
+ assert.equal(saveTraySwipePreference(storage,false),false);
+ assert.equal(store.get(TRAY_SWIPE_KEY),'0');
+ assert.equal(readTraySwipePreference(storage),false);
+ assert.equal(saveTraySwipePreference(storage,true),true);
+ assert.equal(store.get(TRAY_SWIPE_KEY),'1');
+ assert.equal(readTraySwipePreference(storage),true);
+
+ const broken={get(){throw new Error('denied');},set(){throw new Error('quota');}};
+ assert.equal(readTraySwipePreference(broken),true);
+ assert.equal(saveTraySwipePreference(broken,false),false);
+});
+
+test('tray horizontal swipe toggle pill sits beside pager across portrait, docked landscape, and floating box (both hands) and cleanly disables swipe paging while keeping drag-out & button paging',async()=>{
+ const cases=[
+  {label:'portrait-360',w:360,h:780,mode:'dock',size:0.45,onText:'横划开',offText:'横划关'},
+  {label:'portrait-390',w:390,h:844,mode:'dock',size:0.45,onText:'横划开',offText:'横划关'},
+  {label:'landscape-dock',w:844,h:390,mode:'dock',size:0.45,onText:'横划翻页开',offText:'横划翻页关'},
+  {label:'float-min',w:844,h:390,mode:'float',size:0,onText:'划开',offText:'划关'},
+  {label:'float-mid',w:844,h:390,mode:'float',size:0.45,onText:'横划开',offText:'横划关'},
+  {label:'float-max',w:844,h:390,mode:'float',size:1,onText:'横划开',offText:'横划关'},
+ ];
+ for(const c of cases){
+  const p=makePlatform({w:c.w,h:c.h}),board=new PuzzleBoard(p,createFittedPuzzle('t',10,10,123),()=>{});
+  board.setRect({x:0,y:0,w:c.w,h:c.h});
+  if(c.mode==='float'){board.previewTopInset=58;board.trayLandscapeMode='float';board.trayFloatSize=c.size;}
+  await board.setImage('t.png');
+  board.trayOpen=true;
+  for(const hand of ['right','left']){
+   board.trayHand=hand;
+   board.traySwipeEnabled=true;
+   p.commands.length=0;board.draw(p.ctx);
+   const v=board.trayLayout();
+   assert.ok(v.swipe,`${c.label}/${hand}: exposes swipe rect`);
+   if(hand==='right'){
+    assert.ok(v.swipe.x+v.swipe.w<v.prev.x&&v.prev.x-(v.swipe.x+v.swipe.w)<=6,`${c.label}/right: swipe sits right beside prev`);
+   }else{
+    assert.ok(v.next.x+v.next.w<v.swipe.x&&v.swipe.x-(v.next.x+v.next.w)<=6,`${c.label}/left: swipe mirrors right beside next`);
+   }
+   const controls=[v.close,v.hand,v.mode,v.grip,v.swipe,v.prev,v.next].filter(Boolean);
+   for(let i=0;i<controls.length;i++)for(let j=i+1;j<controls.length;j++){
+    assert.equal(overlap(controls[i],controls[j]),false,`${c.label}/${hand}: controls ${i} and ${j} never overlap`);
+   }
+   if(c.mode==='float')assert.ok(v.grip&&v.grip.w>=18,`${c.label}/${hand}: floating header keeps usable drag grip`);
+   else assert.ok(v.swipe.h+v.reach>=44,`${c.label}/${hand}: docked swipe toggle has >= 44pt reachable tap height`);
+   const onTexts=p.commands.filter(cmd=>cmd[0]==='fillText').map(cmd=>cmd[3]);
+   assert.ok(onTexts.includes(c.onText),`${c.label}/${hand}: shows ${c.onText} when enabled`);
+   assert.ok(p.commands.some(cmd=>cmd[0]==='fill'&&cmd[1]===boardThemeColors('light').traySwipeOn),`${c.label}/${hand}: uses light ON fill`);
+
+   // Dark theme renders dedicated dark ON palette.
+   p.commands.length=0;board.setTheme('dark');board.draw(p.ctx);
+   assert.ok(p.commands.some(cmd=>cmd[0]==='fill'&&cmd[1]===boardThemeColors('dark').traySwipeOn),`${c.label}/${hand}: uses dark ON fill`);
+   board.setTheme('light');
+
+   // Tapping the swipe toggle switches to OFF immediately and updates label + muted fill.
+   const events=[];board.onTraySwipeChange=enabled=>events.push(enabled);
+   const tapPt=centerOf(v,v.swipe);
+   tap(board,tapPt.x,tapPt.y);
+   assert.equal(board.traySwipeEnabled,false,`${c.label}/${hand}: tap toggles swipe off`);
+   assert.deepEqual(events,[false]);
+   p.commands.length=0;board.draw(p.ctx);
+   const offTexts=p.commands.filter(cmd=>cmd[0]==='fillText').map(cmd=>cmd[3]);
+   assert.ok(offTexts.includes(c.offText),`${c.label}/${hand}: shows ${c.offText} when disabled`);
+   assert.ok(p.commands.some(cmd=>cmd[0]==='fill'&&cmd[1]===boardThemeColors('light').traySwipeOff),`${c.label}/${hand}: uses light OFF fill`);
+
+   // Upward reach tap above docked pill toggles back ON.
+   if(c.mode==='dock'){
+    tap(board,v.r.x+v.swipe.x+v.swipe.w/2,v.r.y+v.swipe.y-6);
+    assert.equal(board.traySwipeEnabled,true,`${c.label}/${hand}: upward reach tap toggles swipe back on`);
+   }
+  }
+  board.destroy();
+ }
+
+ // Functional interaction test: OFF stops horizontal swipe paging on cells & pager capsule, turns horizontal cell drag into immediate piece pull-out, while ‹ / 下页 buttons keep working.
+ const p=makePlatform({w:390,h:844}),board=new PuzzleBoard(p,createFittedPuzzle('t',10,10,123),()=>{});
+ board.setRect({x:0,y:0,w:390,h:760});
+ await board.setImage('t.png');
+ board.networkReady=true;
+ let claims=0,drops=0;
+ board.network={canAcquire:()=>true,acquire:async()=>{claims++;return true;},move(){},drop:async()=>{drops++;},release(){}};
+ board.trayOpen=true;
+ board.draw(p.ctx);
+ const v=board.trayLayout();
+ assert.ok(v.pages>2);
+
+ // Turn horizontal swipe OFF via the button.
+ const sw=centerOf(v,v.swipe);
+ tap(board,sw.x,sw.y);
+ assert.equal(board.traySwipeEnabled,false);
+
+ // 1. Horizontal swipe on pager capsule does NOT turn page when OFF.
+ const capX=v.r.x+(v.prev.x+v.prev.w+v.next.x)/2,capY=v.r.y+v.pager.y+v.pager.h/2;
+ board.input({type:'down',points:[pt(capX,capY)],changed:[pt(capX,capY)]});
+ board.input({type:'move',points:[pt(capX-TRAY_SWIPE_PX-12,capY)],changed:[pt(capX-TRAY_SWIPE_PX-12,capY)]});
+ board.input({type:'up',points:[],changed:[pt(capX-TRAY_SWIPE_PX-12,capY)]});
+ assert.equal(board.trayPage,0,'pager capsule horizontal drag does not flip page when swipe is off');
+
+ // 2. Horizontal drag on a tray piece cell pulls the piece out instead of flipping the page.
+ const cellX=v.r.x+8+v.cellW*2.5,cellY=v.r.y+v.top+v.padTop+v.cellH*0.5;
+ board.input({type:'down',points:[pt(cellX,cellY)],changed:[pt(cellX,cellY)]});
+ board.input({type:'move',points:[pt(cellX-TRAY_SWIPE_PX-10,cellY)],changed:[pt(cellX-TRAY_SWIPE_PX-10,cellY)]});
+ await new Promise(r=>setTimeout(r,20));
+ assert.equal(board.trayPage,0,'horizontal drag on piece cell never flips page when swipe is off');
+ assert.ok(board.trayDrag,'horizontal drag on piece cell immediately pulls piece out when swipe is off');
+ assert.equal(claims,1,'piece is acquired cleanly');
+ board.input({type:'up',points:[],changed:[pt(cellX-TRAY_SWIPE_PX-10,cellY)]});
+ await new Promise(r=>setTimeout(r,20));
+ assert.equal(drops,1);
+
+ // 3. Tapping 下页 › and ‹ still turn pages cleanly while swipe is off.
+ const nextPt=centerOf(v,v.next),prevPt=centerOf(v,v.prev);
+ tap(board,nextPt.x,nextPt.y);
+ assert.equal(board.trayPage,1,'下页 button still turns forward when swipe is off');
+ tap(board,prevPt.x,prevPt.y);
+ assert.equal(board.trayPage,0,'‹ button still turns back when swipe is off');
+
+ // 4. Re-enabling the toggle restores horizontal swipe paging without claiming a piece.
+ tap(board,sw.x,sw.y);
+ assert.equal(board.traySwipeEnabled,true);
+ board.input({type:'down',points:[pt(cellX,cellY)],changed:[pt(cellX,cellY)]});
+ board.input({type:'move',points:[pt(cellX-TRAY_SWIPE_PX-10,cellY)],changed:[pt(cellX-TRAY_SWIPE_PX-10,cellY)]});
+ board.input({type:'up',points:[],changed:[pt(cellX-TRAY_SWIPE_PX-10,cellY)]});
+ await new Promise(r=>setTimeout(r,20));
+ assert.equal(board.trayPage,1,'re-enabling toggle restores horizontal swipe paging');
+ assert.equal(claims,1,'swipe after re-enabling does not claim a piece');
+ board.destroy();
+});
+
+test('GameApp persists traySwipeEnabled across rooms, syncs toggle to storage, and shows feedback toast',async()=>{
+ const storage=new Map([
+  ['jigsaw:room-guide:v1','done'],
+  ['jigsaw:drag-offset:v1',JSON.stringify({configured:true,enabled:false})],
+ ]);
+ const p=makePlatform({w:390,h:844});
+ p.randomId=()=>'rid-swipe';
+ p.storage={get:k=>storage.get(k)??null,set:(k,v)=>storage.set(k,v),remove:k=>storage.delete(k)};
+ globalThis.matchMedia=()=>({matches:false});
+ const prevWindow=globalThis.window,prevDoc=globalThis.document;
+ globalThis.window=Object.assign(new EventTarget(),{innerWidth:390,innerHeight:844,location:{href:'http://localhost/'}});
+ globalThis.document={hidden:false,createElement:()=>p.createCanvas()};
+ let app=null;
+ try{
+  const stage=new Stage(p,v=>v),notes=[];
+  const client={
+   config:{capabilities:{soloLocalPlay:true,energy:false}},
+   profile:{name:'小拼',level:5,xp:10,xpToNext:100,code:'P1',collection:{},supply:{create:2,energy:1},ownedRooms:[]},
+   asset:v=>v,
+   fetchLike:async()=>Response.json({}),
+  };
+  app=new GameApp(p,client,stage);
+  app.note=text=>notes.push(text);
+  app.ready=true;
+  app.privacyAccepted=true;
+  const makeTicket=id=>({
+   token:'tok-'+id,
+   playerId:'a'.repeat(32),
+   cachedOffline:true,
+   room:{
+    id,
+    title:'微风书屋',
+    visibility:'solo',
+    puzzle:createFittedPuzzle('swipe-persist',6,5,123),
+    revision:1,
+    serverTime:Date.now(),
+    expiresAt:Date.now()+60000,
+    startedAt:null,
+    completedAt:null,
+    members:[{id:'a'.repeat(32),name:'小拼',color:'#5b8b70',lastSeen:Date.now()}],
+    leases:{},
+    image:'t.png',
+   },
+  });
+
+  await app.attachTicket(makeTicket('6'.repeat(32)));
+  assert.equal(app.board.traySwipeEnabled,true,'fresh storage starts with swipe paging enabled');
+  app.imageReady=true;app.roomViewPending=false;
+  app.board.trayOpen=true;
+  stage.begin();app.draw();
+
+  let v=app.board.trayLayout();
+  let sw=centerOf(v,v.swipe);
+  app.input({type:'down',points:[pt(sw.x,sw.y)],changed:[pt(sw.x,sw.y)]});
+  app.input({type:'up',points:[],changed:[pt(sw.x,sw.y)]});
+  assert.equal(app.board.traySwipeEnabled,false,'tapping swipe toggle inside room disables swipe paging');
+  assert.equal(storage.get(TRAY_SWIPE_KEY),'0','disabling persists 0 to platform.storage');
+  assert.equal(notes.at(-1),'已关闭托盘横划翻页，拖碎片防误翻');
+
+  await app.attachTicket(makeTicket('7'.repeat(32)));
+  assert.equal(app.board.traySwipeEnabled,false,'next room restores disabled swipe preference automatically');
+  app.imageReady=true;app.roomViewPending=false;
+  app.board.trayOpen=true;
+  stage.begin();app.draw();
+
+  v=app.board.trayLayout();
+  sw=centerOf(v,v.swipe);
+  app.input({type:'down',points:[pt(sw.x,sw.y)],changed:[pt(sw.x,sw.y)]});
+  app.input({type:'up',points:[],changed:[pt(sw.x,sw.y)]});
+  assert.equal(app.board.traySwipeEnabled,true,'tapping again re-enables swipe paging');
+  assert.equal(storage.get(TRAY_SWIPE_KEY),'1','re-enabling persists 1 to platform.storage');
+  assert.equal(notes.at(-1),'已开启托盘横划翻页');
  }finally{
   app?.leaveRoom();
   globalThis.window=prevWindow;

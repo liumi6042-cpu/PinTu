@@ -130,7 +130,7 @@ test('a tray piece stays within 1.15 screen pixels per picture pixel; a 300+ roo
 for(const layout of ['portrait','landscape'])test(`${layout}: transparent floating header — close and swap left, open center gap, unified pager capsule right — and no blocking fill`,async()=>{
  const {p,board}=await setup(layout,{cols:25,rows:20}),v=board.trayLayout();
  p.commands.length=0;board.draw(p.ctx);const texts=p.commands.filter(([name])=>name==='fillText').map(([,text,x,y])=>({text,x,y}));
- assert.ok(!texts.some(t=>/碎片托盘|散片保持原位|点选定位|横划翻页/.test(t.text)),'title, footer and blocking header hint words are gone');
+ assert.ok(!texts.some(t=>/碎片托盘|散片保持原位|点选定位/.test(t.text)||t.text==='横划翻页'),'title, footer and blocking header hint words are gone');
  const page=texts.find(t=>t.text===`1/${v.pages}`);assert.ok(page,'page counter drawn');
  assert.ok(page.y<v.r.y+v.top,'pager sits in the floating header row');assert.ok(page.x<v.r.x+v.next.x&&page.x>v.r.x+v.prev.x,'page number inside the pager capsule between prev and next');
  // Header strip has NO full-width fillRect background and floating pills keep a clear transparent air gap above the pieces card.
@@ -138,7 +138,7 @@ for(const layout of ['portrait','landscape'])test(`${layout}: transparent floati
  assert.deepEqual(headerFills,[],'docked header background stays completely transparent');
  assert.ok(v.close.y+v.close.h<v.card.y&&v.pager.y+v.pager.h<v.card.y,'floating pills stay visually separated above the rounded pieces card');
  assert.ok(v.close.x+v.close.w<v.hand.x,'× stays separate from swap button');
- assert.ok((v.mode?v.mode.x+v.mode.w:v.hand.x+v.hand.w)+20<v.prev.x,'open transparent center gap separates left pills from right pager capsule');
+ assert.ok((v.mode?v.mode.x+v.mode.w:v.hand.x+v.hand.w)+20<v.swipe.x,'open transparent center gap separates left pills from right swipe toggle and pager capsule');
  const pad=layout==='portrait'?TRAY_FOOT_PX:TRAY_FOOT_LANDSCAPE;
  assert.equal(v.r.h,v.top+pad+v.rows*v.cellH+pad,'symmetrical top and bottom card padding with no footer row');
  if(layout==='portrait')assert.ok(v.r.h/board.rect.h>=.34&&v.r.h/board.rect.h<=TRAY_HEIGHT_PORTRAIT+.002,'portrait tray within height cap');
@@ -210,7 +210,7 @@ test('all tray modes keep row 0 and last-row pieces (even long-press lifted) unc
   if(mode!=='float'){
    const v=board.trayLayout(),z0=board.camera.z;
    const leftEnd=v.mode?v.mode.x+v.mode.w:v.hand.x+v.hand.w;
-   const gap={id:1,x:v.r.x+(leftEnd+v.prev.x)/2,y:v.r.y+v.top/2};
+   const gap={id:1,x:v.r.x+(leftEnd+v.swipe.x)/2,y:v.r.y+v.top/2};
    board.input({type:'wheel',points:[gap],changed:[gap],deltaY:-120});
    assert.ok(board.camera.z>z0,`${mode}: wheel zoom passes through transparent center header gap`);
    const z1=board.camera.z,cardMid={id:1,x:v.r.x+v.r.w/2,y:v.r.y+v.top+v.card.h/2};
