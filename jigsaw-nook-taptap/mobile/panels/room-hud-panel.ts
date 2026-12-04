@@ -13,9 +13,10 @@ export function drawRoomPanelView(this:AppHost){
   if(!room||!board){s.text('尚未加入房间',20,view.top+35,18);this.button(20,view.top+81,s.w-40,'返回大厅',()=>this.navigate('lobby'));return;}
   const visible=!this.hidden&&!this.modalBlocksInput;if(visible!==this.cursorVisible){this.cursorVisible=visible;if(visible)this.cursor?.refresh();else this.clearRoomPointer();}
   const layout=this.layout,c=s.ctx,safeBottom=s.h-view.bottom,headerTop=this.roomHeaderTop();
+  let openToolsToggle:Rect|null=null;
   if(layout==='desktop'){
    const panel=this.roomPanelCollapsed?32:300,bar=60;this.roomArea={x:0,y:bar,w:s.w-panel,h:s.h-bar};
-   this.placeBoard(board,0,()=>this.desktopFit(board));
+   this.placeBoard(board,0,()=>this.desktopFit(board),true);
    c.fillStyle=this.colors.cream;c.fillRect(0,0,s.w,bar);c.fillStyle=this.colors.line;c.fillRect(0,bar-1,s.w,1);
    this.drawRoomTopBar({x:0,y:0,w:s.w,h:bar},'desktop');this.drawDesktopTools(this.roomArea.x+12,bar+12,safeBottom);
    if(!this.roomPanelCollapsed)this.drawRoomPanel({x:s.w-panel,y:bar,w:panel,h:s.h-bar});
@@ -23,14 +24,14 @@ export function drawRoomPanelView(this:AppHost){
    this.drawRoomGift(this.roomArea.x+10,safeBottom-62,true);this.drawZoomControl(this.roomArea.x+this.roomArea.w-150,safeBottom-50);
   }else if(layout==='phoneLandscape'){
    const web=this.platform.config.id==='web',column=web?62:this.landscapeToolsOpen?72:0;this.roomArea={x:0,y:0,w:s.w-column,h:safeBottom};
-   this.placeBoard(board,headerTop+58,()=>this.phoneFit(board,'height'));
+   this.placeBoard(board,headerTop+58,()=>this.phoneFit(board,'height'),true);
    this.drawRoomTopBar({x:0,y:headerTop,w:s.w-column,h:52},'landscape');
    if(web){c.fillStyle=this.colors.cream;c.fillRect(s.w-column,0,column,s.h);c.fillStyle=this.colors.line;c.fillRect(s.w-column,0,2,s.h);this.drawToolColumn({x:s.w-column+2,y:headerTop+6,w:column-2,h:safeBottom-headerTop-6});}
    else this.drawToolColumn({x:s.w-72,y:0,w:72,h:s.h});
    if(web)this.drawRoomGift(8,safeBottom-50,false);else if(!board.previewZoomed)this.drawLandscapeRoomControls(board,headerTop,safeBottom);
   }else{
    const headerBottom=headerTop+76;this.roomArea={x:0,y:headerBottom+1,w:s.w,h:Math.max(90,safeBottom-headerBottom-1)};
-   this.placeBoard(board,6,()=>this.phoneFit(board,'width'));
+   this.placeBoard(board,6,()=>this.phoneFit(board,'width'),true);
    c.fillStyle=this.colors.cream;c.fillRect(0,0,s.w,headerBottom);c.fillStyle=this.colors.line;c.fillRect(0,headerBottom,s.w,1);
    this.drawRoomTopBar({x:0,y:headerTop,w:s.w,h:76},'portrait');
    // The large reference covers the board like a dialog; its own close button and backdrop dismiss it.
@@ -38,13 +39,14 @@ export function drawRoomPanelView(this:AppHost){
     const map=board.minimapFrame;this.drawChatBubble(map?Math.max(headerBottom+8,map.y+map.h+8):headerBottom+8);
     if(this.tabletLandscapeRoom&&board.trayOpen&&!board.trayFloating){
      // Tablet landscape docks the open tray at the bottom covering the gift; keep 锁定 and ⊞ clear above the tray.
-     const trayTop=board.trayFullFrame?.y??safeBottom,toolsY=Math.min(safeBottom-65,trayTop-58);
-     if(!this.toolsOpen)this.drawBoardQuickTools(s.w-119,toolsY+56);
-     this.drawRoomTools({x:s.w-63,y:toolsY,w:50,h:50},false);
+     const trayTop=board.trayFullFrame?.y??safeBottom,toolsY=Math.min(safeBottom-65,trayTop-58),toggle={x:s.w-63,y:toolsY,w:50,h:50};
+     if(!this.toolsOpen){this.drawBoardQuickTools(s.w-119,toolsY+56);this.drawRoomTools(toggle,false);}
+     else openToolsToggle=toggle;
     }else{
+     const toggle={x:s.w-63,y:safeBottom-65,w:50,h:50};
      this.drawRoomGift(10,safeBottom-62,true);
-     if(!this.toolsOpen){const slot=this.portraitQuickSlot(s.w,safeBottom);this.drawBoardQuickTools(slot.x,slot.bottom);}
-     this.drawRoomTools({x:s.w-63,y:safeBottom-65,w:50,h:50},false);
+     if(!this.toolsOpen){const slot=this.portraitQuickSlot(s.w,safeBottom);this.drawBoardQuickTools(slot.x,slot.bottom);this.drawRoomTools(toggle,false);}
+     else openToolsToggle=toggle;
     }
    }
   }
@@ -58,6 +60,10 @@ export function drawRoomPanelView(this:AppHost){
   this.drawLagAlertBanner?.();
   if(this.completionFx)this.drawCompletionTransition();this.drawSettleButton();
   if(!room.connected||room.networkDegraded)this.drawReconnectBanner(room);
+  // Paint the open piece tray (docked or floating) as the topmost in-room layer so gift, diagnostics, lock, chat bubble,
+  // top bar or banners can never cover it; an explicitly opened portrait tools popover still rises above when toggled.
+  board.drawTrayOverlay?.(c);
+  if(openToolsToggle)this.drawRoomTools(openToolsToggle,false);
   this.drawStoryIntro();
   if(!this.storyIntro&&!this.localTestRoom){if(this.roomGuideStep)this.drawRoomGuide();else if(this.imageReady&&!this.modal&&!this.roomGuideSeen()){this.roomGuideStep=1;this.invalidate();}else if(this.shouldOfferDragOffset?.()){this.openDragOffsetModal(true);}}
  }

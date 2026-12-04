@@ -59,7 +59,7 @@ import {drawRoomPanelView,drawDesktopToolsPanel,drawToolColumnPanel,drawLandscap
 import {storyCompletionLinesPanel,drawCompletionTransitionPanel,drawSettleButtonPanel,drawCompletionSeatPanel,drawCompletionSeatsPanel,drawCompletionPicturePanel,drawCompletionBarPanel,drawCompletionContentPanel,drawLandscapeCompletionPanel,drawCompletionEffectsPanel} from './panels/completion-panel';
 
 /** Shown under 更多 so testers can tell which package they are running; bump it with every TapTap package. */
-const CLIENT_PACKAGE_VERSION='v53.59';
+const CLIENT_PACKAGE_VERSION='v53.60';
 /** Server /api/mobile/gifts/open validates 1..20 gifts per request; larger bulk opens are split into sequential batches. */
 const GIFT_OPEN_BATCH_LIMIT=20;
 
@@ -1866,7 +1866,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
  private drawCompletionTransition(){return drawCompletionTransitionPanel.call(this.host);}
  private drawSettleButton(){return drawSettleButtonPanel.call(this.host);}
  private roomZoomBase=1;
- private placeBoard(board:PuzzleBoard,topInset:number,fit:()=>void){
+ private placeBoard(board:PuzzleBoard,topInset:number,fit:()=>void,deferTray=false){
   board.phoneLandscapeRoom=this.platform.config.id!=='web'&&this.layout==='phoneLandscape';
   const tabletLandscape=this.tabletLandscapeRoom;
   // Phone landscape and tablet landscape dock the open tray at the bottom (tablet landscape covers the bottom gift);
@@ -1878,7 +1878,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
   const lockColumn=board.phoneLandscapeRoom&&this.lockButtonEnabled;board.previewThumbShift=lockColumn?54:0;board.minimapBelowReserve=board.phoneLandscapeRoom?60:0;
   board.previewBottomReserve=tabletLandscape&&board.trayOpen&&!board.trayFloating?62:0;
   board.previewThumbInset=board.phoneLandscapeRoom&&!this.landscapeToolsOpen&&!lockColumn?this.roomHeaderTop()+101:null;board.minimapEnabled=this.minimapEnabled&&this.layout!=='desktop';board.dragOffset=this.touchDragOffsetAvailable?(this.dragOffsetConfig??DEFAULT_DRAG_OFFSET):OFF_DRAG_OFFSET;board.trayHand=this.trayHand;board.trayLandscapeMode=this.trayLandscapeMode;board.trayFloatSize=this.trayFloatSize;board.setRect(this.roomArea);
-  if(this.roomViewPending){fit();this.roomZoomBase=board.camera.z;this.roomViewPending=false;}board.draw(this.stage.ctx);
+  if(this.roomViewPending){fit();this.roomZoomBase=board.camera.z;this.roomViewPending=false;}board.draw(this.stage.ctx,{deferTray});
  }
  private desktopFit(board:PuzzleBoard){board.fit(false,{bottom:56,left:this.desktopToolsOpen?104:72});}
  private fitRoom(){const board=this.board;if(!board)return;if(this.layout==='desktop')this.desktopFit(board);else this.phoneFit(board,this.layout==='phonePortrait'?'width':'height');this.roomZoomBase=board.camera.z;}
@@ -2299,6 +2299,11 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
   }});if(this.modal==='completion')this.drawCompletionEffects();this.modalExtent=cy-(this.modalStart-this.modalScroll)+7;const next=clamp(this.modalScroll,0,Math.max(0,this.modalExtent-this.modalArea.h));if(next!==this.modalScroll){this.modalScroll=next;this.invalidate();}
  }
 
+ /** True when `x,y` lands directly on the topmost piece tray (or zoomed reference), beating room HUD hits underneath. */
+ private trayClaimsPoint(x:number,y:number){
+  return this.route==='room'&&!this.boardInputBlocked&&!this.modalContains(x,y)&&!this.toolsOpen&&!!this.board?.trayCapturesPoint?.({x,y},false);
+ }
+
  input(input:Input):boolean{
   if(this.route==='room'&&!this.boardInputBlocked&&(input.type==='down'||input.type==='move'||input.type==='wheel'))this.lastRoomInputAt=Date.now();
   if(input.type==='down'&&this.settingsTipDrawn&&this.canShowSettingsTip){this.settingsTipSeen=true;this.settingsTipDrawn=false;try{this.platform.storage.set(settingsTipKey,'1');}catch{}this.invalidate();}
@@ -2320,7 +2325,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
    if(this.route==='room'&&!this.boardInputBlocked&&input.keyDown&&!input.repeat&&input.key){const key=input.key.toLowerCase();if(key==='t'&&this.layout==='desktop'){this.setDesktopToolsOpen(!this.desktopToolsOpen);return true;}const tool=({e:'edge',h:'hint',b:'underlay',f:'fit',l:'locate',r:'organize'} as Record<string,string>)[key];if(tool&&(tool!=='organize'||this.soloRoom)&&(tool!=='locate'||this.platform.config.id!=='web')){this.roomTool(tool);return true;}}
    return this.route==='room'&&!this.boardInputBlocked?this.board?.input(input)??false:false;
   }
-  if(input.type==='move'&&this.platform.canvas.style&&point){const next=this.pointer?.board?'grabbing':this.stage.hasHit(point.x,point.y)?'pointer':this.route==='room'&&inside(this.roomArea,point.x,point.y)&&!this.modalBlocksInput?'grab':'default';if(this.platform.canvas.style.cursor!==next)this.platform.canvas.style.cursor=next;}
+  if(input.type==='move'&&this.platform.canvas.style&&point){const onTray=this.trayClaimsPoint(point.x,point.y),next=this.pointer?.board?'grabbing':onTray?'pointer':this.stage.hasHit(point.x,point.y)?'pointer':this.route==='room'&&inside(this.roomArea,point.x,point.y)&&!this.modalBlocksInput?'grab':'default';if(this.platform.canvas.style.cursor!==next)this.platform.canvas.style.cursor=next;}
   if(this.modal==='levelComic')return this.inputComic(input);
   if(this.modal==='social'){this.pointer=null;this.cancelChatPress();return this.social.input(input)||this.stage.input(input);}
   if(this.modal==='dragOffset'){this.pointer=null;this.cancelChatPress();return inputDragOffsetPanel.call(this.host,input);}
@@ -2331,7 +2336,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
    const onModal=this.modalContains(point.x,point.y);
    if(onModal||this.route!=='room'){this.stage.input({type:'cancel',points:[],changed:[]});this.pointer=null;}
    if(onModal){if(inside(this.modalArea,point.x,point.y)){this.modalScroll=clamp(this.modalScroll+delta,0,Math.max(0,this.modalExtent-this.modalArea.h));this.invalidate();}return true;}
-   if(this.route==='room'){if(!this.boardInputBlocked&&this.board&&inside(this.roomArea,point.x,point.y)&&!this.stage.hasHit(point.x,point.y))return this.board.input(input);return false;}
+   if(this.route==='room'){if(!this.boardInputBlocked&&this.board&&(this.trayClaimsPoint(point.x,point.y)||(inside(this.roomArea,point.x,point.y)&&!this.stage.hasHit(point.x,point.y))))return this.board.input(input);return false;}
    if(inside(this.albumListArea,point.x,point.y)){this.albumListScroll=clamp(this.albumListScroll+delta,0,Math.max(0,this.albumListExtent-this.albumListArea.h));this.invalidate();return true;}
    if(inside(this.listArea,point.x,point.y)){this.scroll=clamp(this.scroll+delta,0,Math.max(0,this.extent-this.listArea.h));if(this.route==='lobby'&&this.lobbyCursor&&this.scroll>this.extent-this.listArea.h-180)void this.loadLobby(true);this.invalidate();return true;}return false;
   }
@@ -2339,10 +2344,10 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
   if(input.type==='move'&&this.chatPress&&point&&Math.hypot(point.x-this.chatPress.x,point.y-this.chatPress.y)>6)this.cancelChatPress();
   if(this.modal==='chat'&&input.type==='down'&&point){const hit=this.chatHits.find(hit=>inside(hit.r,point.x,point.y));if(hit){this.cancelChatPress();this.chatPress={x:point.x,y:point.y,timer:setTimeout(()=>{this.stage.input({type:'cancel',points:[],changed:[point]});this.pointer=null;this.openPublicMessage(hit.message);},550)};}}
   if(!point){if(input.type==='cancel'){this.pointer=null;if(!this.boardInputBlocked)this.board?.input(input);}return this.stage.input(input);}
-  if(!this.pointer&&this.route==='room'&&this.board&&!this.boardInputBlocked&&(input.type==='move'||input.type==='cancel')){if(this.stage.hasHit(point.x,point.y)&&inside(this.roomArea,point.x,point.y)){this.cursor?.point(null);return this.stage.input(input);}return this.board.input(input);}
+  if(!this.pointer&&this.route==='room'&&this.board&&!this.boardInputBlocked&&(input.type==='move'||input.type==='cancel')){if(!this.trayClaimsPoint(point.x,point.y)&&this.stage.hasHit(point.x,point.y)&&inside(this.roomArea,point.x,point.y)){this.cursor?.point(null);return this.stage.input(input);}return this.board.input(input);}
   if(input.type==='down'){
    if(this.pointer?.board&&this.board&&!this.boardInputBlocked){this.pointer.landscapeBackgroundTap=false;return this.board.input(input);}
-   const onModal=this.modalContains(point.x,point.y),board=!!this.board&&this.route==='room'&&!this.boardInputBlocked&&inside(this.roomArea,point.x,point.y)&&!this.stage.hasHit(point.x,point.y);
+   const onModal=this.modalContains(point.x,point.y),onTray=!onModal&&this.trayClaimsPoint(point.x,point.y),board=!!this.board&&this.route==='room'&&!this.boardInputBlocked&&(onTray||(inside(this.roomArea,point.x,point.y)&&!this.stage.hasHit(point.x,point.y)));
    if(input.pan&&!board)return true;
    this.pointer={x:point.x,y:point.y,lastY:point.y,scroll:false,board,modal:onModal,album:!onModal&&inside(this.albumListArea,point.x,point.y)};
    if(board){const handled=this.board!.input(input);this.pointer.landscapeBackgroundTap=this.platform.config.id!=='web'&&this.layout==='phoneLandscape'&&this.landscapeToolsOpen&&!input.pan&&input.points.length===1&&this.board!.backgroundTouch;return handled;}return this.stage.input(input);

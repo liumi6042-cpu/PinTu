@@ -852,3 +852,152 @@ test('PuzzleTable setTrayOpen hides loose pieces except located focusedPiece and
   globalThis.cancelAnimationFrame=prevCaf;
  }
 });
+
+test('piece tray renders on the topmost room layer above gift, diagnostics, lock, chat, top bar and 原图, and beats them on touch when overlapped',async()=>{
+ const storage=new Map([
+  ['jigsaw:room-guide:v1','done'],
+  ['jigsaw:drag-offset:v1',JSON.stringify({configured:true,enabled:false})],
+ ]);
+ const p=makePlatform({w:844,h:390,dpr:1});
+ p.randomId=()=>'rid-top';
+ p.storage={get:k=>storage.get(k)??null,set:(k,v)=>storage.set(k,v),remove:k=>storage.delete(k)};
+ globalThis.matchMedia=()=>({matches:false});
+ const prevWindow=globalThis.window,prevDoc=globalThis.document;
+ globalThis.window=Object.assign(new EventTarget(),{innerWidth:844,innerHeight:390,location:{href:'http://localhost/'}});
+ globalThis.document={hidden:false,createElement:()=>p.createCanvas()};
+ let app=null;
+ try{
+  const stage=new Stage(p,v=>v);
+  const client={
+   config:{capabilities:{soloLocalPlay:true,energy:false}},
+   profile:{name:'小拼',level:5,xp:10,xpToNext:100,code:'P1',collection:{},giftProgress:3,giftCount:1,supply:{create:2,energy:1},ownedRooms:[]},
+   asset:v=>v,
+   fetchLike:async()=>Response.json({}),
+  };
+  app=new GameApp(p,client,stage);
+  app.ready=true;
+  app.privacyAccepted=true;
+  app.adminDiagEnabled=true;
+  app.lockButtonEnabled=true;
+  app.minimapEnabled=false;
+  app.landscapeToolsOpen=true;
+  const puzzle=createFittedPuzzle('top-layer',10,8,123);
+  await app.attachTicket({
+   token:'tok-top',
+   playerId:'a'.repeat(32),
+   cachedOffline:true,
+   room:{
+    id:'5'.repeat(32),
+    title:'自定义拼图',
+    visibility:'solo',
+    puzzle,
+    revision:1,
+    serverTime:Date.now(),
+    expiresAt:Date.now()+60000,
+    startedAt:null,
+    completedAt:null,
+    members:[{id:'a'.repeat(32),name:'小拼',color:'#5b8b70',lastSeen:Date.now()}],
+    leases:{},
+    image:'t.png',
+   },
+  });
+  app.imageReady=true;
+  app.roomViewPending=false;
+  app.chatBubble={message:{id:1,name:'小满',text:'一起拼吧',playerId:'p',code:'c'},until:Date.now()+5000};
+  app.trayLandscapeMode='float';
+  app.trayFloatSize=0.45;
+  const board=app.board;
+  board.showPreview=true;
+  board.trayOpen=true;
+
+  // Record exact paint order of every in-room HUD element vs the tray overlay.
+  const order=[];
+  const origOverlay=board.drawTrayOverlay.bind(board);
+  board.drawTrayOverlay=ctx=>{order.push('trayOverlay');return origOverlay(ctx);};
+  for(const [name,key] of [
+   ['topBar','drawRoomTopBar'],
+   ['toolColumn','drawToolColumn'],
+   ['gift','drawRoomGift'],
+   ['lock','drawBoardQuickTools'],
+   ['chatBubble','drawChatBubble'],
+   ['diagnostics','drawAdminDiagnostics'],
+  ]){
+   const orig=app[key].bind(app);
+   app[key]=(...args)=>{order.push(name);return orig(...args);};
+  }
+
+  // First draw lays out the room & tray; then drag floating box to top-left (8, headerTop+58) directly over 礼包 and 诊断.
+  stage.begin();app.draw();
+  let fl=board.trayLayout();
+  const gripPt=centerOf(fl,fl.grip);
+  app.input({type:'down',points:[pt(gripPt.x,gripPt.y)],changed:[pt(gripPt.x,gripPt.y)]});
+  app.input({type:'move',points:[pt(gripPt.x-1000,gripPt.y-1000)],changed:[pt(gripPt.x-1000,gripPt.y-1000)]});
+  app.input({type:'up',points:[],changed:[pt(gripPt.x-1000,gripPt.y-1000)]});
+
+  order.length=0;
+  stage.begin();app.draw();
+  fl=board.trayLayout();
+  assert.equal(fl.r.x,8,'floating tray rests in top-left corner over gift and diagnostics');
+  assert.equal(fl.r.y,app.roomHeaderTop()+58);
+  assert.equal(order.at(-1),'trayOverlay','tray overlay paints last above every room HUD control');
+  for(const hud of ['topBar','toolColumn','gift','lock','chatBubble','diagnostics']){
+   assert.ok(order.indexOf(hud)>=0&&order.indexOf(hud)<order.indexOf('trayOverlay'),`trayOverlay paints above ${hud}`);
+  }
+
+  // 1. Tapping floating tray's × (which sits directly on top of 礼包) closes the tray instead of opening tasks!
+  const closePt=centerOf(fl,fl.close);
+  assert.equal(stage.hasHit(closePt.x,closePt.y),true,'setup: underlying gift hit box sits directly behind floating tray ×');
+  app.input({type:'down',points:[pt(closePt.x,closePt.y)],changed:[pt(closePt.x,closePt.y)]});
+  app.input({type:'up',points:[],changed:[pt(closePt.x,closePt.y)]});
+  assert.equal(board.trayOpen,false,'tapping × over gift closes the tray');
+  assert.equal(app.route,'room','underlying gift does not hijack the tap or navigate away');
+  assert.equal(app.modal,null,'underlying gift does not open the floating tasks modal');
+
+  // 2. Re-open floating tray over 诊断: tapping a left piece or ⊟ 固定 (directly over the 诊断 pill) hits the tray, not 诊断!
+  board.trayOpen=true;
+  app.trayFloatSize=0;
+  stage.begin();app.draw();
+  fl=board.trayLayout();
+  const diagCellPt={x:fl.r.x+7+fl.cellW*0.5,y:fl.r.y+fl.top+fl.padTop+fl.cellH*1.5};
+  assert.equal(stage.hasHit(diagCellPt.x,diagCellPt.y),true,'setup: underlying diagnostics pill sits directly behind floating tray left piece');
+  app.input({type:'down',points:[pt(diagCellPt.x,diagCellPt.y)],changed:[pt(diagCellPt.x,diagCellPt.y)]});
+  app.input({type:'up',points:[],changed:[pt(diagCellPt.x,diagCellPt.y)]});
+  assert.equal(app.adminDiagExpanded,false,'tapping floating tray piece over diagnostics never expands diagnostics');
+  assert.notEqual(board.focusedPiece,null,'tapping floating tray piece over diagnostics locates that tray piece');
+
+  const modePt=centerOf(fl,fl.mode);
+  assert.equal(stage.hasHit(modePt.x,modePt.y),true,'setup: underlying diagnostics pill sits directly behind floating tray ⊟ 固定');
+  app.input({type:'down',points:[pt(modePt.x,modePt.y)],changed:[pt(modePt.x,modePt.y)]});
+  app.input({type:'up',points:[],changed:[pt(modePt.x,modePt.y)]});
+  assert.equal(board.trayLandscapeMode,'dock','tapping ⊟ 固定 over diagnostics switches tray to dock');
+  assert.equal(app.adminDiagExpanded,false,'underlying diagnostics pill does not steal the tap');
+
+  // 3. Docked tray ALSO paints above 原图 thumbnail and beats it on touch when 原图 is dragged underneath the docked tray.
+  stage.begin();app.draw();
+  const docked=board.trayLayout();
+  const cardMid={x:docked.r.x+docked.r.w/2,y:docked.r.y+docked.top+docked.card.h/2};
+  board.previewThumb={x:cardMid.x-30,y:cardMid.y-20,w:60,h:40};
+  board.input({type:'down',points:[pt(cardMid.x,cardMid.y)],changed:[pt(cardMid.x,cardMid.y)]});
+  board.input({type:'up',points:[],changed:[pt(cardMid.x,cardMid.y)]});
+  assert.equal(board.previewZoomed,false,'docked tray beats an underlying 原图 thumbnail on touch');
+
+  // 4. When the tray no longer covers 礼包, tapping 礼包 still works normally (opens tasks modal in landscape).
+  stage.begin();app.draw();
+  const giftTap={x:24,y:app.roomHeaderTop()+58+20};
+  assert.equal(board.trayCapturesPoint(giftTap,false),false,'gift is uncovered once tray is docked at bottom');
+  app.input({type:'down',points:[pt(giftTap.x,giftTap.y)],changed:[pt(giftTap.x,giftTap.y)]});
+  app.input({type:'up',points:[],changed:[pt(giftTap.x,giftTap.y)]});
+  assert.equal(app.modal==='tasks'||app.route==='tasks',true,'uncovered gift icon opens tasks normally');
+
+  // 5. While a modal (e.g. settings) is open, the modal still beats the tray on touch.
+  app.route='room';
+  app.trayLandscapeMode='float';
+  app.showModal('settings');
+  stage.begin();app.draw();
+  assert.equal(app.trayClaimsPoint(closePt.x,closePt.y),false,'open modal blocks tray clicks cleanly');
+ }finally{
+  app?.leaveRoom();
+  globalThis.window=prevWindow;
+  globalThis.document=prevDoc;
+ }
+});
