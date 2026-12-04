@@ -79,21 +79,29 @@ test('原图小窗 respects the floating landscape header top inset and re-clamp
  board.destroy();
 });
 
-test('a moved 原图小窗 stays on top of the open tray and can always be dragged off it; Escape/cancel cleanly ends drag',async()=>{
+test('open tray stays on top of an overlapped 原图小窗; closing the tray lets it drag freely and Escape cleanly ends drag',async()=>{
  const {p,board}=await setup({rect:{x:0,y:80,w:900,h:600}});
  board.trayOpen=true;board.draw(p.ctx);
  const tray=board.trayFrame,initial={...board.previewThumb},s={id:1,x:initial.x+initial.w/2,y:initial.y+initial.h/2};
- // Drag the thumbnail right onto the open tray area.
+ // Drag the thumbnail down into the open tray area.
  const ontoTray={id:1,x:tray.x+tray.w/2,y:tray.y+tray.h/2};
  down(board,s);move(board,ontoTray);up(board,ontoTray);board.draw(p.ctx);
  const onTray={...board.previewThumb};
- assert.ok(onTray.y+onTray.h>tray.y,'thumbnail can be moved anywhere in the room, including over the tray');
+ assert.ok(onTray.y+onTray.h>tray.y,'thumbnail can be moved anywhere in the room, including behind the tray');
 
- // Grabbing the thumbnail while over the tray moves the thumbnail instead of grabbing a tray piece.
- const grab={id:2,x:onTray.x+onTray.w/2,y:onTray.y+onTray.h/2},backUp={id:2,x:grab.x,y:board.rect.y+120};
+ // While the open tray covers the thumbnail, touching the overlapped tray area hits the tray rather than the underlying thumbnail.
+ const overlapPt={id:2,x:onTray.x+onTray.w/2,y:onTray.y+onTray.h/2};
+ down(board,overlapPt);
+ assert.equal(board.thumbTouch,null,'overlapped open tray beats the underlying thumbnail on touch');
+ assert.notEqual(board.trayTouch,null,'tray handles touches on its visible surface');
+ up(board,overlapPt);
+
+ // Closing the tray uncovers the thumbnail so it can be dragged back up, and Escape cleanly ends the drag.
+ board.trayOpen=false;board.draw(p.ctx);
+ const grab={id:3,x:onTray.x+onTray.w/2,y:onTray.y+onTray.h/2},backUp={id:3,x:grab.x,y:board.rect.y+120};
  down(board,grab);move(board,backUp);
- assert.equal(board.trayTouch,null,'tray does not hijack the thumbnail');
- assert.equal(board.drag,null,'no piece pulled from tray');
+ assert.notEqual(board.thumbTouch,null,'uncovered thumbnail drags cleanly');
+ assert.equal(board.drag,null,'dragging thumbnail does not drag board pieces');
  board.input({type:'key',key:'Escape',keyDown:true,points:[],changed:[]});
  assert.equal(board.thumbTouch,null,'Escape cleanly ends an active thumbnail drag');
  board.draw(p.ctx);
