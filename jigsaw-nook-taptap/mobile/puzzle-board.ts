@@ -1193,6 +1193,16 @@ export class PuzzleBoard implements RoomTable {
   const on=(b:Rect,extra:number)=>inside(p,{x:v.r.x+b.x,y:v.r.y+b.y-extra,w:b.w,h:b.h+extra});
   return on(v.close,0)||on(v.hand,reach)||(!!v.mode&&on(v.mode,reach))||on(v.pager,reach);
  }
+ /** True when screen point `p` hits an active topmost tray surface (or zoomed reference lightbox),
+  * so room HUD controls drawn underneath never steal its touches or wheel events. */
+ trayCapturesPoint(p:{x:number;y:number},includeReach=false){
+  if(this.destroyed||!this.rect.w)return false;
+  if(this.previewLarge&&this.ready)return inside(p,this.rect);
+  if(!this.tray)return false;
+  const pt:Point={id:0,x:p.x,y:p.y};
+  if(this.activeTrayReturn())return this.inTrayReturnZone(pt);
+  return this.hitTraySurface(pt,this.trayLayout(),includeReach);
+ }
  private clampTrayFloatPos(x:number,y:number,w:number,h:number){
   const r=this.rect,topClear=Math.max(6,this.previewTopInset),minX=r.x+8,maxX=Math.max(minX,r.x+r.w-w-8),minY=r.y+topClear,maxY=Math.max(minY,r.y+r.h-h-TRAY_LANDSCAPE_BOTTOM);
   return{x:Math.max(minX,Math.min(maxX,x)),y:Math.max(minY,Math.min(maxY,y))};
@@ -1336,7 +1346,7 @@ export class PuzzleBoard implements RoomTable {
     return true;
    }
    if(input.type!=='down'||input.pan||this.pointers.size||this.trayTouch||this.minimapTouch!==null||this.rotateTouch!==null||!this.preview||!this.previewThumb)return false;
-   const p=input.changed[0];if(!p||!inside(p,this.previewThumb)||(this.trayFloating&&!this.trayDrag&&inside(p,this.trayLayout().r)))return false;
+   const p=input.changed[0];if(!p||!inside(p,this.previewThumb)||(this.tray&&!this.activeTrayReturn()&&this.hitTraySurface(p,this.trayLayout(),false)))return false;
    this.thumbTouch={id:p.id,x:p.x,y:p.y,ox:this.previewThumb.x,oy:this.previewThumb.y,moved:false};return true;
   }
   if(input.type==='wheel'){const p=input.changed[0],delta=input.deltaY??0;if(!p||!Number.isFinite(delta)||delta===0)return true;this.previewView=this.zoomPreviewAt(this.previewView,p,p,this.previewView.z*Math.exp(-Math.max(-1000,Math.min(1000,delta))*.0018));this.changed();return true;}
@@ -2272,7 +2282,7 @@ export class PuzzleBoard implements RoomTable {
   const surface=this.buildStaticSurface(ctx,now,transform,width,height,baseKey,required);
   this.idleSurface=surface;return surface;
  }
- draw(ctx:CanvasRenderingContext2D){
+ draw(ctx:CanvasRenderingContext2D,options?:{deferTray?:boolean}){
   this.pruneFocus();
   this.pruneTrayPulled();
   this.pruneHints();
@@ -2311,16 +2321,22 @@ export class PuzzleBoard implements RoomTable {
   if(this.drawDecoration&&decorations.length){ctx.save();ctx.beginPath();ctx.rect(r.x,r.y,r.w,r.h);ctx.clip();for(const d of decorations)this.drawDecoration(d.value,d.rect);ctx.restore();}
   this.drawRotateButton(ctx);
   this.drawMinimap(ctx,now);
-  const floatTop=this.trayFloating;
-  if(this.tray&&!floatTop)this.drawTray(ctx);
   this.previewThumb=null;
   const thumb=this.preview&&this.ready&&!this.previewLarge?this.thumbLayout():null;
   if(thumb){const maxW=thumb.w,height=thumb.h,top=thumb.top,left=thumb.right-maxW-6,boxW=maxW+6,boxH=height+6,dragging=!!this.thumbTouch?.moved,thumbSource=this.cachedPreviewThumb(ctx,maxW,height)??this.picture;ctx.save();if(dragging){ctx.fillStyle='rgba(60,40,34,.18)';ctx.fillRect(left+2,top+3,boxW,boxH);}ctx.fillStyle=colors.preview;ctx.fillRect(left,top,boxW,boxH);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='medium';ctx.drawImage(thumbSource,left+3,top+3,maxW,height);ctx.strokeStyle=dragging?'#8c3b4f':colors.previewLine;ctx.lineWidth=dragging?2:1;ctx.strokeRect(left,top,boxW,boxH);
    // A magnifier in the corner says the thumbnail opens a large, zoomable view.
    const mx=left+3+11,my=top+height-8;ctx.fillStyle='rgba(255,250,243,.92)';ctx.beginPath();ctx.arc(mx,my,9,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#5b4337';ctx.lineWidth=1.6;ctx.beginPath();ctx.arc(mx-1.5,my-1.5,4,0,Math.PI*2);ctx.moveTo(mx+1.5,my+1.5);ctx.lineTo(mx+5,my+5);ctx.stroke();
    ctx.restore();this.previewThumb={x:left,y:top,w:boxW,h:boxH};}
-  if(this.tray&&floatTop)this.drawTray(ctx);
+  if(!options?.deferTray)this.drawTrayOverlay(ctx);
+ }
+ /** Paints the open piece tray (docked or floating), any piece currently dragged over its return zone,
+  * and the zoomed reference modal as the topmost room layer above all room HUD controls. */
+ drawTrayOverlay(ctx:CanvasRenderingContext2D){
+  if(this.destroyed||!this.rect.w)return;
+  const now=Date.now(),density=this.canvasDensity(ctx),liftAboveTray=this.activeTrayReturn()?.id;
+  if(this.tray)this.drawTray(ctx);
   if(liftAboveTray!==undefined){
+   const {rect:r,camera:cam}=this;
    // Keep the piece pulled out of the tray vivid above the translucent return zone (docked or floating).
    ctx.save();ctx.beginPath();ctx.rect(r.x,r.y,r.w,r.h);ctx.clip();ctx.translate(r.x+cam.x,r.y+cam.y);ctx.scale(cam.z,cam.z);
    this.drawPieceGroups(ctx,now,undefined,liftAboveTray,'all',this,density);ctx.restore();
