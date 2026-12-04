@@ -10,7 +10,7 @@ import {gestureFrameSample,type GestureFrame} from '../lib/puzzle-gesture-cache'
 import {MergeHolderLog,detectTeamMerges} from '../lib/team-merge';
 import {fadePixels,seededTilts,readWindSave,writeWindSave,windStorageKey,dropJoinsShadow,safeDropOffset,type BoardVariant} from './story-variants';
 import {computeDragOffsetScreen,DRAG_OFFSET_RAMP_MS,OFF_DRAG_OFFSET,type DragOffsetConfig} from './drag-offset';
-import {DEFAULT_TRAY_FLOAT_SIZE,flipTrayHand,flipTrayLandscapeMode,normalizeTrayFloatSize,type TrayHand,type TrayLandscapeMode} from './tray-preferences';
+import {DEFAULT_TRAY_FLOAT_SIZE,DEFAULT_TRAY_SWIPE,flipTrayHand,flipTrayLandscapeMode,normalizeTrayFloatSize,type TrayHand,type TrayLandscapeMode} from './tray-preferences';
 export type {TrayHand,TrayLandscapeMode} from './tray-preferences';
 
 type Command={op:'M'|'L'|'C'|'Z';args:number[]};
@@ -213,6 +213,9 @@ export class PuzzleBoard implements RoomTable {
  onTrayFloatSizeChange:((size:number)=>void)|null=null;
  /** Player-dragged floating tray top-left offset relative to this.rect; null keeps bottom-right corner. */
  trayFloatPos:{x:number;y:number}|null=null;
+ /** Allow horizontal swipes inside the tray to flip pages; when false, drags pull pieces out and only ‹ / 下页 turn pages. */
+ traySwipeEnabled=DEFAULT_TRAY_SWIPE;
+ onTraySwipeChange:((enabled:boolean)=>void)|null=null;
  /** Hide loose unplaced desktop pieces while the tray is open (except focused, dragged, owned, or hinted pieces). */
  trayHidesLoose=true;
  get trayFloating(){return this.tray&&this.rect.w>this.rect.h&&this.trayLandscapeMode==='float';}
@@ -1154,21 +1157,24 @@ export class PuzzleBoard implements RoomTable {
   const r={x:rx,y:ry,w,h:height};
   const btnH=floating?22:compact?20:27,btnY=floating?Math.round((top-btnH)/2):compact?2:3;
   const closeW=floating?26:compact?34:32;
-  const handW=floating?(w>=355?58:w>=290?44:30):compact?64:w>=350?58:46;
+  const handW=floating?(w>=355?58:w>=290?44:28):compact?64:w>=350?58:46;
   const prevW=floating?(w>=310?44:30):compact?56:44;
   const labelW=floating?(w>=300?34:28):compact?40:36;
-  const nextW=floating?(w>=300?54:44):compact?70:64;
+  const nextW=floating?(w>=300?54:w>=260?44:40):compact?70:64;
+  const ctrlGap=floating?(w>=260?4:3):6;
   let close:Rect,hand:Rect,prev:Rect,next:Rect;
   if(this.trayHand==='left'){
    prev={x:4,y:btnY,w:prevW,h:btnH};next={x:prev.x+prev.w+labelW,y:btnY,w:nextW,h:btnH};
-   close={x:w-4-closeW,y:btnY,w:closeW,h:btnH};hand={x:close.x-(floating?4:6)-handW,y:btnY,w:handW,h:btnH};
+   close={x:w-4-closeW,y:btnY,w:closeW,h:btnH};hand={x:close.x-ctrlGap-handW,y:btnY,w:handW,h:btnH};
   }else{
-   close={x:4,y:btnY,w:closeW,h:btnH};hand={x:close.x+close.w+(floating?4:6),y:btnY,w:handW,h:btnH};
+   close={x:4,y:btnY,w:closeW,h:btnH};hand={x:close.x+close.w+ctrlGap,y:btnY,w:handW,h:btnH};
    next={x:w-4-nextW,y:btnY,w:nextW,h:btnH};prev={x:next.x-labelW-prevW,y:btnY,w:prevW,h:btnH};
   }
+  const swipeW=floating?(w>=325?56:w>=268?48:30):compact?(w>=580?86:64):(w>=360?64:56);
+  const swipe:Rect={x:this.trayHand==='left'?next.x+next.w+ctrlGap:prev.x-ctrlGap-swipeW,y:btnY,w:swipeW,h:btnH};
   let mode:Rect|null=null,grip:Rect|null=null,slider:Rect|null=null;
   if(floating){
-   const gx0=this.trayHand==='left'?next.x+next.w+4:hand.x+hand.w+4,gx1=this.trayHand==='left'?hand.x-4:prev.x-4;
+   const gx0=this.trayHand==='left'?swipe.x+swipe.w+ctrlGap:hand.x+hand.w+ctrlGap,gx1=this.trayHand==='left'?hand.x-ctrlGap:swipe.x-ctrlGap;
    if(gx1-gx0>=18)grip={x:gx0,y:btnY+1,w:gx1-gx0,h:btnH-2};
    const fy=Math.round(height-foot),modeW=w>=290?64:54;
    mode={x:5,y:fy+2,w:modeW,h:Math.max(18,foot-4)};
@@ -1181,8 +1187,8 @@ export class PuzzleBoard implements RoomTable {
   const card:Rect=floating?{x:0,y:0,w,h:height}:{x:0,y:top,w,h:Math.max(1,height-top)};
   const pager:Rect={x:prev.x,y:prev.y,w:next.x+next.w-prev.x,h:prev.h};
   const pageSize=Math.max(1,columns*rows),groups=this.trayGroups(),start=this.trayStart(groups,pageSize),page=Math.ceil(start/pageSize),pages=Math.max(1,page+Math.ceil((groups.length-start)/pageSize));
-  // Pager and hand-swap buttons extend above docked trays so touch targets stay at least 44 pt tall.
-  return{r,top,foot,padTop,padBottom,card,pager,reach:floating?0:Math.max(TRAY_PAGER_REACH,44-btnH),floating,columns,rows,pageSize,groups,start,page,pages,cellW,cellH,compact,close,hand,mode,grip,slider,prev,next};
+  // Pager, swipe toggle, and hand-swap buttons extend above docked trays so touch targets stay at least 44 pt tall.
+  return{r,top,foot,padTop,padBottom,card,pager,swipe,reach:floating?0:Math.max(TRAY_PAGER_REACH,44-btnH),floating,columns,rows,pageSize,groups,start,page,pages,cellW,cellH,compact,close,hand,mode,grip,slider,prev,next};
  }
  /** True when screen point `p` lands on an opaque tray region (pieces card or floating header controls).
   * The transparent center gap above a docked tray passes sight and touches through to the board underneath. */
@@ -1191,7 +1197,7 @@ export class PuzzleBoard implements RoomTable {
   if(inside(p,{x:v.r.x+v.card.x,y:v.r.y+v.card.y,w:v.card.w,h:v.card.h}))return true;
   const reach=includeReach?v.reach:0;
   const on=(b:Rect,extra:number)=>inside(p,{x:v.r.x+b.x,y:v.r.y+b.y-extra,w:b.w,h:b.h+extra});
-  return on(v.close,0)||on(v.hand,reach)||(!!v.mode&&on(v.mode,reach))||on(v.pager,reach);
+  return on(v.close,0)||on(v.hand,reach)||(!!v.mode&&on(v.mode,reach))||on(v.swipe,reach)||on(v.pager,reach);
  }
  /** True when screen point `p` hits an active topmost tray surface (or zoomed reference lightbox),
   * so room HUD controls drawn underneath never steal its touches or wheel events. */
@@ -1243,6 +1249,11 @@ export class PuzzleBoard implements RoomTable {
   const next=flipTrayLandscapeMode(this.trayLandscapeMode);
   this.trayLandscapeMode=next;
   this.onTrayLandscapeModeChange?.(next);
+ }
+ private toggleTraySwipe(){
+  const next=!this.traySwipeEnabled;
+  this.traySwipeEnabled=next;
+  this.onTraySwipeChange?.(next);
  }
  /** The open tray's screen rect as drawn now (the strip during a drag-out), or null while it is closed. */
  get trayFrame():Rect|null{return this.tray?this.trayLayout().r:null;}
@@ -1502,25 +1513,25 @@ export class PuzzleBoard implements RoomTable {
     if(input.type==='move'&&p){
      // Once a long press lifted the piece, any movement pulls it out onto the table.
      if(touch.lifted&&touch.group!==undefined&&moved>0){this.endTrayTouch();this.beginTrayDrag(touch.group,p,this.isTouchPointer(input));this.changed();return true;}
-     if(touch.swiping){
+     if(this.traySwipeEnabled&&touch.swiping){
       if(!touch.turned&&Math.abs(dx)>=TRAY_SWIPE_PX){touch.turned=true;this.turnTrayPage(dx<0?1:-1);this.changed();}
       return true;
      }
      const v=this.trayLayout();
-     const horizontal=Math.abs(dx)>=DRAG_SLOP&&Math.abs(dx)>Math.abs(dy)*(touch.group!==undefined?1.6:1.3)&&(touch.group===undefined||p.y>=v.r.y+v.top-4);
+     const horizontal=this.traySwipeEnabled&&Math.abs(dx)>=DRAG_SLOP&&Math.abs(dx)>Math.abs(dy)*(touch.group!==undefined?1.6:1.3)&&(touch.group===undefined||p.y>=v.r.y+v.top-4);
      if(horizontal){
       touch.swiping=true;touch.action=null;this.stopTrayLift(touch);
       if(!touch.turned&&Math.abs(dx)>=TRAY_SWIPE_PX){touch.turned=true;this.turnTrayPage(dx<0?1:-1);this.changed();}
       return true;
      }
-     // Diagonal/upward slide off a cell pulls that group out onto the table.
+     // Diagonal/upward slide (or any slide when horizontal swipe paging is off) pulls that group out onto the table.
      if(touch.group!==undefined&&moved>=DRAG_SLOP){this.endTrayTouch();this.beginTrayDrag(touch.group,p,this.isTouchPointer(input));this.changed();return true;}
     }
     if(moved>9){touch.action=null;this.stopTrayLift(touch);}
     if(input.type==='up'){
      const lifted=input.changed.some(q=>q.id===touch.id);
      if(lifted||!input.points.some(q=>q.id===touch.id)){
-      const swipeFlip=lifted&&touch.swiping&&!touch.turned&&Math.abs(dx)>=20?dx:0;
+      const swipeFlip=this.traySwipeEnabled&&lifted&&touch.swiping&&!touch.turned&&Math.abs(dx)>=20?dx:0;
       const action=!lifted||touch.swiping?null:touch.action;
       this.endTrayTouch();
       if(swipeFlip)this.turnTrayPage(swipeFlip<0?1:-1);
@@ -1550,6 +1561,7 @@ export class PuzzleBoard implements RoomTable {
   if(on(v.close))action=()=>{this.trayOpen=false;};
   else if(on(v.hand))action=()=>{this.toggleTrayHand();};
   else if(onMode)action=()=>{this.toggleTrayLandscapeMode();};
+  else if(on(v.swipe))action=()=>{this.toggleTraySwipe();};
   else if(on(v.next)){if(v.page<v.pages-1)action=()=>{this.turnTrayPage(1);};}
   else if(on(v.prev)){if(v.start>0)action=()=>{this.turnTrayPage(-1);};}
   else if(v.floating&&v.slider&&ly>=v.r.h-v.foot&&lx>=v.slider.x-16){
@@ -1590,6 +1602,26 @@ export class PuzzleBoard implements RoomTable {
   if(border){roomRoundPath(ctx,rect,radius);ctx.strokeStyle=border;ctx.lineWidth=1;ctx.stroke();}
   ctx.font=font;ctx.fillStyle=ink;ctx.fillText(label,rect.x+(rect.w-ctx.measureText(label).width)/2,rect.y+(rect.h-fontSize)/2-(fontSize>13?1:0));
  }
+ private drawTraySwipePill(ctx:CanvasRenderingContext2D,rect:Rect,colors:ReturnType<typeof boardThemeColors>,label:string,fontSize:number,shadowColor?:string,radius=7){
+  const enabled=this.traySwipeEnabled,fill=enabled?colors.traySwipeOn:colors.traySwipeOff,border=enabled?colors.traySwipeOnLine:colors.traySwipeOffLine,ink=enabled?colors.traySwipeOnInk:colors.traySwipeOffInk;
+  if(shadowColor){
+   ctx.save();ctx.shadowColor=shadowColor;ctx.shadowBlur=4;ctx.shadowOffsetX=0;ctx.shadowOffsetY=1.5;
+   roomRoundPath(ctx,rect,radius);ctx.fillStyle=fill;ctx.fill();ctx.restore();
+   ctx.shadowBlur=0;ctx.shadowColor='rgba(0,0,0,0)';ctx.shadowOffsetX=0;ctx.shadowOffsetY=0;
+  }else{roomRoundPath(ctx,rect,radius);ctx.fillStyle=fill;ctx.fill();}
+  roomRoundPath(ctx,rect,radius);ctx.strokeStyle=border;ctx.lineWidth=enabled?1.2:1;ctx.stroke();
+  ctx.font=`bold ${fontSize}px sans-serif`;
+  const tw=ctx.measureText(label).width,showDot=rect.w>=44;
+  if(showDot){
+   const dotR=2.7,gap=4,totalW=dotR*2+gap+tw,startX=rect.x+Math.max(4,(rect.w-totalW)/2),cy=rect.y+rect.h/2;
+   ctx.beginPath();ctx.arc(startX+dotR,cy,dotR,0,Math.PI*2);
+   if(enabled){ctx.fillStyle=colors.traySwipeOnDot;ctx.fill();}
+   else{ctx.strokeStyle=colors.traySwipeOffInk;ctx.lineWidth=1.3;ctx.stroke();}
+   ctx.fillStyle=ink;ctx.fillText(label,startX+dotR*2+gap,rect.y+(rect.h-fontSize)/2);
+  }else{
+   ctx.fillStyle=ink;ctx.fillText(label,rect.x+(rect.w-tw)/2,rect.y+(rect.h-fontSize)/2);
+  }
+ }
  private traySurfaceKey(v:ReturnType<PuzzleBoard['trayLayout']>,sx:number,sy:number,now:number){
   const visible=v.groups.slice(v.start,v.start+v.pageSize),fade=this.variant?.kind==='fade'&&!!this.grayAtlas,wind=this.variant?.kind==='wind';
   let cells='';
@@ -1599,7 +1631,7 @@ export class PuzzleBoard implements RoomTable {
    cells+=`${g.id}:${id}:${g.pieces.length}:${owned}${lifted}${focused}${faded}:${angle}|`;
   }
   const empty=v.groups.length?'':this.state.groups.some(g=>!g.locked&&visibleGroup(g,this.pieces,this.edges))?'L':'D';
-  return `${this.imageSerial}|${this.ready?1:0}|${this.atlas?1:0}|${this.grayAtlas?1:0}|${this.currentTheme}|${v.floating?1:0}|${v.compact?1:0}|${v.r.w.toFixed(2)}x${v.r.h.toFixed(2)}|${v.top}|${v.foot}|${v.padTop}:${v.padBottom}|${v.columns}x${v.rows}|${v.start}|${v.page}/${v.pages}|${this.trayHand}|${v.floating?normalizeTrayFloatSize(this.trayFloatSize):0}|${sx}|${sy}|${empty}#${cells}`;
+  return `${this.imageSerial}|${this.ready?1:0}|${this.atlas?1:0}|${this.grayAtlas?1:0}|${this.currentTheme}|${v.floating?1:0}|${v.compact?1:0}|${v.r.w.toFixed(2)}x${v.r.h.toFixed(2)}|${v.top}|${v.foot}|${v.padTop}:${v.padBottom}|${v.columns}x${v.rows}|${v.start}|${v.page}/${v.pages}|${this.trayHand}|${this.traySwipeEnabled?1:0}|${v.floating?normalizeTrayFloatSize(this.trayFloatSize):0}|${sx}|${sy}|${empty}#${cells}`;
  }
  private paintTrayBody(ctx:CanvasRenderingContext2D,v:ReturnType<PuzzleBoard['trayLayout']>,zoom:number,colors:ReturnType<typeof boardThemeColors>,now:number,density:number,ox:number,oy:number,budget:TrayTileBudget){
   const r=v.r,cardRadius=v.compact?8:10;
@@ -1633,9 +1665,11 @@ export class PuzzleBoard implements RoomTable {
   const at=(b:Rect):Rect=>({x:r.x+b.x,y:r.y+b.y,w:b.w,h:b.h});
   const canPrev=v.start>0,canNext=v.page<v.pages-1,handLabel=v.floating?(r.w>=355?(this.trayHand==='left'?'⇄ 右手':'⇄ 左手'):r.w>=290?(this.trayHand==='left'?'⇄右':'⇄左'):'⇄'):v.compact||r.w>=350?(this.trayHand==='left'?'⇄ 右手':'⇄ 左手'):(this.trayHand==='left'?'⇄右':'⇄左');
   const prevLabel=v.floating?(r.w>=310?'‹ 上页':'‹'):v.compact?'‹ 上页':'‹',nextLabel=v.floating&&r.w<300?'下页':'下页 ›';
+  const swipeLabel=v.floating?(v.swipe.w>=48?(this.traySwipeEnabled?'横划开':'横划关'):(this.traySwipeEnabled?'划开':'划关')):v.compact&&v.swipe.w>=80?(this.traySwipeEnabled?'横划翻页开':'横划翻页关'):(this.traySwipeEnabled?'横划开':'横划关');
   if(v.floating){
    this.drawTrayPill(ctx,at(v.close),colors.trayCell,colors.trayLine,'×',colors.trayInk,'bold 16px sans-serif',16);
    this.drawTrayPill(ctx,at(v.hand),colors.trayCell,colors.trayLine,handLabel,colors.trayInk,'bold 11px sans-serif',11);
+   this.drawTraySwipePill(ctx,at(v.swipe),colors,swipeLabel,v.swipe.w>=48?10:9.5,undefined,7);
    this.drawTrayPill(ctx,at(v.prev),canPrev?colors.trayCell:null,canPrev?colors.trayLine:colors.trayDisabled,prevLabel,canPrev?colors.trayInk:colors.trayDisabled,prevLabel==='‹'?'bold 16px sans-serif':'bold 11px sans-serif',prevLabel==='‹'?16:11);
    ctx.font='bold 11px sans-serif';ctx.fillStyle=colors.trayInk;const label=`${v.page+1}/${v.pages}`;ctx.fillText(label,r.x+(v.prev.x+v.prev.w+v.next.x-ctx.measureText(label).width)/2,r.y+v.prev.y+(v.prev.h-11)/2);
    this.drawTrayPill(ctx,at(v.next),canNext?colors.trayPrimary:null,canNext?colors.trayPrimaryLine:colors.trayDisabled,nextLabel,canNext?colors.trayPrimaryInk:colors.trayDisabled,'bold 11.5px sans-serif',11.5);
@@ -1663,6 +1697,7 @@ export class PuzzleBoard implements RoomTable {
    this.drawTrayPill(ctx,at(v.close),colors.trayHeader,colors.trayLine,'×',colors.trayInk,v.compact?'bold 14px sans-serif':'bold 15px sans-serif',v.compact?14:15,shadow,8);
    this.drawTrayPill(ctx,at(v.hand),colors.trayHeader,colors.trayLine,handLabel,colors.trayInk,'bold 11px sans-serif',11,shadow,8);
    if(v.mode)this.drawTrayPill(ctx,at(v.mode),colors.trayMode,colors.trayModeLine,r.w>=540?'⊞ 悬浮框':'⊞ 小框',colors.trayModeInk,'bold 11px sans-serif',11,shadow,8);
+   this.drawTraySwipePill(ctx,at(v.swipe),colors,swipeLabel,v.compact?10:10.5,shadow,8);
    const cap=at(v.pager);
    ctx.save();ctx.shadowColor=shadow;ctx.shadowBlur=4;ctx.shadowOffsetX=0;ctx.shadowOffsetY=1.5;
    roomRoundPath(ctx,cap,8);ctx.fillStyle=colors.trayHeader;ctx.fill();ctx.restore();

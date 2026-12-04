@@ -46,7 +46,7 @@ import {LagMonitor,PLAYER_QQ_GROUP,PLAYER_QQ_GROUP_COPY_HINT,deviceEnvironmentSu
 import {WELCOME_ENABLED_KEY,WELCOME_STORAGE_KEY,pickWelcomeLine,readWelcomeRecord,welcomeDue,welcomeSlot,welcomeSlotKey,welcomeStart,welcomeTieIn,type WelcomeSlot,type WelcomeTieIn} from './welcome-greeting';
 import {CONNECTION_NOTICE_DISCONNECT_MS,isConnectivityFailure,routeHostLabel,storageApiScope,type ServerRouteKind} from './server-routes';
 import {DEFAULT_DRAG_OFFSET,OFF_DRAG_OFFSET,dragOffsetSummary,normalizeDragOffsetConfig,readDragOffsetPreference,saveDragOffsetPreference,type DragOffsetConfig} from './drag-offset';
-import {DEFAULT_TRAY_FLOAT_SIZE,readTrayFloatSizePreference,readTrayHandPreference,readTrayLandscapeModePreference,saveTrayFloatSizePreference,saveTrayHandPreference,saveTrayLandscapeModePreference,type TrayHand,type TrayLandscapeMode} from './tray-preferences';
+import {DEFAULT_TRAY_FLOAT_SIZE,DEFAULT_TRAY_SWIPE,readTrayFloatSizePreference,readTrayHandPreference,readTrayLandscapeModePreference,readTraySwipePreference,saveTrayFloatSizePreference,saveTrayHandPreference,saveTrayLandscapeModePreference,saveTraySwipePreference,type TrayHand,type TrayLandscapeMode} from './tray-preferences';
 
 import {type AlbumFilter,type AppHost,type Direction,type PerformanceMode,type Modal,type PrivacyRequest,type RecentPlayer,type RoomListing,type PublicMessage,type SharedPhoto,type WebPage,type ListView,directions,themeOptions,counts,contentMaxWidth,settingsTipKey,phrases,NEWER_PHRASE_ID,photoMap,packed,errorText,taskCoinsText,clamp,seatLimit,VIEW_LOCK_KEY,LOCK_BUTTON_KEY,MINIMAP_KEY,TEAMMATE_SOUND_KEY,ADMIN_DIAG_KEY,WECHAT_PACKAGE_VERSION,CHAT_BUBBLE_ARM_MS,ORGANIZE_CONFIRM_MS,inside,roomListKey,messageListKey} from './panels/shared';
 import {drawSavedRoomPanel,drawHistoryGridPanel,drawHistoryPreviewPanel,drawHistoryWindowPanel,drawRedeemPanel,drawWeeklyGiftPanel,drawLoginLogPanel,drawPrivacyChoicePanel,drawPolicyPanel,drawWelcomeHeroPanel,drawWelcomeArtPanel,drawWelcomePanel,drawOrientationPickerPanel,drawCustomUploadNoticePanel,drawConnectionNoticePanel} from './panels/modals-panel';
@@ -59,7 +59,7 @@ import {drawRoomPanelView,drawDesktopToolsPanel,drawToolColumnPanel,drawLandscap
 import {storyCompletionLinesPanel,drawCompletionTransitionPanel,drawSettleButtonPanel,drawCompletionSeatPanel,drawCompletionSeatsPanel,drawCompletionPicturePanel,drawCompletionBarPanel,drawCompletionContentPanel,drawLandscapeCompletionPanel,drawCompletionEffectsPanel} from './panels/completion-panel';
 
 /** Shown under 更多 so testers can tell which package they are running; bump it with every TapTap package. */
-const CLIENT_PACKAGE_VERSION='v53.60';
+const CLIENT_PACKAGE_VERSION='v53.61';
 /** Server /api/mobile/gifts/open validates 1..20 gifts per request; larger bulk opens are split into sequential batches. */
 const GIFT_OPEN_BATCH_LIMIT=20;
 
@@ -166,6 +166,7 @@ export class GameApp{
  private trayHand:TrayHand='right';
  private trayLandscapeMode:TrayLandscapeMode='dock';
  private trayFloatSize=DEFAULT_TRAY_FLOAT_SIZE;
+ private traySwipeEnabled=DEFAULT_TRAY_SWIPE;
  private lagMonitor?:LagMonitor;
  private get lag(){return this.lagMonitor??=new LagMonitor();}
  private get communityGroupVisible(){return this.platform.config?.id!=='wechat';}
@@ -303,6 +304,7 @@ export class GameApp{
   this.trayHand=readTrayHandPreference(platform.storage);
   this.trayLandscapeMode=readTrayLandscapeModePreference(platform.storage);
   this.trayFloatSize=readTrayFloatSizePreference(platform.storage);
+  this.traySwipeEnabled=readTraySwipePreference(platform.storage);
   this.audioSettings=new AudioSettings(platform);
   this.telemetry=platform.createTelemetry?.();
   this.social=new SocialPanel(client,{invalidate:()=>this.invalidate(),note:message=>this.note(message),joinRoom:(id,invite)=>this.enterRoom(id,invite),room:()=>this.socialRoom(),snapshot:state=>this.socialSnapshot(state)});
@@ -1142,7 +1144,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
   }
   const board=new PuzzleBoard(this.platform,room.state,this.invalidate);board.trayKey=room.snapshot.id;this.board=board;if(room.snapshot.completedAt)board.completionReveal=1;
   // 回忆变奏关: set before the room attaches, so a wind room's kept pieces are drawn where the player left them.
-  this.roomVariant=this.storyRoomVariant(ticket,room);if(this.roomVariant)board.setVariant(boardVariant(this.roomVariant,ticket.room.id));board.setTheme(this.stage.theme);board.soundUrl='assets/audio/mobile-snap.wav';board.chimeUrl='assets/audio/mobile-coin.wav';board.teammateSoundEnabled=this.teammateSoundEnabled===true;{const self=room.snapshot.members.find(member=>member.id===ticket.playerId);if(self)board.selfPlayer={name:self.name,color:self.color};}board.onNotice=message=>this.note(message);board.drawDecoration=(value,rect)=>this.stage.decoration(value,rect);board.selfDecoration=this.client.profile?.collection?.equipped??null;board.viewLocked=this.viewLocked;board.dragOffset=this.touchDragOffsetAvailable?(this.dragOffsetConfig??DEFAULT_DRAG_OFFSET):OFF_DRAG_OFFSET;board.trayHand=this.trayHand;board.onTrayHandChange=hand=>{this.trayHand=saveTrayHandPreference(this.platform.storage,hand);this.note(hand==='left'?'托盘翻页已换到左边（左手顺手）':'托盘翻页已换到右边（右手顺手）');this.invalidate();};board.trayLandscapeMode=this.trayLandscapeMode;board.trayFloatSize=this.trayFloatSize;board.onTrayLandscapeModeChange=mode=>{this.trayLandscapeMode=saveTrayLandscapeModePreference(this.platform.storage,mode);this.note(mode==='float'?'已切为自由悬浮小框，可拖动位置与调整大小':'已固定在屏幕下方');this.invalidate();};board.onTrayFloatSizeChange=size=>{this.trayFloatSize=saveTrayFloatSizePreference(this.platform.storage,size);};this.detachRoom=room.attach(board);
+  this.roomVariant=this.storyRoomVariant(ticket,room);if(this.roomVariant)board.setVariant(boardVariant(this.roomVariant,ticket.room.id));board.setTheme(this.stage.theme);board.soundUrl='assets/audio/mobile-snap.wav';board.chimeUrl='assets/audio/mobile-coin.wav';board.teammateSoundEnabled=this.teammateSoundEnabled===true;{const self=room.snapshot.members.find(member=>member.id===ticket.playerId);if(self)board.selfPlayer={name:self.name,color:self.color};}board.onNotice=message=>this.note(message);board.drawDecoration=(value,rect)=>this.stage.decoration(value,rect);board.selfDecoration=this.client.profile?.collection?.equipped??null;board.viewLocked=this.viewLocked;board.dragOffset=this.touchDragOffsetAvailable?(this.dragOffsetConfig??DEFAULT_DRAG_OFFSET):OFF_DRAG_OFFSET;board.trayHand=this.trayHand;board.onTrayHandChange=hand=>{this.trayHand=saveTrayHandPreference(this.platform.storage,hand);this.note(hand==='left'?'托盘翻页已换到左边（左手顺手）':'托盘翻页已换到右边（右手顺手）');this.invalidate();};board.trayLandscapeMode=this.trayLandscapeMode;board.trayFloatSize=this.trayFloatSize;board.traySwipeEnabled=this.traySwipeEnabled;board.onTrayLandscapeModeChange=mode=>{this.trayLandscapeMode=saveTrayLandscapeModePreference(this.platform.storage,mode);this.note(mode==='float'?'已切为自由悬浮小框，可拖动位置与调整大小':'已固定在屏幕下方');this.invalidate();};board.onTrayFloatSizeChange=size=>{this.trayFloatSize=saveTrayFloatSizePreference(this.platform.storage,size);};board.onTraySwipeChange=enabled=>{this.traySwipeEnabled=saveTraySwipePreference(this.platform.storage,enabled);this.note(enabled?'已开启托盘横划翻页':'已关闭托盘横划翻页，拖碎片防误翻');this.invalidate();};this.detachRoom=room.attach(board);
   if(!offline){const cursor=new CursorClient(ticket.room.id,ticket.token,ticket.playerId,cursors=>board.setCursors(enrichCursorsFromMembers(cursors,room.snapshot.members as readonly CursorMemberMeta[])),()=>room.connected,()=>this.hidden||this.route!=='room'||this.modalBlocksInput,{retainUntilLeave:true,realtime:realtime??undefined,fetch:this.client.fetchLike,randomId:()=>this.platform.randomId(),now:()=>Date.now(),performanceNow:()=>Date.now(),subscribeVisibility:fn=>{const hide=this.platform.onHide(fn),show=this.platform.onShow(()=>fn());return()=>{hide();show();};}});this.cursor=cursor;board.onCursor=point=>cursor.point(point);cursor.start();realtime?.setHidden(this.hidden);realtime?.start();}
   this.cheer=this.cheersEnabled?new CheerClient({roomId:ticket.room.id,token:ticket.token,playerId:ticket.playerId,name:ticket.room.members.find(member=>member.id===ticket.playerId)?.name??this.client.profile?.name??'我',fetch:this.client.fetchLike,realtime,randomId:()=>{const id=this.platform.randomId().replace(/-/g,'').toLowerCase();return /^[a-f0-9]{32}$/.test(id)?id:Array.from({length:32},()=>Math.floor(Math.random()*16).toString(16)).join('');},onCheer:(cheer,own)=>this.receiveCheer(room,cheer,own)}):null;
   this.cheer?.setActive(this.modal==='completion');
@@ -1877,7 +1879,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
   // Landscape keeps 锁定 under the corner tool toggle; the 原图 thumbnail then moves up, left of that column.
   const lockColumn=board.phoneLandscapeRoom&&this.lockButtonEnabled;board.previewThumbShift=lockColumn?54:0;board.minimapBelowReserve=board.phoneLandscapeRoom?60:0;
   board.previewBottomReserve=tabletLandscape&&board.trayOpen&&!board.trayFloating?62:0;
-  board.previewThumbInset=board.phoneLandscapeRoom&&!this.landscapeToolsOpen&&!lockColumn?this.roomHeaderTop()+101:null;board.minimapEnabled=this.minimapEnabled&&this.layout!=='desktop';board.dragOffset=this.touchDragOffsetAvailable?(this.dragOffsetConfig??DEFAULT_DRAG_OFFSET):OFF_DRAG_OFFSET;board.trayHand=this.trayHand;board.trayLandscapeMode=this.trayLandscapeMode;board.trayFloatSize=this.trayFloatSize;board.setRect(this.roomArea);
+  board.previewThumbInset=board.phoneLandscapeRoom&&!this.landscapeToolsOpen&&!lockColumn?this.roomHeaderTop()+101:null;board.minimapEnabled=this.minimapEnabled&&this.layout!=='desktop';board.dragOffset=this.touchDragOffsetAvailable?(this.dragOffsetConfig??DEFAULT_DRAG_OFFSET):OFF_DRAG_OFFSET;board.trayHand=this.trayHand;board.trayLandscapeMode=this.trayLandscapeMode;board.trayFloatSize=this.trayFloatSize;board.traySwipeEnabled=this.traySwipeEnabled;board.setRect(this.roomArea);
   if(this.roomViewPending){fit();this.roomZoomBase=board.camera.z;this.roomViewPending=false;}board.draw(this.stage.ctx,{deferTray});
  }
  private desktopFit(board:PuzzleBoard){board.fit(false,{bottom:56,left:this.desktopToolsOpen?104:72});}

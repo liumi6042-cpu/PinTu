@@ -450,7 +450,7 @@ test('locked view groupNear never reaches underneath an open tray, and compact b
 
  // Meanwhile, a piece clearly visible inside the transparent center header gap CAN be grabbed directly,
  // while tapping the opaque floating pager capsule (even its 1/N center) never pierces through to a piece behind it.
- const gapX=v.r.x+(v.mode.x+v.mode.w+v.prev.x)/2,gapY=v.r.y+v.top/2;
+ const gapX=v.r.x+(v.mode.x+v.mode.w+v.swipe.x)/2,gapY=v.r.y+v.top/2;
  placePieceUnder(board,hidden,{id:4,x:gapX,y:gapY});
  down(board,[{id:4,x:gapX,y:gapY}],[{id:4,x:gapX,y:gapY}]);
  assert.deepEqual(events[0],['claim',hidden.id],'tapping a visible piece through the transparent header gap grabs it');
