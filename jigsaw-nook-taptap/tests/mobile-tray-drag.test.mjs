@@ -44,9 +44,9 @@ async function boardFixture({network}={}){
  return {p,state,board,events,notices};
 }
 
-test('a tap on a tray cell still only locates the group, and the header names both uses',async()=>{
+test('a tap on a tray cell still only locates the group, and the transparent header stays clear of hint text',async()=>{
  const {p,board,events,state}=await boardFixture(),before=JSON.stringify(state.groups),{group,point}=cell(board,2);
- assert.ok(p.commands.some(([name,text])=>name==='fillText'&&text==='点选定位 · 拖出放置'));
+ assert.equal(p.commands.some(([name,text])=>name==='fillText'&&(text==='点选定位 · 拖出放置'||text==='横划翻页')),false,'transparent docked header omits blocking center hint text');
  down(board,[point]);move(board,[{...point,x:point.x+3}]);up(board,[],[{...point,x:point.x+3}]);
  assert.deepEqual(events,[],'no claim, move or drop');assert.equal(JSON.stringify(state.groups),before);
  assert.equal(board.focusedPiece,group.pieces[0]);assert.equal(board.trayLayout().r.h>TRAY_STRIP_PX,true);
@@ -437,16 +437,29 @@ test('locked view groupNear never reaches underneath an open tray, and compact b
  board.trayOpen=true;board.draw(p.ctx);
  const v=board.trayLayout();assert.equal(v.compact,true,'tablet landscape uses compact 2-row tray');
 
- // Park EVERY loose piece far away except one whose top edge sits ~8 px INSIDE the tray (hidden behind it, within 18 px probe).
+ // Park EVERY loose piece far away except one whose top edge sits ~8 px INSIDE the opaque pieces card (hidden behind it, within 18 px probe).
  for(const g of state.groups)if(!g.locked){g.dx=-5000;g.dy=-5000;}
  const hidden=state.groups.find(g=>!g.locked),{w:pw,h:ph}=unit(board),pad=Math.min(pw,ph)*.27;
- const halfScreenH=(ph/2+pad)*board.camera.z,probeX=v.r.x+v.r.w/2;
- placePieceUnder(board,hidden,{id:1,x:probeX,y:v.r.y+halfScreenH+8});
- const justAboveTray={id:1,x:probeX,y:v.r.y-4};
- assert.equal(board.groupAt(justAboveTray),null,'piece is hidden behind the tray, not above it');
- assert.equal(board.groupAt({id:1,x:probeX,y:v.r.y+12})?.id,hidden.id,'setup: piece sits within groupNear 18 px reach behind the tray');
- down(board,[justAboveTray],[justAboveTray]);up(board,[],[justAboveTray]);
- assert.deepEqual(events,[],'groupNear on locked table never grabs a hidden piece behind the tray');
+ const halfScreenH=(ph/2+pad)*board.camera.z,probeX=v.r.x+v.r.w/2,cardTop=v.r.y+v.top;
+ placePieceUnder(board,hidden,{id:1,x:probeX,y:cardTop+halfScreenH+8});
+ const justAboveCard={id:1,x:probeX,y:cardTop-4};
+ assert.equal(board.groupAt(justAboveCard),null,'piece is hidden behind the opaque card, not above it');
+ assert.equal(board.groupAt({id:1,x:probeX,y:cardTop+12})?.id,hidden.id,'setup: piece sits within groupNear 18 px reach behind the pieces card');
+ down(board,[justAboveCard],[justAboveCard]);up(board,[],[justAboveCard]);
+ assert.deepEqual(events,[],'groupNear on locked table never grabs a hidden piece behind the opaque pieces card');
+
+ // Meanwhile, a piece clearly visible inside the transparent center header gap CAN be grabbed directly,
+ // while tapping the opaque floating pager capsule (even its 1/N center) never pierces through to a piece behind it.
+ const gapX=v.r.x+(v.mode.x+v.mode.w+v.prev.x)/2,gapY=v.r.y+v.top/2;
+ placePieceUnder(board,hidden,{id:4,x:gapX,y:gapY});
+ down(board,[{id:4,x:gapX,y:gapY}],[{id:4,x:gapX,y:gapY}]);
+ assert.deepEqual(events[0],['claim',hidden.id],'tapping a visible piece through the transparent header gap grabs it');
+ up(board,[],[{id:4,x:gapX,y:gapY}]);await turn();
+ events.length=0;
+ const pagerMid={id:5,x:v.r.x+(v.prev.x+v.prev.w+v.next.x)/2,y:v.r.y+v.pager.y+v.pager.h/2};
+ placePieceUnder(board,hidden,pagerMid);
+ down(board,[pagerMid],[pagerMid]);up(board,[],[pagerMid]);
+ assert.deepEqual(events,[],'tapping the opaque floating pager capsule never pierces through to pieces underneath');
 
  // Tapping near the bottom edge of compact row 1 selects the bottom-row tray piece and never leaks underneath.
  const bottomIndex=v.columns+2,bottomGroup=v.groups[bottomIndex];
