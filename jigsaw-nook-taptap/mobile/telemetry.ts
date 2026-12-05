@@ -1,4 +1,4 @@
-import {GamePropelTapTapH5Client,type EventPayload,type EventPayloadValue} from '@gamepropel/sdk-taptap-h5';
+import {GamePropelTapTapH5Client,type EventPayload} from '@gamepropel/sdk-taptap-h5';
 import adPlacementIds from '../config/gamealgo-ad-placement-ids.json' with { type: 'json' };
 import type {MobileProfile} from '../h5/mobile-api';
 import {pendingOfflineClears,readCachedServerLevels} from '../lib/offline-play';
@@ -13,7 +13,7 @@ function cleanPayload(input:Record<string,unknown>|undefined):EventPayload{
  if(!input)return output;
  for(const [key,value] of Object.entries(input)){
   if(value===null||typeof value==='string'||typeof value==='boolean'||(typeof value==='number'&&Number.isFinite(value))){
-   output[key]=value as EventPayloadValue;
+   output[key]=value as EventPayload[string];
   }
  }
  return output;
@@ -55,27 +55,50 @@ export function detectIsOldUser(profile:MobileProfile|null|undefined,storage?:Pi
  return false;
 }
 
+/** GameGrowth TapTap H5 SDK >= 2.2.0 requires a positive safe integer (>= 1). */
+export function normalizeExperimentIntegrationVersion(value:unknown):number{
+ return typeof value==='number'&&Number.isSafeInteger(value)&&value>=1?value:1;
+}
+
+/** Normalize client package versions like `v53.63` into numeric semver `0.53.63`. */
+export function resolveTelemetryAppVersion(override?:string|null,configured?:string|null):string{
+ for(const raw of [override,configured]){
+  const value=typeof raw==='string'?raw.trim():'';
+  if(!value)continue;
+  if(/^v\d+(?:\.\d+)+$/i.test(value))return '0.'+value.slice(1);
+  return value;
+ }
+ return '0.53.63';
+}
+
 export class GameTelemetry implements TelemetryBridge{
  private client:GamePropelTapTapH5Client|null=null;
  private initialized=false;
  private closed=false;
  private watching=false;
+ private lastInitError:string|null=null;
  private activeAttempt:ActiveAttempt|null=null;
  private queuedMilestones:Array<{type:'new_user'|'global';point:string}>=[];
  private readonly config:PlatformConfig;
  private readonly storage:Pick<Platform['storage'],'get'>;
  private readonly onAdPlaying?:(playing:boolean)=>void;
  private readonly logger?:(message:string)=>void;
+ private readonly onError?:(message:string)=>void;
 
- constructor(options:{config:PlatformConfig;storage:Pick<Platform['storage'],'get'>;onAdPlaying?:(playing:boolean)=>void;logger?:(message:string)=>void}){
+ constructor(options:{config:PlatformConfig;storage:Pick<Platform['storage'],'get'>;onAdPlaying?:(playing:boolean)=>void;logger?:(message:string)=>void;onError?:(message:string)=>void}){
   this.config=options.config;
   this.storage=options.storage;
   this.onAdPlaying=options.onAdPlaying;
   this.logger=options.logger;
+  this.onError=options.onError;
  }
 
  get adEnabled():boolean{
   return !!this.client&&this.config.id==='taptap';
+ }
+
+ get initError():string|null{
+  return this.lastInitError;
  }
 
  private get sdkConfigured():boolean{
@@ -84,7 +107,7 @@ export class GameTelemetry implements TelemetryBridge{
   return this.config.id==='taptap'&&/^ga_live_[a-zA-Z0-9]+$/.test(key)&&/^https?:\/\//.test(baseUrl);
  }
 
- init(profile:unknown):void{
+ init(profile:unknown,options?:{appVersion?:string}):void{
   if(this.initialized||this.closed||!this.sdkConfigured)return;
   this.initialized=true;
   try{
@@ -93,20 +116,24 @@ export class GameTelemetry implements TelemetryBridge{
    const client=GamePropelTapTapH5Client.init({
     baseUrl:gp.baseUrl,
     gameKey:gp.gameKey,
-    appVersion:this.config.appVersion||'0.53.23',
-    experimentIntegrationVersion:gp.experimentIntegrationVersion??0,
+    appVersion:resolveTelemetryAppVersion(options?.appVersion,this.config.appVersion),
+    experimentIntegrationVersion:normalizeExperimentIntegrationVersion(gp.experimentIntegrationVersion),
     isDebug:false,
     ...(isOldUser!==undefined?{isOldUser}:{}),
     ...(this.logger?{logger:this.logger}:{}),
    });
    this.client=client;
+   this.lastInitError=null;
    void client.waitForReady(2000).then(()=>client.flush()).catch(()=>{});
    if(this.queuedMilestones.length){
     const queued=this.queuedMilestones.splice(0,this.queuedMilestones.length);
     for(const item of queued)this.milestone(item.type,item.point);
    }
-  }catch{
+  }catch(error){
    this.client=null;
+   const detail=error instanceof Error?error.message:String(error);
+   this.lastInitError=detail;
+   try{this.onError?.('GameGrowth初始化失败 · '+detail);}catch{}
   }
  }
 
@@ -237,6 +264,6 @@ export class GameTelemetry implements TelemetryBridge{
  }
 }
 
-export function createTapTapTelemetry(options:{config:PlatformConfig;storage:Pick<Platform['storage'],'get'>;onAdPlaying?:(playing:boolean)=>void;logger?:(message:string)=>void}):TelemetryBridge{
+export function createTapTapTelemetry(options:{config:PlatformConfig;storage:Pick<Platform['storage'],'get'>;onAdPlaying?:(playing:boolean)=>void;logger?:(message:string)=>void;onError?:(message:string)=>void}):TelemetryBridge{
  return new GameTelemetry(options);
 }
