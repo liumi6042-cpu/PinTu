@@ -41,7 +41,8 @@ export type AdPlacementKey='supply_energy'|'supply_create_ticket'|'room_hint'|'r
 export type TelemetryAttemptStart={levelId?:string;levelNo?:number;mode:string;pieces:number;randomId:()=>string};
 export type TelemetryBridge={
  readonly adEnabled:boolean;
- init(profile:unknown):void;
+ readonly initError?:string|null;
+ init(profile:unknown,options?:{appVersion?:string}):void;
  prepareAd(unit:string):void;
  watchRewardedAd(placementKey:AdPlacementKey,unit:string,payload?:Record<string,unknown>):Promise<'completed'|'closed'|'failed'|'unavailable'>;
  startAttempt(attempt:TelemetryAttemptStart):void;

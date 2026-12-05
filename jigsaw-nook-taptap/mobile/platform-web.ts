@@ -375,7 +375,7 @@ export function createWebPlatform(input:PlatformConfig,canvas:HTMLCanvasElement)
    watching=true;audioPlayback.setAdPlaying(true);
    try{return await rewarded.watch(unit);}finally{watching=false;audioPlayback.setAdPlaying(false);}
   },
-  createTelemetry:()=>createTapTapTelemetry({config,storage:platform.storage,onAdPlaying:playing=>audioPlayback.setAdPlaying(playing)}),
+  createTelemetry:()=>createTapTapTelemetry({config,storage:platform.storage,onAdPlaying:playing=>audioPlayback.setAdPlaying(playing),onError:message=>loginLog.add(message)}),
   async prompt(title,value='',options){return options?.multiline||options?.singleLine?textPrompt(title,value,options.maxLength??2000,options):window.prompt(title,value);},alert:message=>window.alert(message),
   pickImage(){
    const readNativeFile=(host:TapHost,filePath:string,size?:number):Promise<PickedImageSource>=>{

@@ -59,7 +59,7 @@ import {drawRoomPanelView,drawDesktopToolsPanel,drawToolColumnPanel,drawLandscap
 import {storyCompletionLinesPanel,drawCompletionTransitionPanel,drawSettleButtonPanel,drawCompletionSeatPanel,drawCompletionSeatsPanel,drawCompletionPicturePanel,drawCompletionBarPanel,drawCompletionContentPanel,drawLandscapeCompletionPanel,drawCompletionEffectsPanel} from './panels/completion-panel';
 
 /** Shown under 更多 so testers can tell which package they are running; bump it with every TapTap package. */
-const CLIENT_PACKAGE_VERSION='v53.62';
+const CLIENT_PACKAGE_VERSION='v53.63';
 /** Server /api/mobile/gifts/open validates 1..20 gifts per request; larger bulk opens are split into sequential batches. */
 const GIFT_OPEN_BATCH_LIMIT=20;
 
@@ -612,7 +612,7 @@ export class GameApp{
  private clearTelemetryFallback(){if(this.telemetryFallback!==null){clearTimeout(this.telemetryFallback);this.telemetryFallback=null;}}
  private initTelemetryOnce(profile:MobileProfile|null|undefined=this.client.profile){
   if(!this.telemetry||this.destroyed||this.needsPrivacyChoice)return;
-  this.telemetry.init(profile);this.prepareRewardedAd();
+  this.telemetry.init(profile,{appVersion:CLIENT_PACKAGE_VERSION});this.prepareRewardedAd();
   if(profile){if(!this.telemetryLobbyMarked){this.telemetryLobbyMarked=true;this.telemetry.milestone('new_user','进入大厅');}if(profile.level>=5)this.telemetry.milestone('global','达到5级');}
  }
  private checkLevelMilestone(){if((this.client.profile?.level??0)>=5)this.telemetry?.milestone('global','达到5级');}
