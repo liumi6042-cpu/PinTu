@@ -202,7 +202,10 @@ test('postcard room: private, free of energy, outside the room limit; finishing 
  assert.equal(ticket.room.visibility,'private');assert.ok(ticket.inviteCode);assert.equal(ticket.room.requestedPieces,24);
  const again=f.ok('/api/mobile/tuanzi/postcards/'+card.id+'/room',{requestId:rid()});assert.equal(again.room.id,ticket.room.id,'one open room per card');
  const lobby=f.ok('/api/lobby');assert.ok(!lobby.rooms.some(room=>room.id===ticket.room.id));
- for(let n=0;n<5;n++)f.ok('/api/rooms',{mode:'random',pieces:48,visibility:'public',requestId:rid()});
+ for(let n=0;n<5;n++){
+  if(f.ok('/api/mobile/profile').supply.create<1){const db=f.raw();db.prepare("UPDATE mobile_profiles SET data=json_set(data,'$.supply.create',3) WHERE id=?").run(f.owner);db.close();}
+  f.ok('/api/rooms',{mode:'random',pieces:48,visibility:'public',requestId:rid()});
+ }
  const sixth=f.call('/api/rooms',{mode:'random',pieces:48,visibility:'public',requestId:rid()});assert.equal(sixth.status,409);assert.equal(sixth.data.code,'ROOM_LIMIT','five public rooms still fit beside the postcard room');
  // a friend joins by invite and helps; nobody spends energy
  const friend=randomBytes(32).toString('hex');f.unlock(friend);f.ok('/api/mobile/tuanzi',undefined,undefined,friend);

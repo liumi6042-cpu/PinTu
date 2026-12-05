@@ -61,3 +61,78 @@ test('fresh profiles start with three tickets; saved inventories survive reads a
   assert.equal(profile(owner).supply.create,3);assert.equal(profile(other).supply.create,3,'new profiles after restart receive three tickets');
  }finally{db.close();service.close();rmSync(folder,{recursive:true,force:true});}
 });
+
+test('all mobile room creations require a creation ticket except story levels and joins; newcomers keep 3 tickets',async()=>{
+ const {GALLERY_VISIBLE_PHOTOS}=await import('../outputs/mobile/engine.mjs');
+ const [free1,free2,owned1,ad1,...storyPhotos]=GALLERY_VISIBLE_PHOTOS.slice(0,10).map(photo=>photo.id);
+ const storyIds=storyPhotos.slice(0,6);
+ const albums={schema:'jigsaw-albums/v1',albums:[
+  {id:'free-animals',title:'免费图集',description:'',imageIds:[free1,free2],coverImageId:free1,showOnPc:true,showOnMobile:true,purchasable:false,price:0,decorationId:null,milestones:[]},
+  {id:'paid-pack',title:'金币图包',description:'',imageIds:[owned1],coverImageId:owned1,showOnPc:true,showOnMobile:true,purchasable:true,price:120,decorationId:null,milestones:[]},
+  {id:'healing-time',title:'治愈时光',description:'',imageIds:[ad1],coverImageId:ad1,showOnPc:false,showOnMobile:true,purchasable:true,price:1,decorationId:null,milestones:[]},
+  {id:'shiguang-ch1',title:'第一章',description:'',imageIds:storyIds,coverImageId:storyIds[0],showOnPc:false,showOnMobile:false,purchasable:false,price:0,decorationId:null,milestones:[]},
+ ]};
+ const levels={schema:'jigsaw-levels/v1',firstClearEnergy:30,chapters:[{id:'ch1',title:'第一章',albumId:'shiguang-ch1',pieces:[12,16,20,24,30,35]}]};
+ mkdirSync('work',{recursive:true});const folder=mkdtempSync(resolve('work/all-rooms-tickets-')),databasePath=resolve(folder,'synthetic.sqlite');
+ const now=1800000000000;
+ const service=createMobileService({databasePath,adEnabled:true,now:()=>now,randomInt:min=>min,albumContent:{read:()=>albums},levels});
+ const db=new DatabaseSync(databasePath);
+ const call=(identity,url,body)=>service.handle({identity,url,method:body===undefined?'GET':'POST',body});
+ const set=(identity,updates)=>{const row=db.prepare('SELECT data FROM mobile_profiles WHERE id=?').get(identity),p=JSON.parse(row.data);Object.assign(p,updates);db.prepare('UPDATE mobile_profiles SET data=? WHERE id=?').run(JSON.stringify(p),identity);};
+ const stock=identity=>call(identity,'/api/mobile/profile').data.supply.create;
+ try{
+  const player=owner,joiner=other;
+  assert.equal(stock(player),3,'new users still start with 3 creation tickets');
+  db.prepare('INSERT INTO mobile_collection_owned VALUES(?,?,?,?)').run(player,'pack','paid-pack',now);
+  db.prepare('INSERT INTO mobile_collection_owned VALUES(?,?,?,?)').run(player,'image',ad1,now);
+
+  // 1. Free-zone selected public, owned pack public, and ad-unlocked public all spend 1 ticket each (3 -> 0).
+  const freePublic=call(player,'/api/rooms',{mode:'selected',imageId:free1,pieces:48,visibility:'public',requestId:rid()});
+  assert.equal(freePublic.status,201);assert.equal(stock(player),2,'free-zone public creation spends 1 ticket');
+  const ownedPublic=call(player,'/api/rooms',{mode:'selected',imageId:owned1,pieces:48,visibility:'public',requestId:rid()});
+  assert.equal(ownedPublic.status,201);assert.equal(stock(player),1,'owned-pack public creation spends 1 ticket');
+  const adPublic=call(player,'/api/rooms',{mode:'selected',imageId:ad1,pieces:48,visibility:'public',requestId:rid()});
+  assert.equal(adPublic.status,201);assert.equal(stock(player),0,'ad-unlocked public creation spends 1 ticket');
+
+  // Clear active rooms from player's 5-room list so ROOM_LIMIT never masks CREATE_TICKET_REQUIRED.
+  for(const roomId of [freePublic.data.room.id,ownedPublic.data.room.id,adPublic.data.room.id]){
+   assert.equal(call(player,'/api/my-rooms',{action:'remove',roomId}).status,200);
+  }
+
+  // 2. With 0 tickets (even with legacy starterSelectionAvailable=true), all non-level creates reject 402.
+  set(player,{starterSelectionAvailable:true});
+  for(const body of [
+   {mode:'selected',imageId:free1,pieces:48,visibility:'public'},
+   {mode:'selected',imageId:free1,pieces:48,visibility:'private'},
+   {mode:'selected',imageId:owned1,pieces:48,visibility:'public'},
+   {mode:'selected',imageId:ad1,pieces:48,visibility:'public'},
+   {mode:'random',pieces:48,visibility:'public'},
+   {mode:'random',pieces:48,visibility:'private'},
+   {mode:'daily',pieces:108,visibility:'public'},
+   {mode:'daily',pieces:108,visibility:'private'},
+  ]){
+   const denied=call(player,'/api/rooms',{...body,requestId:rid()});
+   assert.equal(denied.status,402,JSON.stringify({body,denied}));
+   assert.equal(denied.data.code,'CREATE_TICKET_REQUIRED');
+  }
+  assert.equal(call(player,'/api/mobile/profile').data.starterSelectionAvailable,true);
+
+  // 3. Random public spends 1 ticket when stocked.
+  set(player,{supply:{energy:0,create:1}});
+  const randomPublic=call(player,'/api/rooms',{mode:'random',pieces:48,visibility:'public',requestId:rid()});
+  assert.equal(randomPublic.status,201);assert.equal(stock(player),0);
+
+  // 4. Exceptions: story levels, joining existing public rooms, and joining existing public daily work at 0 tickets.
+  const story=call(player,'/api/rooms',{mode:'level',levelId:'ch1-1',requestId:rid()});
+  assert.equal(story.status,201,JSON.stringify(story.data));assert.equal(stock(player),0);
+
+  // Joiner creates today's public daily table (spending 1 of joiner's 3 newcomer tickets), then player joins it free at 0 tickets.
+  assert.equal(stock(joiner),3);
+  const createdDaily=call(joiner,'/api/rooms',{mode:'daily',pieces:108,visibility:'public',requestId:rid()});
+  assert.equal(createdDaily.status,201);assert.equal(stock(joiner),2);
+  const joinedDaily=call(player,'/api/rooms',{mode:'daily',pieces:108,visibility:'public',requestId:rid()});
+  assert.equal(joinedDaily.status,201);assert.equal(joinedDaily.data.room.id,createdDaily.data.room.id);assert.equal(stock(player),0);
+  assert.equal(call(player,'/api/rooms/'+randomPublic.data.room.id+'/join',{}).status,200);
+  assert.equal(stock(player),0);
+ }finally{db.close();service.close();rmSync(folder,{recursive:true,force:true});}
+});

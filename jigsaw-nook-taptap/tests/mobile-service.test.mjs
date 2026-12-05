@@ -58,6 +58,8 @@ void test('isolated HTTP service: authoritative multiplayer, growth, supply, per
   assert.equal((await request(b,roomPath,undefined,{token:bt.token,fetch:{method:'DELETE'}})).data.code,'OWNER_REQUIRED','only the owner can remove a room from their own created list');
   const publicInput={mode:'random',pieces:108,visibility:'public',requestId:rid()};assert.equal((await request(a,'/api/rooms',publicInput)).status,201);
   assert.equal((await request(a,'/api/rooms',{...publicInput,requestId:rid()})).status,201);
+  const aRefill={kind:'create',requestId:rid()},aRefillCh=(await request(a,'/api/mobile/supply/challenge',aRefill)).data;
+  assert.equal((await request(a,'/api/mobile/supply/redeem',{...aRefill,rewardToken:aRefillCh.rewardToken,completed:true})).status,200);
   for(let i=0;i<2;i++)assert.equal((await request(a,'/api/rooms',{...publicInput,requestId:rid()})).status,201);
   assert.equal((await request(a,'/api/rooms',{...publicInput,requestId:rid()})).data.code,'ROOM_LIMIT');
   const lobby=(await request(a,'/api/lobby?limit=1')).data;assert.equal(lobby.rooms.length,1);assert.ok(lobby.nextCursor);const second=(await request(a,'/api/lobby?limit=1&cursor='+lobby.nextCursor)).data;assert.equal(second.rooms.length,1);assert.notEqual(second.rooms[0].id,lobby.rooms[0].id);
@@ -125,7 +127,7 @@ void test('two service instances share atomic last-energy decisions and durable 
  const a=createMobileService({shareRewards:false,databasePath,now:()=>now,adEnabled:true}),b=createMobileService({shareRewards:false,databasePath,now:()=>now,adEnabled:true}),owner='d'.repeat(64),fixture=new DatabaseSync(databasePath);assert.ok(dir.startsWith(resolve('work')+'\\'));
  const call=(service,url,body,token)=>service.handle({identity:owner,method:body===undefined?'GET':'POST',url,body,authorization:token?'Bearer '+token:undefined});
  try{
-  call(a,'/api/mobile/profile');const profile=JSON.parse(fixture.prepare('SELECT data FROM mobile_profiles WHERE id=?').get(owner).data);Object.assign(profile,{level:50,xp:100,totalXp:10817,energy:1,energyAt:now,firstRoomCompleted:true,createdAt:now-70000,starterSelectionAvailable:false,supply:{energy:0,create:0}});fixture.prepare('UPDATE mobile_profiles SET data=? WHERE id=?').run(JSON.stringify(profile),owner);
+  call(a,'/api/mobile/profile');const profile=JSON.parse(fixture.prepare('SELECT data FROM mobile_profiles WHERE id=?').get(owner).data);Object.assign(profile,{level:50,xp:100,totalXp:10817,energy:1,energyAt:now,firstRoomCompleted:true,createdAt:now-70000,starterSelectionAvailable:false,supply:{energy:0,create:2}});fixture.prepare('UPDATE mobile_profiles SET data=? WHERE id=?').run(JSON.stringify(profile),owner);
   const input={mode:'random',pieces:48,visibility:'public',requestId:rid()},one=call(a,'/api/rooms',input).data,two=call(b,'/api/rooms',{...input,requestId:rid()}).data;
   assert.equal(call(b,'/api/rooms',input).data.room.id,one.room.id);assert.equal(call(a,'/api/mobile/profile').data.ownedRooms.length,2);
   const first=one.room.puzzle.groups[0].id,second=two.room.puzzle.groups[0].id;
@@ -303,6 +305,9 @@ void test('in-room tools grant 2 newcomer lifetime free uses per kind across roo
   // Exhaust 2nd free hint in room 3; a 3rd hint in room 4 requires an ad (new client) or share (legacy client).
   const h2=call(owner,'/api/rooms/'+room3.room.id+'/assistance',{kind:'hint',requestId:rid(),lasting:true,toolAd:true},room3.token);
   assert.equal(h2.status,200);assert.deepEqual(h2.data.freeRemaining,{hint:0,underlay:0});
+  const ownerRefill={kind:'create',requestId:rid()},ownerRefillCh=call(owner,'/api/mobile/supply/challenge',ownerRefill);
+  assert.equal(ownerRefillCh.status,200);
+  assert.equal(call(owner,'/api/mobile/supply/redeem',{...ownerRefill,rewardToken:ownerRefillCh.data.rewardToken,completed:true}).status,200);
   const room4=call(owner,'/api/rooms',{mode:'random',pieces:48,visibility:'public',requestId:rid()}).data;
   const h3NeedAd=call(owner,'/api/rooms/'+room4.room.id+'/assistance',{kind:'hint',requestId:rid(),lasting:true,toolAd:true},room4.token);
   assert.equal(h3NeedAd.status,402);assert.equal(h3NeedAd.data.code,'AD_REQUIRED');

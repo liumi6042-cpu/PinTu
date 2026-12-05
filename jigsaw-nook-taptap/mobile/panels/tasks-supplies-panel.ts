@@ -69,7 +69,7 @@ export function drawTasksPagePanel(this:AppHost){
       s.button({x:x+bw+8,y:by,w:bw,h:34},useLabel,()=>void this.useEnergy(),useOptions);ry+=106;}
      else{const bw=72,adW=124;s.button({x:x+cw-bw,y:ry+4,w:bw,h:34},useLabel,()=>void this.useEnergy(),useOptions);
       s.button({x:x+cw-bw-adW-6,y:ry+4,w:adW,h:34},energyAdLabel,()=>void this.claimSupply('energy'),{tone:'berry',fontSize:12,disabled:energyAdDisabled});ry+=70;}}
-    if(tickets){const stock=p?.supply.create??0;s.icon('ticket',{x,y:ry,w:34,h:36});s.text('建房券 '+stock+'/'+ticketStockMax,x+44,ry+2,15,ink,800,cw-176);s.text('私人房或指定图片时使用',x+44,ry+24,12,muted,600,cw-176);
+    if(tickets){const stock=p?.supply.create??0;s.icon('ticket',{x,y:ry,w:34,h:36});s.text('建房券 '+stock+'/'+ticketStockMax,x+44,ry+2,15,ink,800,cw-176);s.text('创建房间时使用（故事闯关除外）',x+44,ry+24,12,muted,600,cw-176);
      if(this.supplyAdAvailable)this.prepareRewardedAd();
      s.button({x:x+cw-124,y:ry+4,w:124,h:34},stock>=ticketStockMax?'库存已满':adLabel,()=>void this.claimSupply('create'),{tone:'berry',fontSize:12,disabled:this.busy||stock>=ticketStockMax||!this.ticketClaimAvailable});}
    });}
@@ -90,7 +90,7 @@ export function drawSuppliesPanel(this:AppHost){
   if(!this.energyEnabled){this.drawWebSupplies();return;}
   const s=this.stage,p=this.client.profile,pad=12,w=s.w-pad*2,landscape=s.w>650&&s.w>s.h,adLabel=this.platform.config?.id==='wechat'?'观看广告':'观看 TapTap 广告',unlimited=this.energyUnlimitedToday,adCount=this.energyAdCountToday,adLimit=this.energyAdLimitToday;let y=this.bodyTop-this.scroll+4;
   this.scrolled(()=>{const cw=landscape?(w-12)/2:w,ch=218,start=y;
-   for(const [index,[kind,title,description,art,smallArt]]of ([['energy','补满体力包',unlimited?'今日已解锁无限体力，当日拼图不耗体力':'今日广告 '+adCount+'/'+adLimit+'（满'+adLimit+'次当日无限体力）','supplyEnergy','lightning'],['create','建房券','指定图片或私人房间','supplyTicket','ticket']] as const).entries()){
+   for(const [index,[kind,title,description,art,smallArt]]of ([['energy','补满体力包',unlimited?'今日已解锁无限体力，当日拼图不耗体力':'今日广告 '+adCount+'/'+adLimit+'（满'+adLimit+'次当日无限体力）','supplyEnergy','lightning'],['create','建房券','创建新房间时使用（故事闯关除外）','supplyTicket','ticket']] as const).entries()){
     const x=pad+(landscape?index*(cw+12):0),cy=start+(landscape?0:index*(ch+12)),r={x,y:cy,w:cw,h:ch},imageW=Math.min(110,Math.floor(cw*.32)),imageR={x:x+10,y:cy+10,w:imageW,h:126};s.panel(r);s.clip(imageR,()=>{const edge=Math.max(imageR.w,imageR.h);s.icon(art,{x:imageR.x+(imageR.w-edge)/2,y:imageR.y+(imageR.h-edge)/2,w:edge,h:edge});});
     const dx=x+imageW+20,dw=cw-imageW-32,small=cw<330,stock=p?.supply[kind]??0,stockCap=kind==='energy'?5:3,energyBlocked=kind==='energy'&&unlimited;
     s.icon(smallArt,{x:dx,y:cy+15,w:22,h:26});s.text(title,dx+28,cy+20,small?16:19,this.colors.ink,700,dw-28);
@@ -99,7 +99,7 @@ export function drawSuppliesPanel(this:AppHost){
     if(this.supplyAdAvailable&&!energyBlocked&&stock<stockCap)this.prepareRewardedAd();
     s.button({x:x+12,y:cy+150,w:cw-24,h:43},energyBlocked?'今日无限体力':stock>=stockCap?'库存已满':adLabel,()=>void this.claimSupply(kind),{tone:'berry',fontSize:14,disabled:this.busy||energyBlocked||stock>=stockCap});
    }y=start+(landscape?ch:2*ch+12)+12;
-   s.panel({x:pad,y,w,h:40},'linen');s.icon('store',{x:pad+10,y:y+5,w:31,h:28});s.text('已购图包可免费创建公开房间。',pad+49,y+14,11,this.colors.ink,700,w-92);s.icon('sprig',{x:s.w-pad-31,y:y+11,w:22,h:20});y+=52;
+   s.panel({x:pad,y,w,h:40},'linen');s.icon('store',{x:pad+10,y:y+5,w:31,h:28});s.text('加入已有公开房与故事闯关无需建房券。',pad+49,y+14,11,this.colors.ink,700,w-92);s.icon('sprig',{x:s.w-pad-31,y:y+11,w:22,h:20});y+=52;
    const inventory={x:pad,y,w,h:100};s.panel(inventory);s.icon('bag',{x:pad+13,y:y+11,w:17,h:18},this.colors.ink);s.text('我的库存',pad+37,y+12,18,this.colors.ink,700);s.ctx.fillStyle=s.color('#dfbdad');s.ctx.fillRect(pad+9,y+38,w-18,1);
    const slotW=(w-24)*.31,bx=pad+18+slotW*2,bw=s.w-pad-bx-11;
    for(const[index,[kind,label,art]]of ([['energy','体力包','energy'],['create','建房券','ticket']] as const).entries()){const sx=pad+12+index*slotW;s.icon(art,{x:sx,y:y+48,w:31,h:38});s.text(label,sx+35,y+47,10,this.colors.ink,700);s.ctx.fillStyle=s.color('#f8e8d8');s.ctx.fillRect(sx+35,y+64,33,21);s.text(p?.supply[kind]??0,sx+44,y+65,17,this.colors.ink,700);if(index===0){s.ctx.fillStyle=s.color('#dfbdad');s.ctx.fillRect(sx+slotW-4,y+45,1,43);}}
@@ -112,7 +112,7 @@ export function drawSuppliesPanel(this:AppHost){
 export function drawWebSuppliesPanel(this:AppHost){
   const s=this.stage,p=this.client.profile,w=Math.min(650,s.w-24),x=(s.w-w)/2,adLabel=this.platform.config?.id==='wechat'?'观看广告':'观看 TapTap 广告';let y=this.bodyTop-this.scroll;
   if(this.formalWeb){this.scrolled(()=>{s.icon('coin',{x:x+12,y:y+8,w:42,h:44});s.text('我的金币 '+(p?.collection?.coins??0),x+67,y+17,22,this.colors.ink,750,w-80);y+=76;y=this.paragraph('金币、相册和已拥有内容继续保留。建房条件以当前账号与会员权限为准。',x+8,y,w-16,14)+24;s.button({x:x+8,y,w:w-16,h:40},'账号与会员',()=>this.openWeb('membership'),{fontSize:14});y+=52;});this.extent=y-(this.bodyTop-this.scroll)+12;return;}
-  this.scrolled(()=>{s.panel({x,y,w,h:225});s.icon('supplyTicket',{x:x+14,y:y+22,w:140,h:140});s.text('建房券',x+166,y+24,23,this.colors.ink,750,w-183);s.text('指定图片或创建私人房间',x+167,y+64,12,this.colors.muted,500,w-184);s.text('当前库存 '+(p?.supply.create??0)+' / 3',x+167,y+100,17,this.colors.ink,750,w-184);s.button({x:x+17,y:y+169,w:w-34,h:39},(p?.supply.create??0)>=3?'库存已满':adLabel,()=>void this.claimSupply('create'),{tone:'berry',fontSize:13,disabled:this.busy||!this.ticketClaimAvailable||(p?.supply.create??0)>=3});if(this.supplyAdAvailable)this.prepareRewardedAd();y+=247;y=this.paragraph('随机公开房免费创建；已拥有的图包图片，也可免费创建公开房。已有建房券可以正常使用。',x+8,y,w-16,14)+23;s.button({x:x+8,y,w:w-16,h:41},'去挑选图片',()=>this.navigate('gallery'),{icon:'underlay',fontSize:14});y+=55;});this.extent=y-(this.bodyTop-this.scroll)+12;
+  this.scrolled(()=>{s.panel({x,y,w,h:225});s.icon('supplyTicket',{x:x+14,y:y+22,w:140,h:140});s.text('建房券',x+166,y+24,23,this.colors.ink,750,w-183);s.text('创建新房间时使用（故事闯关除外）',x+167,y+64,12,this.colors.muted,500,w-184);s.text('当前库存 '+(p?.supply.create??0)+' / 3',x+167,y+100,17,this.colors.ink,750,w-184);s.button({x:x+17,y:y+169,w:w-34,h:39},(p?.supply.create??0)>=3?'库存已满':adLabel,()=>void this.claimSupply('create'),{tone:'berry',fontSize:13,disabled:this.busy||!this.ticketClaimAvailable||(p?.supply.create??0)>=3});if(this.supplyAdAvailable)this.prepareRewardedAd();y+=247;y=this.paragraph('加入已有公开房与故事闯关无需建房券；创建新房间消耗 1 张建房券。',x+8,y,w-16,14)+23;s.button({x:x+8,y,w:w-16,h:41},'去挑选图片',()=>this.navigate('gallery'),{icon:'underlay',fontSize:14});y+=55;});this.extent=y-(this.bodyTop-this.scroll)+12;
  }
 
 export function drawTaskWindowPanel(this:AppHost){

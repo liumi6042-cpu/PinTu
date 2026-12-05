@@ -1,4 +1,7 @@
 import test from 'node:test';
+import { readFileSync as readSourceFile } from 'node:fs';
+import { dirname as pathDirname } from 'node:path';
+import { fileURLToPath as urlToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {createHash,randomBytes} from 'node:crypto';
@@ -150,7 +153,7 @@ test('mobile service rejects new low-res 500 rooms, filters random 500 to HD, ac
 test('Gallery UI mutes 500 on <4MP photos without clobbering random 500, then restores 500 on HD photos',()=>{
  const low={id:'low-night-window',title:'午夜橱窗',src:'/p/low.webp',thumbSrc:'/p/low-t.webp',category:'城景',width:1254,height:1254};
  const hd={id:'hd-mountain',title:'静谧雪山',src:'/p/hd.webp',thumbSrc:'/p/hd-t.webp',category:'风景',width:3144,height:1572};
- const photos=[low,hd],launched=[],notes=[],segmentsCalls=[];
+ const photos=[low,hd],launched=[],notes=[],segmentsCalls=[],texts=[];
  const app=Object.create(GameApp.prototype);
  Object.defineProperty(app,'layout',{value:'desktop',configurable:true});
  Object.defineProperty(app,'colors',{value:{ink:'#3b2820',muted:'#7a6458',cream:'#fff8ee',onAccent:'#fff9f0',berry:'#a94763',overlay:'rgba(0,0,0,.4)'},configurable:true});
@@ -170,10 +173,10 @@ test('Gallery UI mutes 500 on <4MP photos without clobbering random 500, then re
   platform:{config:{id:'taptap'},viewport:()=>({width:1280,height:720,top:0,bottom:0})},
   client:{config:{capabilities:{customUpload:true,createTickets:true}},profile:{level:15,supply:{create:2,energy:50},firstSelectionAvailable:true,collection:{ownedImageIds:[]}},asset:s=>s},
   stage:{
-   w:1280,h:720,ctx:{fillStyle:'',strokeStyle:'',fillRect(){},save(){},restore(){}},
+   w:1280,h:720,ctx:{fillStyle:'',strokeStyle:'',font:'',fillRect(){},save(){},restore(){},measureText:t=>({width:String(t).length*9})},
    measure:t=>String(t).length*9,color:v=>v,icon(){},frame(){},panel(){},image(){},
    button(_r,label,fn){hits.push({label,fn});},
-   text(){},
+   text(t){texts.push(String(t));},
    segments(_r,options,value,change,muted){segmentsCalls.push({options,value,change,muted});},
    hit(){},clip(_r,draw){draw();},
   },
@@ -203,7 +206,7 @@ test('Gallery UI mutes 500 on <4MP photos without clobbering random 500, then re
 
  hits.find(h=>h.label==='开一桌').fn();
  assert.deepEqual(launched.at(-1),{mode:'selected',pieces:300,visibility:'public',imageId:low.id});
- hits.find(h=>h.label==='随机开一桌（公开 · 免费）').fn();
+ hits.find(h=>h.label==='随机开一桌（公开 · 1 张券）').fn();
  assert.deepEqual(launched.at(-1),{mode:'random',pieces:500,visibility:'public',direction:'all'});
 
  // Switch to HD artwork -> 500 is immediately re-enabled and selected cleanly.
@@ -215,4 +218,54 @@ test('Gallery UI mutes 500 on <4MP photos without clobbering random 500, then re
  assert.equal(segHd.options.find(([n])=>n===500)[1],'500');
  hits.find(h=>h.label==='开一桌').fn();
  assert.deepEqual(launched.at(-1),{mode:'selected',pieces:500,visibility:'public',imageId:hd.id});
+
+ // Owned public images and zero tickets still enforce creation ticket prompts (no free bypass).
+ app.client.profile.supply.create=0;
+ hits=[];texts.length=0;
+ app.drawCreatePanel({x:900,y:90,w:350,h:460},hd,new Set([hd.id]),false);
+ assert.equal(hits.some(h=>h.label==='开一桌'),false);
+ assert.ok(hits.some(h=>h.label==='观看 TapTap 广告'));
+ assert.ok(texts.join('').includes('需要 1 张建房券 · 公开和私人开桌均消耗 1 张'));
+ assert.equal(/免费公开建房|首次免费|免费创建公开|可免费指定/.test(texts.join('')),false);
+
+ // Purchase modal & error handling keep the ticket rule consistent across surfaces.
+ app.modal='purchase';app.modalScroll=0;app.purchase={id:'pack-1',title:'雪山集',price:100,images:[low]};
+ app.collection={wallet:{coins:200}};app.social={title:'好友',render(){}};app.previewPack=null;
+ app.currentViewport=()=>({width:1280,height:720,top:0,bottom:0,dpr:1});
+ app.cardImage=()=>{};app.button=(_x,_y,_w,label,fn)=>hits.push({label,fn});
+ texts.length=0;app.drawModal();
+ assert.ok(texts.join('').includes('开桌消耗 1 张建房券'));
+ assert.equal(/可免费指定|免费公开建房/.test(texts.join('')),false);
+});
+
+test('launch handles CREATE_TICKET_REQUIRED by clearing attempt key and surfacing refill notice',async()=>{
+ const notes=[],seenRequestIds=[];let nextId=0;const app=Object.create(GameApp.prototype);
+ Object.assign(app,{
+  busy:false,attempts:new Map(),route:'gallery',
+  offline:{active:false},
+  client:{
+   config:{capabilities:{createTickets:true}},
+   profile:{level:15,supply:{create:0,energy:50}},
+   async createRoom(body){seenRequestIds.push(body?.requestId);throw Object.assign(new Error('需要1张建房券'),{code:'CREATE_TICKET_REQUIRED'});},
+   async ensureGuest(){},
+   async refresh(){},
+  },
+  platform:{config:{id:'taptap'},randomId:()=>'req-'+(++nextId)},
+  note:msg=>notes.push(msg),
+  invalidate(){},
+ });
+ await GameApp.prototype.launch.call(app,{mode:'random',pieces:48,visibility:'public',direction:'all'});
+ assert.equal(app.attempts.size,0,'expected attempts cleared, got notes='+JSON.stringify(notes));
+ assert.equal(notes.at(-1),'需要 1 张建房券，可看广告补满或加入大厅已有房间');
+ await GameApp.prototype.launch.call(app,{mode:'random',pieces:48,visibility:'public',direction:'all'});
+ assert.deepEqual(seenRequestIds,['req-1','req-2'],'failed ticket check must clear cached requestId for next retry');
+});
+
+test('H5 DOM and canvas panel copy avoid legacy free-creation claims',()=>{
+ const root=resolve(pathDirname(urlToPath(import.meta.url)),'..');
+ const checkedFiles=['h5/main.tsx','h5/mobile-app.tsx','h5/mobile-collection.tsx','h5/mobile-status.tsx','mobile/app.ts','mobile/panels/collection-panel.ts','mobile/panels/tasks-supplies-panel.ts','mobile/panels/modals-panel.ts','mobile/panels/lobby-gallery-panel.ts'];
+ for(const rel of checkedFiles){
+  const text=readSourceFile(resolve(root,rel),'utf8');
+  assert.equal(/免费公开建房|免费创建公开|可免费指定|随机公开房 · 免费|随机免费|首次免费选图|首次免费创建|已购图包也可免费创建/.test(text),false,rel+' still contains outdated free-creation copy');
+ }
 });
