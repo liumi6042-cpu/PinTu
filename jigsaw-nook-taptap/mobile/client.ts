@@ -252,7 +252,7 @@ export class GameClient{
  private ownerIdentity(){return this.cookieIdentity?(this.account?'account:'+this.account.id:this.profile?'guest:'+(this.profile.code||'anonymous'):null):null;}
  private saveTicket(ticket:RoomTicket){if(!roomPattern.test(ticket?.room?.id)||!roomPattern.test(ticket?.token)||!ticket?.playerId)throw Error('房间凭证无效');this.ticket=ticket;this.ticketOwner=this.ownerIdentity();const saved=JSON.stringify({token:ticket.token,playerId:ticket.playerId,...(this.cookieIdentity?{ownerIdentity:this.ticketOwner}:{})});this.platform.storage.set(this.ticketKey(ticket.room.id),saved);if(this.cookieIdentity){const legacy='together-puzzle:room:'+ticket.room.id;this.platform.storage.setSession?.(legacy,saved);if(this.account)this.platform.storage.set(legacy+':account',saved);}this.onChange?.();return ticket;}
  adoptCachedTicket(ticket:RoomTicket){if(!roomPattern.test(ticket?.room?.id)||!roomPattern.test(ticket?.token)||!ticket?.playerId)return ticket;this.ticket=ticket;this.ticketOwner=this.ownerIdentity();this.onChange?.();return ticket;}
- async createRoom(input:MobileRoomInput){if(this.cookieIdentity)await this.refresh();const raw=await this.post<RoomTicket|SeedRoomTicket>('/api/rooms',{...input,requestId:input.requestId||this.platform.randomId()});const ticket=expandCreatedTicket(raw);return this.saveTicket({...ticket,...('inviteCode'in raw?{inviteCode:raw.inviteCode}:{})});}
+ async createRoom(input:MobileRoomInput){if(this.cookieIdentity)await this.refresh();const raw=await this.post<RoomTicket|SeedRoomTicket>('/api/rooms',{...input,requestId:input.requestId||this.platform.randomId()});if(!('profile'in raw&&raw.profile))void this.refresh().catch(()=>{});const ticket=expandCreatedTicket(raw);return this.saveTicket({...ticket,...('inviteCode'in raw?{inviteCode:raw.inviteCode}:{})});}
  async uploadCustomImage(input:{imageBase64:string;thumbBase64:string;requestId?:string}){
   return this.post<{image:{id:string;width:number;height:number;contentType:string;bytes:number;supportedPieces:number[];createdAt:number};moderation:{status:string;provider:string}}>('/api/mobile/custom-images',{...input,requestId:input.requestId||this.platform.randomId()},30000);
  }
@@ -273,7 +273,9 @@ export class GameClient{
    try{const room=await this.json<RoomTicket['room']>('/api/rooms/'+id,'POST',{type:'heartbeat',historyJoin:true,requestId:this.platform.randomId()},{Authorization:'Bearer '+stored.token,'Content-Type':'application/json'});return this.saveTicket({token:stored.token,playerId:stored.playerId,room});}
    catch(error){if(![401,403].includes((error as {status?:number}).status||0))throw error;this.platform.storage.remove(this.ticketKey(id));}
   }
-  return this.saveTicket(await this.post<RoomTicket>('/api/rooms/'+id+'/join',{...(inviteCode?{inviteCode}:{}),requestId:this.platform.randomId()}));
+  const joined=await this.post<RoomTicket>('/api/rooms/'+id+'/join',{...(inviteCode?{inviteCode}:{}),requestId:this.platform.randomId()});
+  if(!('profile'in joined&&joined.profile))void this.refresh().catch(()=>{});
+  return this.saveTicket(joined);
  }
  /** Drop-in network injection for RoomClient without requiring Response or Headers in wx. */
  fetchLike=async(input:string|URL|Request,init:FetchLikeInit={}):Promise<FetchLikeReply>=>{

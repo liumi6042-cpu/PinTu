@@ -23,10 +23,10 @@ const rid=()=>randomBytes(16).toString('hex');
 const actor=name=>createHash('sha256').update(name).digest('hex');
 
 const uiBundle=await build({
- stdin:{contents:'export {GameApp} from "./mobile/app";',resolveDir:process.cwd(),loader:'ts'},
+ stdin:{contents:'export {GameApp} from "./mobile/app"; export {GameClient} from "./mobile/client";',resolveDir:process.cwd(),loader:'ts'},
  bundle:true,write:false,platform:'node',format:'esm',
 });
-const {GameApp}=await import('data:text/javascript;base64,'+Buffer.from(uiBundle.outputFiles[0].text).toString('base64'));
+const {GameApp,GameClient}=await import('data:text/javascript;base64,'+Buffer.from(uiBundle.outputFiles[0].text).toString('base64'));
 
 function setupService(t){
  mkdirSync(resolve('work'),{recursive:true});
@@ -238,17 +238,17 @@ test('Gallery UI mutes 500 on <4MP photos without clobbering random 500, then re
  assert.equal(/可免费指定|免费公开建房/.test(texts.join('')),false);
 });
 
-test('launch handles CREATE_TICKET_REQUIRED by clearing attempt key and surfacing refill notice',async()=>{
- const notes=[],seenRequestIds=[];let nextId=0;const app=Object.create(GameApp.prototype);
+test('launch handles CREATE_TICKET_REQUIRED by clearing attempt key, refreshing stale profile, and surfacing refill notice',async()=>{
+ const notes=[],seenRequestIds=[];let nextId=0,refreshes=0;const app=Object.create(GameApp.prototype);
  Object.assign(app,{
   busy:false,attempts:new Map(),route:'gallery',
   offline:{active:false},
   client:{
    config:{capabilities:{createTickets:true}},
-   profile:{level:15,supply:{create:0,energy:50}},
+   profile:{level:15,supply:{create:1,energy:50}},
    async createRoom(body){seenRequestIds.push(body?.requestId);throw Object.assign(new Error('需要1张建房券'),{code:'CREATE_TICKET_REQUIRED'});},
    async ensureGuest(){},
-   async refresh(){},
+   async refresh(){refreshes++;app.client.profile.supply.create=0;return app.client.profile;},
   },
   platform:{config:{id:'taptap'},randomId:()=>'req-'+(++nextId)},
   note:msg=>notes.push(msg),
@@ -257,8 +257,44 @@ test('launch handles CREATE_TICKET_REQUIRED by clearing attempt key and surfacin
  await GameApp.prototype.launch.call(app,{mode:'random',pieces:48,visibility:'public',direction:'all'});
  assert.equal(app.attempts.size,0,'expected attempts cleared, got notes='+JSON.stringify(notes));
  assert.equal(notes.at(-1),'需要 1 张建房券，可看广告补满或加入大厅已有房间');
+ assert.equal(refreshes,1,'refreshes stale profile when 402 lacks inline profile');
+ assert.equal(app.client.profile.supply.create,0);
  await GameApp.prototype.launch.call(app,{mode:'random',pieces:48,visibility:'public',direction:'all'});
  assert.deepEqual(seenRequestIds,['req-1','req-2'],'failed ticket check must clear cached requestId for next retry');
+});
+
+test('GameClient.createRoom updates ticket stock from inline profile or refreshes when omitted',async()=>{
+ const room={id:'1'.repeat(32),visibility:'public',revision:0,serverTime:100,expiresAt:86400100,members:[],leases:{},startedAt:null,puzzle:{version:1,layout:'square',imageId:'img',cols:6,rows:8,seed:1,elapsed:0,groups:[]}};
+ const store=new Map(),urls=[];
+ let includeProfile=true,profileReads=0,changes=0;
+ const client=new GameClient({
+  config:{id:'taptap',apiBase:'https://api.test/h5',assetBase:'https://api.test/h5/assets',gameName:'拼图',adRewardEnabled:false,rewardedAdUnitId:''},
+  storage:{get:k=>store.get(k)??null,set:(k,v)=>store.set(k,v),remove:k=>store.delete(k)},
+  randomId:()=>'b'.repeat(32),
+  async request({url}){
+   urls.push(url);
+   if(url.endsWith('/session'))return {status:200,headers:{},data:{token:'a'.repeat(64)}};
+   if(url.endsWith('/api/rooms')){
+    const ticket={token:'2'.repeat(32),playerId:'3'.repeat(32),room};
+    return {status:201,headers:{},data:includeProfile?{...ticket,profile:{name:'我',level:15,xp:0,totalXp:0,xpToNext:100,energy:50,energyCap:60,giftProgress:0,supply:{energy:0,create:2},autoSupply:true,adEligible:true,ownedRooms:[]}}:ticket};
+   }
+   profileReads++;
+   return {status:200,headers:{},data:{name:'我',level:15,xp:0,totalXp:0,xpToNext:100,energy:50,energyCap:60,giftProgress:0,supply:{energy:0,create:1},autoSupply:true,adEligible:true,ownedRooms:[]}};
+  },
+ });
+ client.profile={name:'我',level:15,xp:0,totalXp:0,xpToNext:100,energy:50,energyCap:60,giftProgress:0,supply:{energy:0,create:3},autoSupply:true,adEligible:true,ownedRooms:[]};
+ client.onChange=()=>{changes++;};
+
+ await client.createRoom({mode:'random',pieces:48,visibility:'public'});
+ assert.equal(client.profile.supply.create,2);
+ assert.equal(profileReads,0,'inline profile updates stock without extra /api/mobile/profile request');
+ assert.ok(changes>=1);
+
+ includeProfile=false;
+ await client.createRoom({mode:'random',pieces:48,visibility:'public'});
+ await new Promise(resolve=>setTimeout(resolve,10));
+ assert.equal(profileReads,1,'omitted profile falls back to refreshing /api/mobile/profile');
+ assert.equal(client.profile.supply.create,1);
 });
 
 test('H5 DOM and canvas panel copy avoid legacy free-creation claims',()=>{
