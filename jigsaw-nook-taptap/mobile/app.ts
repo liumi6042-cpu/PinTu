@@ -412,7 +412,9 @@ export class GameApp{
    }
    const input:MobileRoomInput={mode:'custom',customImageId:draft.uploadedId,pieces,visibility:'private'};
    const createKey='create:'+JSON.stringify(input);
-   const ticket=await this.client.createRoom({...input,requestId:this.attempt(createKey)});
+   let ticket:RoomTicket;
+   try{ticket=await this.client.createRoom({...input,requestId:this.attempt(createKey)});}
+   catch(error){if(this.handleCreateError(error,createKey))return;throw error;}
    this.attempts.delete(createKey);
    this.customDraft=null;
    if(this.selected===CUSTOM_UPLOAD_ID)this.selected=null;
@@ -1014,6 +1016,10 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
   for(const album of this.collection?.albums??[])for(const image of album.images)if(image.collected)ids.add(image.id);
   return ids;
  }
+ private handleCreateError(error:unknown,key:string){
+  if((error as {code?:string}|null)?.code==='CREATE_TICKET_REQUIRED'){this.attempts.delete(key);if(!(error as {profile?:unknown}).profile)void this.client.refresh().catch(()=>{});this.note('需要 1 张建房券，可看广告补满或加入大厅已有房间');return true;}
+  return false;
+ }
  private async launch(input:MobileRoomInput){
   if(this.offline?.active&&!this.ready){if(input.mode==='level')await this.run(()=>this.launchOffline({kind:'level',levelId:input.levelId!}));else this.note(OFFLINE_REQUIRED);return;}
   if(input.mode!=='level'&&input.mode!=='daily'&&!this.formalWeb&&this.ownedRoomCount>=this.ownRoomLimit){this.showModal('manage');return;}
@@ -1027,7 +1033,7 @@ const played=this.chapterForLevel(level),resume=!complete&&(played?played.levels
     }
    }catch(error){
     if((error as {code?:string}|null)?.code==='ROOM_LIMIT'){this.attempts.delete(key);this.showModal('manage');this.note(errorText(error));return;}
-    if((error as {code?:string}|null)?.code==='CREATE_TICKET_REQUIRED'){this.attempts.delete(key);this.note('需要 1 张建房券，可看广告补满或加入大厅已有房间');return;}
+    if(this.handleCreateError(error,key))return;
     if(input.mode!=='level'||!isOfflineFallbackError(error)||!this.offline.catalog?.chapters.some(chapter=>chapter.levels.some(level=>level.id===input.levelId)))throw error;
     this.note('网络不可用，先离线拼，联网后自动同步通关');ticket=this.offline.createRoom({kind:'level',levelId:input.levelId!});
    }

@@ -114,13 +114,19 @@ test('all mobile room creations require a creation ticket except story levels an
    const denied=call(player,'/api/rooms',{...body,requestId:rid()});
    assert.equal(denied.status,402,JSON.stringify({body,denied}));
    assert.equal(denied.data.code,'CREATE_TICKET_REQUIRED');
+   assert.equal(denied.data.profile?.supply?.create,0);
   }
   assert.equal(call(player,'/api/mobile/profile').data.starterSelectionAvailable,true);
 
-  // 3. Random public spends 1 ticket when stocked.
+  // 3. Random public spends 1 ticket when stocked and returns updated profile immediately.
   set(player,{supply:{energy:0,create:1}});
-  const randomPublic=call(player,'/api/rooms',{mode:'random',pieces:48,visibility:'public',requestId:rid()});
+  const randomReq={mode:'random',pieces:48,visibility:'public',requestId:rid()};
+  const randomPublic=call(player,'/api/rooms',randomReq);
   assert.equal(randomPublic.status,201);assert.equal(stock(player),0);
+  assert.equal(randomPublic.data.profile?.supply?.create,0,'create-room reply must carry updated ticket stock');
+  const randomReplay=call(player,'/api/rooms',randomReq);
+  assert.equal(randomReplay.status,201);
+  assert.equal(randomReplay.data.profile?.supply?.create,0,'replayed create-room reply must keep updated ticket stock');
 
   // 4. Exceptions: story levels, joining existing public rooms, and joining existing public daily work at 0 tickets.
   const story=call(player,'/api/rooms',{mode:'level',levelId:'ch1-1',requestId:rid()});
@@ -130,9 +136,13 @@ test('all mobile room creations require a creation ticket except story levels an
   assert.equal(stock(joiner),3);
   const createdDaily=call(joiner,'/api/rooms',{mode:'daily',pieces:108,visibility:'public',requestId:rid()});
   assert.equal(createdDaily.status,201);assert.equal(stock(joiner),2);
+  assert.equal(createdDaily.data.profile?.supply?.create,2);
   const joinedDaily=call(player,'/api/rooms',{mode:'daily',pieces:108,visibility:'public',requestId:rid()});
   assert.equal(joinedDaily.status,201);assert.equal(joinedDaily.data.room.id,createdDaily.data.room.id);assert.equal(stock(player),0);
-  assert.equal(call(player,'/api/rooms/'+randomPublic.data.room.id+'/join',{}).status,200);
+  assert.equal(joinedDaily.data.profile?.supply?.create,0);
+  const joinedDirect=call(player,'/api/rooms/'+randomPublic.data.room.id+'/join',{});
+  assert.equal(joinedDirect.status,200);
+  assert.equal(joinedDirect.data.profile?.supply?.create,0);
   assert.equal(stock(player),0);
  }finally{db.close();service.close();rmSync(folder,{recursive:true,force:true});}
 });

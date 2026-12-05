@@ -616,7 +616,7 @@ export function createMobileService(options={}){
   if(room.diagnostic===true&&(room.ownerId!==p.id||!diagnosticAllowed(p.id)))fail(403,'DIAGNOSTIC_FORBIDDEN','该测试房间仅对指定账号开放');
   if(room.visibility==='private'&&room.ownerId!==p.id&&!room.admitted?.[p.id]&&input.inviteCode!==room.mobileInviteCode)fail(403,'INVITE_REQUIRED','私人房间需要有效邀请码');
   const token=id(),known=room.members.some(m=>m.guestId===p.id),member=engine.addMember(room,id(),p.name,hash(token),now,undefined,p.id);room.mobileJoinedAt??={};if(room.mobileJoinedAt[p.id]==null)room.mobileJoinedAt[p.id]=known?member.joinedAt:now;tapPreview.releaseMember(room.id,member.id);if(!known)events.record(p.id,'room-join',room.id,{},now);social.recordTablemates(p.id,room.members.filter(m=>m.guestId&&m.guestId!==p.id&&now-m.lastSeen<engine.ONLINE_MS).map(m=>m.guestId),room,now);bindFirstRoom(p,room);room.revision++;saveRoom(room);roomHistory.joined(p.id,room,now);pruneRoomCursors(room);saveProfile(p);
-  return {token,playerId:member.id,room:snapshotView(room,now,null,p.id),...(room.ownerId===p.id&&room.mobileInviteCode?{inviteCode:room.mobileInviteCode}:{})};
+  return {token,playerId:member.id,room:snapshotView(room,now,null,p.id),...(room.ownerId===p.id&&room.mobileInviteCode?{inviteCode:room.mobileInviteCode}:{}),profile:profileView(p,now)};
  }
  // With a receipt, only receipt.store(result) is kept (marked receipt:1) and a retry gets receipt.restore(stored).
  // Rows written before receipts existed hold the whole reply and still replay as stored.
@@ -631,7 +631,7 @@ export function createMobileService(options={}){
  // Compact receipts for non-drop idempotent mutations: persist only the small outcome payload instead of full profile/room/task views.
  const viewReceipt=view=>({store:()=>({}),restore:()=>view()});
  const fieldReceipt=(key,view)=>({store:r=>({[key]:r[key]}),restore:s=>({...view(),[key]:s[key]})});
- const roomTicketReceipt=(p,now)=>({store:r=>({token:r.token,playerId:r.playerId,roomId:r.room.id,...(r.inviteCode?{inviteCode:r.inviteCode}:{})}),restore:s=>({token:s.token,playerId:s.playerId,room:snapshotView(readRoom(s.roomId),now,null,p.id),...(s.inviteCode?{inviteCode:s.inviteCode}:{})})});
+ const roomTicketReceipt=(p,now)=>({store:r=>({token:r.token,playerId:r.playerId,roomId:r.room.id,...(r.inviteCode?{inviteCode:r.inviteCode}:{})}),restore:s=>({token:s.token,playerId:s.playerId,room:snapshotView(readRoom(s.roomId),now,null,p.id),...(s.inviteCode?{inviteCode:s.inviteCode}:{}),profile:profileView(p,now)})});
  function recordPlayerSnaps(room,ownerId,beforeGroups,groupId){
   if(room.diagnostic===true||room.visibility==='solo')return;
   const beforeGroup=beforeGroups.find(g=>g.id===groupId),afterGroup=room.puzzle.groups.find(g=>g.id===groupId);
@@ -1135,7 +1135,7 @@ export function createMobileService(options={}){
     const grid=engine.customGridForDimensions(imageRow.width,imageRow.height,pieces);
     if(!grid)fail(400,'UNSUPPORTED_RESOLUTION','当前图片清晰度暂不支持该片数，请选择较少片数或更清晰的图片');
     const owned=db.prepare('SELECT COUNT(*) n FROM mobile_rooms WHERE owner=? AND completed_at IS NULL AND closed_at IS NULL AND COALESCE(json_extract(data,\'$.mobileMode\'),\'\') NOT IN (\'level\',\'postcard\') AND json_extract(data,\'$.diagnostic\') IS NOT 1 AND NOT EXISTS(SELECT 1 FROM mobile_room_list_removals x WHERE x.owner=mobile_rooms.owner AND x.room_id=mobile_rooms.id)').get(p.id).n;const ownLimit=web?3:5;if(owned>=ownLimit)fail(409,'ROOM_LIMIT','最多保留'+ownLimit+'个未完成的自创房间入口，请先从自己的房间列表删除一间',{ownedRooms:profileView(p,now).ownedRooms});
-    if(p.supply.create<1)fail(402,'CREATE_TICKET_REQUIRED','需要1张建房券');
+    if(p.supply.create<1)fail(402,'CREATE_TICKET_REQUIRED','需要1张建房券',{profile:profileView(p,now)});
     const roomId=id();
     const customImage=customImages.bindToRoom(imageRow.id,p.id,roomId,now);
     const room={id:roomId,ownerId:p.id,visibility:'private',title:customImage.title,customImage,puzzle:engine.createFittedPuzzle(customImage.id,grid.cols,grid.rows),mobilePieces:pieces,mobileMode:'custom',mobileDay:null,mobileInviteCode:randomBytes(16).toString('hex'),revision:0,createdAt:now,expiresAt:now+30*86400000,completedAt:null,retentionVersion:2,lastPlayedAt:now,members:[],leases:{},startedAt:null,participants:{}};
@@ -1175,7 +1175,7 @@ export function createMobileService(options={}){
    }
    const owned=db.prepare('SELECT COUNT(*) n FROM mobile_rooms WHERE owner=? AND completed_at IS NULL AND closed_at IS NULL AND COALESCE(json_extract(data,\'$.mobileMode\'),\'\') NOT IN (\'level\',\'postcard\') AND json_extract(data,\'$.diagnostic\') IS NOT 1 AND NOT EXISTS(SELECT 1 FROM mobile_room_list_removals x WHERE x.owner=mobile_rooms.owner AND x.room_id=mobile_rooms.id)').get(p.id).n;const ownLimit=web?3:5;if(mode!=='level'&&owned>=ownLimit)fail(409,'ROOM_LIMIT','最多保留'+ownLimit+'个未完成的自创房间入口，请先从自己的房间列表删除一间',{ownedRooms:profileView(p,now).ownedRooms});
    const needsTicket=mode!=='level'&&!web;
-   if(needsTicket&&p.supply.create<1)fail(402,'CREATE_TICKET_REQUIRED','需要1张建房券');
+   if(needsTicket&&p.supply.create<1)fail(402,'CREATE_TICKET_REQUIRED','需要1张建房券',{profile:profileView(p,now)});
    const room={id:id(),ownerId:p.id,visibility,title:photo.title,artwork,puzzle:engine.createFittedPuzzle(photo.id,grid.cols,grid.rows),mobilePieces:pieces,mobileMode:mode,mobileDay:mode==='daily'?engine.dailyPuzzleDate(dailyClock(now)):null,mobileInviteCode:visibility==='private'?randomBytes(16).toString('hex'):null,revision:0,createdAt:now,expiresAt:now+30*86400000,completedAt:null,retentionVersion:2,lastPlayedAt:now,members:[],leases:{},startedAt:null,participants:{}};
    if(level)room.mobileLevelId=level.id;
    if(needsTicket)p.supply.create--;requestCreatedRooms?.add(room.id);saveRoom(room);events.record(p.id,'room-create',room.id,{mode,pieces,visibility},now);if(level)events.record(p.id,'level-start',room.id,{levelId:level.id,pieces},now);return join(room,p,{},now,request);
