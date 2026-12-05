@@ -21,7 +21,13 @@ function fixture(t,options={}){
  const ok=(...args)=>{const response=call(...args);assert.ok([200,201].includes(response.status),JSON.stringify(response));return response.data;};
  const profile=()=>ok('/api/mobile/profile'),view=()=>ok('/api/mobile/retention');
  const claim=(input={requestId:rid()})=>ok('/api/mobile/retention/weekly-claim',input);
+ const refillTickets=()=>{
+  if(!service.capabilities.createTickets||profile().supply.create>0)return;
+  const input={kind:'create',requestId:rid()},challenge=ok('/api/mobile/supply/challenge',input);
+  ok('/api/mobile/supply/redeem',{...input,rewardToken:challenge.rewardToken,completed:true});
+ };
  const daily=()=>{
+  refillTickets();
   const ticket=ok('/api/rooms',{mode:'daily',pieces:48,visibility:'public',requestId:rid()});
   // Retain the playable room while clearing the owner's three-entry lobby limit.
   assert.equal(service.handle({identity:owner,url:'/api/rooms/'+ticket.room.id,method:'DELETE'}).status,200);
@@ -120,6 +126,8 @@ test('daily merges use the 20:00 turnover, ignore old and non-daily rooms, count
  f.merge(f.daily(),true);assert.equal(f.view().dailyStreak.count,2);
  f.advance(2);assert.equal(f.view().dailyStreak.count,0);
  f.merge(f.daily());assert.equal(f.view().dailyStreak.count,1);
+ const refill={kind:'create',requestId:rid()},refillChallenge=f.ok('/api/mobile/supply/challenge',refill);
+ f.ok('/api/mobile/supply/redeem',{...refill,rewardToken:refillChallenge.rewardToken,completed:true});
  const normal=f.ok('/api/rooms',{mode:'random',pieces:48,visibility:'public',requestId:rid()});
  f.advance();f.merge(normal);assert.equal(f.view().dailyStreak.count,1);assert.equal(f.view().dailyStreak.todayDone,false);
 });

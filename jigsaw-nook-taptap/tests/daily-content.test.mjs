@@ -218,7 +218,7 @@ test('all-album fallback includes configured archived, hidden and paid pictures 
   const profile=()=>service.handle({identity:owner,method:'GET',url:'/api/mobile/profile'}).data;
   const before=profile(),created=service.handle({identity:owner,method:'POST',url:'/api/rooms',body:{mode:'daily',pieces:108,requestId:rid()}});
   assert.equal(created.status,201);assert.equal(created.data.room.puzzle.imageId,archived.id);assert.equal(created.data.room.requestedPieces,108);
-  const after=profile();assert.equal(after.supply.create,before.supply.create);assert.equal(after.starterSelectionAvailable,before.starterSelectionAvailable);
+  const after=profile();assert.equal(after.supply.create,before.supply.create-1);assert.equal(after.starterSelectionAvailable,before.starterSelectionAvailable);
   assert.deepEqual(after.collection.ownedPackIds,[]);assert.deepEqual(after.collection.ownedImageIds,[]);
   f.now=Date.parse('2026-10-13T01:00:00Z');f.writeV2({entries:[{date:'2026-10-20',imageId:future.id,albumId:paid.id}],pool:[future.id],groups:[paid]});
   assert.throws(()=>f.content.tick(f.now),error=>error.code==='DAILY_CONTENT_INVALID','v2 empty eligible pool does not return old unassigned three');

@@ -31,7 +31,7 @@ test('locked selected image rejects before spending a ticket; buying its pack al
   assert.equal(f.create(imageId).data.code,'PACK_LOCKED');assert.equal(f.stock(),before);
   f.db.prepare('INSERT INTO mobile_collection_wallets VALUES(?,10000,0,NULL)').run(f.identity);
   assert.equal(f.call('/api/mobile/collection/buy',{packId:pack.id,requestId:rid()}).status,200);
-  const opened=f.create(imageId);assert.equal(opened.status,201,JSON.stringify(opened.data));assert.equal(opened.data.room.puzzle.imageId,imageId);assert.equal(f.stock(),before,'owned public image stays free');
+  const opened=f.create(imageId);assert.equal(opened.status,201,JSON.stringify(opened.data));assert.equal(opened.data.room.puzzle.imageId,imageId);assert.equal(f.stock(),before-1,'owned public image also spends a creation ticket');
  }finally{f.close();}
 });
 
@@ -51,10 +51,11 @@ test('every random candidate excludes locked pack images',()=>{
   let roomId=first.data.room.id;
   for(index=1;index<poolSize;index++){
    assert.equal(f.call('/api/my-rooms',{action:'remove',roomId}).status,200);
+   if(f.stock()<1){const p=JSON.parse(f.db.prepare('SELECT data FROM mobile_profiles WHERE id=?').get(f.identity).data);p.supply.create=3;f.db.prepare('UPDATE mobile_profiles SET data=? WHERE id=?').run(JSON.stringify(p),f.identity);}
    const created=f.create(undefined,{mode:'random'});assert.equal(created.status,201,JSON.stringify(created.data));
    assert.ok(!locked.has(created.data.room.puzzle.imageId));roomId=created.data.room.id;
   }
-  assert.equal(f.stock(),3);
+  assert.ok(f.stock()<3,'random room creation spends creation tickets');
  }finally{f.close();}
 });
 

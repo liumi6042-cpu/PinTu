@@ -11,7 +11,7 @@ function fixture(){
  mkdirSync('work',{recursive:true});const dir=mkdtempSync(resolve('work/room-history-test-')),databasePath=resolve(dir,'mobile.sqlite');let now=1800000000000;
  const service=createMobileService({databasePath,now:()=>now}),db=new DatabaseSync(databasePath);
  const call=(identity,url,body,token,method=body===undefined?'GET':'POST',instance=service)=>instance.handle({identity,url,method,body,authorization:token?'Bearer '+token:undefined,artworkSnapshot:true});
- const make=(identity=owner,visibility='public')=>{const result=call(identity,'/api/rooms',{mode:'random',pieces:48,visibility,requestId:rid()});assert.equal(result.status,201,JSON.stringify(result));now++;return result.data;};
+ const make=(identity=owner,visibility='public')=>{const p=call(identity,'/api/mobile/profile').data;if(p.supply.create<1)db.prepare("UPDATE mobile_profiles SET data=json_set(data,'$.supply.create',3) WHERE id=?").run(identity);const result=call(identity,'/api/rooms',{mode:'random',pieces:48,visibility,requestId:rid()});assert.equal(result.status,201,JSON.stringify(result));now++;return result.data;};
  const history=(identity=owner)=>{const result=call(identity,'/api/room-history');assert.equal(result.status,200);return result.data.rooms;};
  const stored=id=>JSON.parse(db.prepare('SELECT data FROM mobile_rooms WHERE id=?').get(id).data);
  const patch=(id,changes)=>{const room=Object.assign(stored(id),changes);db.prepare('UPDATE mobile_rooms SET data=?,completed_at=? WHERE id=?').run(JSON.stringify(room),room.completedAt,id);};

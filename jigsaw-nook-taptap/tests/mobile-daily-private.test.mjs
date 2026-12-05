@@ -51,35 +51,43 @@ function finishRoom(f,who,ticket){
  return state;
 }
 
-test('private daily room is 108 pieces, free without tickets, and preserves starter selection',t=>{
+test('private daily room is 108 pieces, requires a creation ticket for new creation, rejoins free with 0 tickets, and preserves starter selection',t=>{
  const f=createFixture(t),zeroTicketPlayer=identity(),stockedPlayer=identity();
 
- // Case A: 0 creation tickets + starterSelectionAvailable=true -> still succeeds and keeps both untouched.
+ // Case A: 0 creation tickets + starterSelectionAvailable=true -> new room creation requires 1 ticket and preserves starter flag.
  f.patchProfile(zeroTicketPlayer,{supply:{energy:0,create:0},starterSelectionAvailable:true});
  const beforeZero=f.ok(zeroTicketPlayer,'/api/mobile/profile');
  assert.equal(beforeZero.supply.create,0);
  assert.equal(beforeZero.starterSelectionAvailable,true);
 
- const resA=f.call(zeroTicketPlayer,'/api/rooms',{mode:'daily',pieces:48,visibility:'private',requestId:rid()});
- assert.equal(resA.status,201);
- assert.equal(resA.data.room.visibility,'private');
- assert.equal(resA.data.room.requestedPieces,108);
- assert.equal(typeof resA.data.inviteCode,'string');
- assert.ok(resA.data.inviteCode.length>=16);
+ const deniedA=f.call(zeroTicketPlayer,'/api/rooms',{mode:'daily',pieces:48,visibility:'private',requestId:rid()});
+ assert.equal(deniedA.status,402);
+ assert.equal(deniedA.data.code,'CREATE_TICKET_REQUIRED');
+ assert.equal(f.ok(zeroTicketPlayer,'/api/mobile/profile').starterSelectionAvailable,true,'rejected daily room must not consume starter selection');
 
- const daily=f.ok(zeroTicketPlayer,'/api/daily');
- assert.equal(resA.data.room.puzzle.imageId,daily.photo.id);
-
- const afterZero=f.ok(zeroTicketPlayer,'/api/mobile/profile');
- assert.equal(afterZero.supply.create,0,'private daily room must not consume creation ticket');
- assert.equal(afterZero.starterSelectionAvailable,true,'private daily room must not consume starter selection');
- assert.ok(afterZero.ownedRooms.some(r=>r.id===resA.data.room.id&&r.visibility==='private'));
-
- // Case B: stocked player with 3 creation tickets -> still keeps all 3 tickets.
- f.patchProfile(stockedPlayer,{supply:{energy:0,create:3},starterSelectionAvailable:false});
+ // Case B: stocked player with 3 creation tickets -> creating spends 1 ticket; rejoining at 0 tickets still works.
+ f.patchProfile(stockedPlayer,{supply:{energy:0,create:3},starterSelectionAvailable:true});
  const resB=f.call(stockedPlayer,'/api/rooms',{mode:'daily',pieces:108,visibility:'private',requestId:rid()});
  assert.equal(resB.status,201);
- assert.equal(f.ok(stockedPlayer,'/api/mobile/profile').supply.create,3,'stocked player keeps all creation tickets');
+ assert.equal(resB.data.room.visibility,'private');
+ assert.equal(resB.data.room.requestedPieces,108);
+ assert.equal(typeof resB.data.inviteCode,'string');
+ assert.ok(resB.data.inviteCode.length>=16);
+
+ const daily=f.ok(stockedPlayer,'/api/daily');
+ assert.equal(resB.data.room.puzzle.imageId,daily.photo.id);
+
+ const afterB=f.ok(stockedPlayer,'/api/mobile/profile');
+ assert.equal(afterB.supply.create,2,'creating a new private daily room spends 1 creation ticket');
+ assert.equal(afterB.starterSelectionAvailable,true,'private daily room must not consume starter selection');
+ assert.ok(afterB.ownedRooms.some(r=>r.id===resB.data.room.id&&r.visibility==='private'));
+
+ // Re-entering existing private daily room succeeds even after tickets drop to 0.
+ f.patchProfile(stockedPlayer,{supply:{energy:0,create:0}});
+ const rejoin=f.call(stockedPlayer,'/api/rooms',{mode:'daily',pieces:108,visibility:'private',requestId:rid()});
+ assert.equal(rejoin.status,201);
+ assert.equal(rejoin.data.room.id,resB.data.room.id);
+ assert.equal(f.ok(stockedPlayer,'/api/mobile/profile').supply.create,0);
 });
 
 test('private daily room stays out of public lobby, isolates from public daily matching, and enforces invite code',t=>{
@@ -127,6 +135,7 @@ test('re-entering private daily room today rejoins same room even at 5/5 cap, an
 
  // Fill remaining 4/5 slots with ordinary public rooms so player is at 5/5 unfinished rooms.
  for(let i=0;i<4;i++){
+  if(f.ok(player,'/api/mobile/profile').supply.create<1)f.patchProfile(player,{supply:{energy:0,create:3}});
   f.ok(player,'/api/rooms',{mode:'random',pieces:48,visibility:'public',requestId:rid()});
  }
  assert.equal(f.ok(player,'/api/mobile/profile').ownedRooms.filter(r=>!r.completed).length,5);
@@ -144,6 +153,7 @@ test('re-entering private daily room today rejoins same room even at 5/5 cap, an
  // A different player at 5/5 unfinished rooms WITHOUT today's private daily room hits ROOM_LIMIT.
  const fullPlayer=identity();
  for(let i=0;i<5;i++){
+  if(f.ok(fullPlayer,'/api/mobile/profile').supply.create<1)f.patchProfile(fullPlayer,{supply:{energy:0,create:3}});
   f.ok(fullPlayer,'/api/rooms',{mode:'random',pieces:48,visibility:'public',requestId:rid()});
  }
  const blocked=f.call(fullPlayer,'/api/rooms',{mode:'daily',pieces:108,visibility:'private',requestId:rid()});
@@ -152,6 +162,7 @@ test('re-entering private daily room today rejoins same room even at 5/5 cap, an
 
  // Next daily turnover (after 20:00 Beijing) creates a brand-new private daily room rather than rejoining yesterday's.
  assert.equal(f.call(player,'/api/rooms/'+freshAfterDelete.room.id,undefined,undefined,'DELETE').status,200);
+ f.patchProfile(player,{supply:{energy:0,create:3}});
  f.setNow('2026-11-10T12:05:00Z'); // 20:05 Beijing -> next daily day (2026-11-11)
  const nextDay=f.ok(player,'/api/rooms',{mode:'daily',pieces:108,visibility:'private',requestId:rid()});
  assert.notEqual(nextDay.room.id,freshAfterDelete.room.id);
@@ -162,7 +173,7 @@ test('private daily room grants normal streak, dailyFinishedCount, energy deduct
  const f=createFixture(t),player=identity(),observer=identity();
 
  // Set player past newcomer protection and level 10 so single merges don't trigger level-up energy refill.
- f.patchProfile(player,{level:10,xp:0,totalXp:500,energy:80,energyAt:f.now(),firstRoomCompleted:true,supply:{energy:2,create:0}});
+ f.patchProfile(player,{level:10,xp:0,totalXp:500,energy:80,energyAt:f.now(),firstRoomCompleted:true,supply:{energy:2,create:3}});
 
  const beforeLobby=f.ok(observer,'/api/lobby');
  assert.equal(beforeLobby.dailyFinished,0);

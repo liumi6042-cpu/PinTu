@@ -54,7 +54,7 @@ try{
  await page.locator('.mobile-primary-actions').getByRole('button',{name:'创建房间',exact:true}).click();
  await page.getByRole('button',{name:'48片',exact:true}).click();
  await page.getByRole('group',{name:'图片方向',exact:true}).getByRole('button',{name:portraitImage?'竖图':'横图',exact:true}).click();
- await page.getByRole('button',{name:'随机公开房 · 免费',exact:true}).click();
+ await page.getByRole('button',{name:'随机公开房 · 1 张券',exact:true}).click();
  await ready(page);roomId=new URL(page.url()).hash.match(/\/room\/([a-f0-9]{32})/)?.[1];assert.ok(roomId);
  const portraitGeometry=await geometry(page,'portrait 390×844');
  await page.screenshot({path:resolve(out,prefix+'-portrait-390.png')});
@@ -129,7 +129,7 @@ try{
  await page.getByRole('button',{name:'返回大厅',exact:true}).click();
  await page.locator('.mobile-primary-actions').getByRole('button',{name:'创建房间',exact:true}).click();
  await page.locator('.mobile-photo-card').first().click();await page.getByRole('group',{name:'房间可见性',exact:true}).getByRole('button',{name:'私人',exact:true}).click();
- await page.getByRole('button',{name:'首次免费选图创建',exact:true}).click();await ready(page);
+ await page.getByRole('button',{name:/用券创建房间/}).click();await ready(page);
  const privateId=new URL(page.url()).hash.match(/\/room\/([a-f0-9]{32})/)?.[1];assert.ok(privateId&&privateId!==roomId);
  await page.reload({waitUntil:'domcontentloaded'});await ready(page);
  await page.locator('.mobile-game-members-count').click();const inviteButton=page.getByRole('button',{name:'邀请朋友',exact:true});await inviteButton.waitFor();assert.equal(await inviteButton.isDisabled(),false,'owner invitation survives refresh');

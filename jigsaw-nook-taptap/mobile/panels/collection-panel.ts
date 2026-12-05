@@ -313,5 +313,5 @@ export function drawPackPreviewPanel(this:AppHost){
    const hint='每张图看 '+req+' 次广告永久解锁 · 每日限解锁 '+dailyUnlockLimit+' 张（'+dailyLimit+' 次广告）';s.text(hint,x+(w-s.measure(hint,11))/2,footerY+58,11,this.colors.muted,500,w-24);return;
   }
   s.button({x:buttonX,y:footerY+13,w:buttonW,h:36},pack.owned?'已拥有 · 去建房':pack.price+' 金币 · 解锁图包',()=>{if(pack.owned)this.openPackGallery(pack.id);else{this.purchase=pack;this.showModal('purchase');}},{tone:'berry',icon:pack.owned?'check':'coin',fontSize:14,disabled:this.busy});
-  const hint=pack.owned?'随时选择喜欢的图片开拼':'永久解锁 · 免费公开建房';s.text(hint,x+(w-s.measure(hint,11))/2,footerY+58,11,this.colors.muted);
+  const hint=pack.owned?'随时选择喜欢的图片开拼':'永久解锁 · 可选图开拼';s.text(hint,x+(w-s.measure(hint,11))/2,footerY+58,11,this.colors.muted);
  }
